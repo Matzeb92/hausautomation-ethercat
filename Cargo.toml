@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ha-kern",
+    "crates/ha-klemmen",
+    "crates/ha-quellen",
+    "crates/ha-sicherheit",
+    "crates/ha-laufzeit",
+    "crates/ha-geraete",
+    "crates/ha-konfiguration",
+    "crates/ha-api",
+    "crates/ha-dienst",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+
+# Interne Crates. Die Richtung des Graphen ist in docs/architektur.md,
+# Abschnitt "Abhaengigkeitsregeln", festgelegt und begruendet.
+[workspace.dependencies]
+ha-kern = { path = "crates/ha-kern" }
+ha-klemmen = { path = "crates/ha-klemmen" }
+ha-quellen = { path = "crates/ha-quellen" }
+ha-sicherheit = { path = "crates/ha-sicherheit" }
+ha-laufzeit = { path = "crates/ha-laufzeit" }
+ha-geraete = { path = "crates/ha-geraete" }
+ha-konfiguration = { path = "crates/ha-konfiguration" }
+ha-api = { path = "crates/ha-api" }

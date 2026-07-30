@@ -1,0 +1,9 @@
+[package]
+name = "ha-klemmen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Reine Beschreibung von Klemmentypen — haengt von keinem anderen Crate ab.
+[dependencies]

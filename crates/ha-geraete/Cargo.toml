@@ -1,0 +1,11 @@
+[package]
+name = "ha-geraete"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Nur der Kern. Weder ha-quellen noch ha-klemmen — Hardware-Details koennen
+# hier gar nicht ankommen.
+[dependencies]
+ha-kern.workspace = true

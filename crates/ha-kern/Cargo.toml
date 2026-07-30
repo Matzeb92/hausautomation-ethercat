@@ -1,0 +1,9 @@
+[package]
+name = "ha-kern"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Der Kern haengt bewusst von keinem anderen Crate des Projekts ab.
+[dependencies]

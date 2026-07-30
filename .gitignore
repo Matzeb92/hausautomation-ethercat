@@ -1,0 +1,24 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Nix
+result
+result-*
+.direnv/
+
+# Laufzeitdaten — die Nutzerkonfiguration gehoert nicht ins Repository
+*.db
+*.db-shm
+*.db-wal
+/daten/
+
+# Frontend (kommt spaeter nach web/, siehe README)
+/web/node_modules/
+/web/dist/
+
+# Editor
+.vscode/
+.idea/
+*.swp

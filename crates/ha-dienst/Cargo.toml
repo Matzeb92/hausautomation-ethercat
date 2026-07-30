@@ -1,0 +1,21 @@
+[package]
+name = "ha-dienst"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hausautomation"
+path = "src/main.rs"
+
+# Die einzige Stelle, die alle Schichten gleichzeitig sieht — und damit die
+# einzige, die die konkrete Quelle auswaehlen darf.
+[dependencies]
+ha-kern.workspace = true
+ha-quellen.workspace = true
+ha-sicherheit.workspace = true
+ha-laufzeit.workspace = true
+ha-geraete.workspace = true
+ha-konfiguration.workspace = true
+ha-api.workspace = true

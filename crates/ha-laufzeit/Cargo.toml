@@ -1,0 +1,12 @@
+[package]
+name = "ha-laufzeit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Kennt nur das Trait Quelle aus dem Kern, nie einen konkreten Adapter —
+# deshalb steht ha-quellen hier nicht.
+[dependencies]
+ha-kern.workspace = true
+ha-sicherheit.workspace = true

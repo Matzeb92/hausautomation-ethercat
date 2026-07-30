@@ -111,6 +111,9 @@ Rollladen sind bei Wind meist nicht gefaehrdet. Kein pauschales Verhalten.
 - Ein Update loescht oder beschaedigt die Nutzerkonfiguration
 - Neue Klemmentypen erfordern Aenderungen am Kern
 - Das System ist ohne angeschlossene Hardware nicht startbar
+- `#[non_exhaustive]` auf Typen, die die Sicherheitsschicht auswertet. Eine
+  neue Variante muss dort einen Uebersetzungsfehler ausloesen, damit bewusst
+  entschieden wird, welche Sicherheitsregeln fuer sie gelten.
 
 ## Arbeitsweise in diesem Projekt
 
