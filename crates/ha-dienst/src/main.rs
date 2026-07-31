@@ -13,14 +13,15 @@ use std::time::Duration;
 
 use ha_kern::befehl::befehlsqueue;
 use ha_kern::quelle::Quelle;
+use ha_kern::zuordnung::Zuordnung;
 use ha_kern::zustandsabbild::kern_starten;
 use ha_laufzeit::Zyklus;
 use ha_quellen::ethercat::EtherCatQuelle;
-use ha_quellen::mock::MockQuelle;
+use ha_quellen::mock::{Bestueckung, MockQuelle};
 use ha_sicherheit::Sicherheitsschicht;
 
 /// Takt der Echtzeit-Welt. Die Klemmen-Watchdogs greifen bei etwa 100 ms.
-const TAKT: Duration = Duration::from_millis(10);
+const TAKT: Duration = Duration::from_millis(5);
 
 struct Argumente {
     mock: bool,
@@ -54,13 +55,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let argumente = argumente_lesen();
 
     // Quellenauswahl: die einzige Stelle im Programm, die beide Adapter kennt.
-    let quelle: Box<dyn Quelle> = if argumente.mock {
+    let mut quelle: Box<dyn Quelle> = if argumente.mock {
         println!("Starte im Mock-Modus.");
-        Box::new(MockQuelle::neu("mock"))
+        Box::new(MockQuelle::neu("mock", &Bestueckung::beispiel()))
     } else {
         println!("Starte auf EtherCAT ueber {}.", argumente.schnittstelle);
         Box::new(EtherCatQuelle::neu("ethercat", argumente.schnittstelle))
     };
+
+    // Bus-Scan vor dem ersten Takt — er darf allokieren und dauern, der Zyklus
+    // laeuft noch nicht. Solange die Konfiguration nicht in SQLite liegt, wird
+    // jeder gefundene Kanal eins zu eins zum Datenpunkt.
+    let funde = quelle.scannen()?;
+    let mut zuordnung = Zuordnung::leer();
+    zuordnung.vom_scan_uebernehmen(&quelle.kennung(), &funde);
+    println!("{} Kanaele gefunden.", zuordnung.anzahl());
 
     // Das Schreibrecht entsteht hier genau einmal und wandert sofort in die
     // Sicherheitsschicht. Danach besitzt es niemand sonst.
@@ -68,7 +77,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let sicherheit = Sicherheitsschicht::neu(schreibrecht);
 
     let (_absender, empfaenger) = befehlsqueue();
-    let mut zyklus = Zyklus::neu(quelle, sicherheit, abbild, empfaenger);
+    let mut zyklus = Zyklus::neu(quelle, sicherheit, abbild, empfaenger, zuordnung);
 
     // Die Bedien-Welt (Webserver, Datenbank) kommt in der naechsten Aufgabe
     // dazu; sie bekommt dann die Sendeseite der Befehlsqueue.

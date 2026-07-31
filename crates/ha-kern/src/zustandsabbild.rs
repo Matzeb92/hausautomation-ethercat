@@ -34,6 +34,17 @@ pub struct Zustandsabbild {
 
 impl Zustandsabbild {
     /// Liest einen Datenpunkt. Fuer jeden zugaenglich.
+    ///
+    /// `None` heisst: die Quelle hat diesen Kanal noch nie gemeldet — vor dem
+    /// ersten Buszyklus, oder weil er ihr unbekannt ist.
+    ///
+    /// **Was hier steht, ist bei digitalen Ausgaengen keine Messung.** Die
+    /// Klemme spiegelt nur ihr eigenes Prozessabbild zurueck; sie meldet nicht,
+    /// ob die Lampe wirklich brennt. Der Wert heisst also "befohlen und zum Bus
+    /// uebertragen", nicht "in der Anlage eingetreten". Ein Kabelbruch hinter
+    /// der Klemme, ein defektes Leuchtmittel, ein haengendes Relais sind hier
+    /// nicht zu sehen. Die Oberflaeche darf daraus keine groessere Sicherheit
+    /// ableiten, als der Wert hergibt.
     pub fn lesen(&self, id: &DatenpunktId) -> Option<Wert> {
         self.werte.get(id).copied()
     }
@@ -49,8 +60,16 @@ impl Zustandsabbild {
 
     /// Setzt einen Datenpunkt. Nur mit Schreibrecht, also nur aus
     /// `ha-sicherheit` heraus.
-    pub fn schreiben(&mut self, _recht: &mut Schreibrecht, id: DatenpunktId, wert: Wert) {
-        self.werte.insert(id, wert);
+    ///
+    /// Nimmt die Id geliehen und klont sie nur beim ersten Mal: der Aufruf
+    /// steht im Takt, und ab dem zweiten Zyklus soll er nicht mehr allokieren.
+    pub fn schreiben(&mut self, _recht: &mut Schreibrecht, id: &DatenpunktId, wert: Wert) {
+        match self.werte.get_mut(id) {
+            Some(vorhanden) => *vorhanden = wert,
+            None => {
+                self.werte.insert(id.clone(), wert);
+            }
+        }
     }
 }
 
@@ -73,7 +92,11 @@ mod tests {
         let id = DatenpunktId::neu("licht.kueche");
 
         assert_eq!(abbild.lesen(&id), None);
-        abbild.schreiben(&mut recht, id.clone(), Wert::Digital(true));
+        abbild.schreiben(&mut recht, &id, Wert::Digital(true));
         assert_eq!(abbild.lesen(&id), Some(Wert::Digital(true)));
+
+        abbild.schreiben(&mut recht, &id, Wert::Digital(false));
+        assert_eq!(abbild.lesen(&id), Some(Wert::Digital(false)));
+        assert_eq!(abbild.anzahl(), 1);
     }
 }

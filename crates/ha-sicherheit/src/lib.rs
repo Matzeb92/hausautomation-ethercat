@@ -4,27 +4,46 @@
 //! damit der einzige Weg, das Zustandsabbild zu veraendern. Jeder Befehl
 //! durchlaeuft [`Sicherheitsschicht::anwenden`], gleich ob er vom Touch-Panel,
 //! aus der Diagnose, aus einer Szene, einem Zeitplan oder der API stammt.
+//!
+//! Zwei Wege fuehren durch diese Schicht, und beide muessen es:
+//!
+//! - **hinunter** — [`Sicherheitsschicht::anwenden`] nimmt Befehle entgegen und
+//!   fuehrt daraus den Sollzustand; [`Sicherheitsschicht::sollwert`] gibt ihn
+//!   dem Zyklus, der ihn zur Quelle schreibt.
+//! - **herauf** — [`Sicherheitsschicht::rueckmeldung`] nimmt, was die Quelle
+//!   meldet, und legt es ins Zustandsabbild.
+//!
+//! Der Sollzustand ist nicht nur Durchgangsposten: ab Phase 2 braucht die
+//! Richtungsverriegelung genau ihn, um zu wissen, ob der Gegenausgang laeuft.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
 use ha_kern::befehl::Befehl;
+use ha_kern::datenpunkt::{DatenpunktId, Wert};
 use ha_kern::zustandsabbild::{Schreibrecht, Zustandsabbild};
 
 /// Traegerin des Schreibrechts.
 #[derive(Debug)]
 pub struct Sicherheitsschicht {
     recht: Schreibrecht,
+    /// Was die Bedien-Welt an den Ausgaengen will — geprueft, aber noch nicht
+    /// zur Quelle uebertragen.
+    soll: BTreeMap<DatenpunktId, Wert>,
 }
 
 impl Sicherheitsschicht {
     /// Nimmt das Schreibrecht per Wert entgegen. Danach besitzt es niemand
     /// sonst mehr — `Schreibrecht` ist nicht klonbar.
     pub fn neu(recht: Schreibrecht) -> Self {
-        Self { recht }
+        Self {
+            recht,
+            soll: BTreeMap::new(),
+        }
     }
 
-    /// Prueft einen Befehl und schreibt ihn ins Zustandsabbild.
+    /// Prueft einen Befehl und uebernimmt ihn in den Sollzustand.
     ///
     /// Phase 1 prueft noch nichts: es gibt ausschliesslich einzelne digitale
     /// Ausgaenge ohne Gegenlaeufigkeit. Ab Phase 2 werden hier erzwungen —
@@ -34,17 +53,50 @@ impl Sicherheitsschicht {
     /// - Umschaltpause von mindestens 500 ms vor Richtungswechsel
     /// - Laufzeitbegrenzung je Fahrbewegung
     /// - Grenzwerte bei Analogausgaengen (Phase 5)
-    pub fn anwenden(
-        &mut self,
-        abbild: &mut Zustandsabbild,
-        befehl: Befehl,
-    ) -> Result<(), Sicherheitsfehler> {
+    pub fn anwenden(&mut self, befehl: Befehl) -> Result<(), Sicherheitsfehler> {
         match befehl {
             Befehl::Schalten { datenpunkt, wert } => {
-                abbild.schreiben(&mut self.recht, datenpunkt, wert);
+                match self.soll.get_mut(&datenpunkt) {
+                    Some(vorhanden) => *vorhanden = wert,
+                    None => {
+                        self.soll.insert(datenpunkt, wert);
+                    }
+                }
                 Ok(())
             }
         }
+    }
+
+    /// Der Wert, den ein Ausgang fuehren soll.
+    ///
+    /// Ohne Befehl gilt **aus**. Das ist Sicherheitsregel 4: Ausgaenge starten
+    /// aus, nicht in einem zufaelligen oder uebernommenen Zustand. Der Zyklus
+    /// schreibt diesen Wert in jedem Takt hinunter — auch unveraendert. Das
+    /// treibt einen Ausgang, den niemand befohlen hat, aktiv nach aus, statt
+    /// darauf zu vertrauen, dass die Klemme schon aus sein wird.
+    pub fn sollwert(&self, id: &DatenpunktId) -> Wert {
+        self.soll.get(id).copied().unwrap_or(Wert::Digital(false))
+    }
+
+    /// Nimmt entgegen, was die Quelle meldet, und legt es ins Zustandsabbild.
+    ///
+    /// Laeuft ueber diese Schicht, weil sie das Schreibrecht haelt — und weil
+    /// ab Phase 2 hier Meldungen ausgewertet werden, die Sicherheitsregeln
+    /// ausloesen (Laufzeitueberwachung, Windsensor).
+    ///
+    /// **Was hier ankommt, ist bei digitalen Ausgaengen kein Messwert.** Die
+    /// Klemme spiegelt ihr eigenes Prozessabbild zurueck: sie bestaetigt, dass
+    /// das Bit angekommen ist, nicht dass die Lampe brennt oder der Motor
+    /// dreht. Der "Ist"-Wert eines Ausgangs heisst deshalb genau "befohlen und
+    /// zum Bus uebertragen". Kabelbruch hinter der Klemme, defektes
+    /// Leuchtmittel oder klebendes Relais bleiben unsichtbar. Wer daraus
+    /// spaeter eine Anzeige baut, darf keine Rueckmeldung vortaeuschen, die es
+    /// nicht gibt — echte Rueckmeldung braucht einen eigenen Eingang, der den
+    /// Stromfluss oder die Endlage meldet.
+    ///
+    /// Bei Eingaengen ist der Wert dagegen das, was die Anlage liefert.
+    pub fn rueckmeldung(&mut self, abbild: &mut Zustandsabbild, id: &DatenpunktId, wert: Wert) {
+        abbild.schreiben(&mut self.recht, id, wert);
     }
 }
 
@@ -63,3 +115,67 @@ impl fmt::Display for Sicherheitsfehler {
 }
 
 impl Error for Sicherheitsfehler {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use ha_kern::zustandsabbild::kern_starten;
+
+    #[test]
+    fn ausgang_ohne_befehl_ist_aus() {
+        let (_abbild, recht) = kern_starten();
+        let sicherheit = Sicherheitsschicht::neu(recht);
+
+        assert_eq!(
+            sicherheit.sollwert(&DatenpunktId::neu("nie.befohlen")),
+            Wert::Digital(false)
+        );
+    }
+
+    #[test]
+    fn befehl_wird_zum_sollwert() {
+        let (_abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let id = DatenpunktId::neu("licht.kueche");
+
+        assert_eq!(
+            sicherheit.anwenden(Befehl::Schalten {
+                datenpunkt: id.clone(),
+                wert: Wert::Digital(true),
+            }),
+            Ok(())
+        );
+        assert_eq!(sicherheit.sollwert(&id), Wert::Digital(true));
+
+        assert_eq!(
+            sicherheit.anwenden(Befehl::Schalten {
+                datenpunkt: id.clone(),
+                wert: Wert::Digital(false),
+            }),
+            Ok(())
+        );
+        assert_eq!(sicherheit.sollwert(&id), Wert::Digital(false));
+    }
+
+    /// Ein Befehl allein aendert das Zustandsabbild nicht. Was dort steht,
+    /// kommt von der Quelle zurueck — nicht aus dem Wunsch der Bedien-Welt.
+    #[test]
+    fn befehl_allein_faelscht_das_abbild_nicht() {
+        let (mut abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let id = DatenpunktId::neu("licht.kueche");
+
+        assert_eq!(
+            sicherheit.anwenden(Befehl::Schalten {
+                datenpunkt: id.clone(),
+                wert: Wert::Digital(true),
+            }),
+            Ok(())
+        );
+        assert_eq!(abbild.lesen(&id), None);
+
+        sicherheit.rueckmeldung(&mut abbild, &id, Wert::Digital(true));
+        assert_eq!(abbild.lesen(&id), Some(Wert::Digital(true)));
+    }
+}

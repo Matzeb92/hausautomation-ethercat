@@ -7,4 +7,5 @@
 pub mod befehl;
 pub mod datenpunkt;
 pub mod quelle;
+pub mod zuordnung;
 pub mod zustandsabbild;
