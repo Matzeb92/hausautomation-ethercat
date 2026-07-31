@@ -50,8 +50,25 @@ Konkret der Unterschied:
 struct Kanal { subgeraet_index: u16, byte: usize, bit: u8 }
 
 // RICHTIG — der Kern kennt nur Datenpunkte
-struct Datenpunkt { id: String, wert: Wert, quelle: QuellenId }
+struct Datenpunkt {
+    id: DatenpunktId,
+    wert: Option<Wert>,
+    richtung: Leserichtung,
+    quelle: QuellenId,
+    adresse: Kanaladresse,
+}
 ```
+
+`wert` ist `Option`, weil ein Kanal vor dem ersten Buszyklus keinen Wert hat.
+Kein Wert ist nicht dasselbe wie "aus".
+
+Das Gegenstueck zum falschen `Kanal` oben hat einen Namen: die
+**`Kanaladresse`**. Fuer den Kern ist sie eine undurchsichtige Zeichenkette,
+die die Quelle beim Scan vergibt und unveraendert zurueckbekommt. Was dahinter
+steckt — Subgeraet, Byte und Bit bei EtherCAT, ein Register bei Modbus, ein
+Feldname bei einem Wetterdienst —, weiss allein die Quelle. Der Kern
+vergleicht Adressen, er deutet sie nie. Genau daran haengt, dass ein neuer
+Klemmentyp keine Zeile im Kern kostet.
 
 In Phase 1 existiert genau ein echter Adapter (EtherCAT) plus der Mock. Weitere
 Quellen (Photovoltaik per Modbus TCP, Wetterdienst per HTTP) kommen spaeter als
@@ -69,8 +86,9 @@ Abstraktion fuehrt.
 
 ## Zwei getrennte Laufzeit-Welten
 
-**Echtzeit-Welt:** ein Thread, fester Takt (5–10 ms). Bedient den Bus, wendet
-die Sicherheitsschicht an, aktualisiert das Zustandsabbild.
+**Echtzeit-Welt:** ein Thread, fester Takt (5–10 ms; die Laufzeit faehrt
+5 ms). Bedient den Bus, wendet die Sicherheitsschicht an, aktualisiert das
+Zustandsabbild.
 
 Dieser Thread darf **niemals** blockieren:
 - kein Warten auf HTTP
@@ -87,6 +105,14 @@ Die beiden Welten kommunizieren ausschliesslich ueber:
 
 Grund: Faellt der Bus-Zyklus laenger als etwa 100 ms aus, schalten die Klemmen
 ihre Ausgaenge per Watchdog selbstaendig ab — im ganzen Haus.
+
+Der naechste Termin wird deshalb fortgeschrieben und nicht nach getaner Arbeit
+neu gemessen: sonst waere die Zykluszeit "Takt **plus** Arbeitszeit" und
+wanderte mit der Last. Dauert ein Schritt laenger als der Takt, wird der
+verlorene Takt gezaehlt (`Zyklus::verspaetete_takte`) und auf die Gegenwart
+aufgesetzt, statt im Eiltempo aufzuholen. Bleibt dieser Zaehler nicht bei
+nahezu null, ist die Anlage in Watchdog-Gefahr — er gehoert in die
+Diagnoseansicht.
 
 ## Abhaengigkeitsregeln
 
@@ -171,6 +197,13 @@ muesste.
 - **Klemme** — physisch am Bus gefunden: Position, Hersteller, Typ, Revision.
 - **Kanal** — ein einzelner Ein-/Ausgang einer Klemme (Bit oder Analogwert).
 - **Datenpunkt** — benannter Wert im Kern, kennt seine Quelle.
+- **Zuordnung** — welcher Datenpunkt an welchem Kanal welcher Quelle haengt.
+  Das Verzeichnis zwischen beiden Seiten: hier trifft der vom Nutzer vergebene
+  Name (`licht.kueche`) auf die von der Quelle vergebene Kanaladresse, und der
+  Buszyklus faehrt es in jedem Takt ab. Sie ist das Ergebnis von "Kanaele
+  benennen und zuordnen" in der Oberflaeche und gehoert damit in die
+  Konfiguration. Solange die noch nicht steht, uebernimmt der Start das
+  Scanergebnis eins zu eins: Datenpunkt-Id gleich Kanaladresse.
 - **Geraet** — fachliche Einheit aus einem oder mehreren Datenpunkten:
   Lampe (1 Ausgang), Rollladen (2 Ausgaenge + Laufzeiten), Markise,
   Tor (1 Impulsausgang), Sensor (1 Eingang).
@@ -183,13 +216,27 @@ Code.
 
 ## Mock-Modus
 
-Startschalter (z. B. `--mock`) aktiviert einen simulierten Bus:
+Startschalter `--mock` aktiviert einen simulierten Bus. Zweck:
+Frontend-Entwicklung ohne Schaltschrank, automatisierte Tests der Fachlogik und
+der Sicherheitsregeln.
 
-- liefert eine frei definierbare Klemmenbestueckung
-- nimmt Ausgaenge entgegen und meldet sie zurueck
-- erlaubt gesteuertes Ausloesen von Eingaengen (Tastendruck, Sensorwerte)
-- simuliert Fahrzeiten von Rollladen plausibel
-- kann Fehlerfaelle nachstellen: Kabelbruch, Klemme fehlt, Watchdog schlaegt zu
+**Gebaut:**
 
-Zweck: Frontend-Entwicklung ohne Schaltschrank, automatisierte Tests der
-Fachlogik und der Sicherheitsregeln.
+- liefert eine frei definierbare Klemmenbestueckung (`Bestueckung`); der Scan
+  gibt sie als Kanaele mit Adresse, Richtung und Klemmenangaben zurueck
+- nimmt Ausgaenge entgegen und meldet sie unveraendert zurueck — genau wie eine
+  echte Klemme ihr eigenes Prozessabbild spiegelt, ohne zu wissen, ob die Lampe
+  brennt
+- erlaubt gesteuertes Ausloesen von Eingaengen ueber den `Eingangsgeber`, auch
+  waehrend der Zyklus laeuft
+
+**Noch nicht gebaut,** kommt mit der Phase, die es braucht:
+
+- simulierte Fahrzeiten von Rollladen — Phase 2, zusammen mit der
+  Rollladenlogik, die sie auswertet
+- nachgestellte Fehlerfaelle (Kabelbruch, Klemme fehlt, Watchdog schlaegt zu) —
+  mit dem Bus-Scan und der Diagnoseansicht, die sie sichtbar machen
+
+Diese Trennung ist nicht Buchhaltung: auf dem Mock stehen die Tests der
+Sicherheitsregeln. Ein Mock, der mehr verspricht als er kann, macht jeden Test
+wertlos, der auf ihm aufsetzt.
