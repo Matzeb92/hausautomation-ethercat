@@ -25,8 +25,8 @@ const TAKT: Duration = Duration::from_millis(5);
 
 /// Erster Eingang und erster Ausgang der Beispielbestueckung: Klemme 1 ist die
 /// Eingangsklemme, Klemme 2 die Ausgangsklemme.
-const EINGANG: &str = "mock.k1.0";
-const AUSGANG: &str = "mock.k2.0";
+const EINGANG: &str = "mock.p1.k1";
+const AUSGANG: &str = "mock.p2.k1";
 
 fn anlage_aufbauen() -> (Zyklus, Absender, Eingangsgeber) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
@@ -69,7 +69,7 @@ fn befehl_erreicht_den_ausgang_der_mock_anlage() {
 
     // Kein Nachbarausgang ist mitgegangen.
     assert_eq!(
-        zyklus.abbild().lesen(&DatenpunktId::neu("mock.k2.1")),
+        zyklus.abbild().lesen(&DatenpunktId::neu("mock.p2.k2")),
         Some(Wert::Digital(false))
     );
 

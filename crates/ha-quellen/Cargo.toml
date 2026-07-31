@@ -8,3 +8,13 @@ license.workspace = true
 [dependencies]
 ha-kern.workspace = true
 ha-klemmen.workspace = true
+
+# EtherCAT-Master. Die eine Fremdabhaengigkeit, um die es in diesem Crate geht.
+ethercrab = "0.7"
+
+# ethercrab ist async, unser Buszyklus ist ein gewoehnlicher Thread.
+# `async_io::block_on` treibt den TX/RX-Thread und den Takt — zwei Aufrufe,
+# mehr wird davon nicht gebraucht. Ein vollstaendiger Mehrfaden-Runtime wie
+# Tokio waere dafuer nicht zu rechtfertigen; async-io haengt ohnehin schon als
+# Wahlmoeglichkeit an ethercrab.
+async-io = "2"

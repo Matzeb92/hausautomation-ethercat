@@ -120,7 +120,7 @@ mod tests {
                 typ: String::from("T1"),
                 revision: 0,
             },
-            kanal: 0,
+            kanal: 1,
         }
     }
 
@@ -132,15 +132,15 @@ mod tests {
         zuordnung.vom_scan_uebernehmen(
             &quelle,
             &[
-                fund("mock.k1.0", Leserichtung::Eingang),
-                fund("mock.k2.0", Leserichtung::Ausgang),
+                fund("mock.p1.k1", Leserichtung::Eingang),
+                fund("mock.p2.k1", Leserichtung::Ausgang),
             ],
         );
 
         assert_eq!(zuordnung.anzahl(), 2);
         assert_eq!(zuordnung.ausgaenge().count(), 1);
 
-        let eintrag = zuordnung.eintrag(&DatenpunktId::neu("mock.k2.0"));
+        let eintrag = zuordnung.eintrag(&DatenpunktId::neu("mock.p2.k1"));
         assert_eq!(
             eintrag.map(|eintrag| eintrag.richtung),
             Some(Leserichtung::Ausgang)
@@ -156,13 +156,13 @@ mod tests {
         zuordnung.vom_scan_uebernehmen(
             &quelle,
             &[
-                fund("mock.k1.0", Leserichtung::Eingang),
-                fund("mock.k1.1", Leserichtung::Eingang),
+                fund("mock.p1.k1", Leserichtung::Eingang),
+                fund("mock.p1.k2", Leserichtung::Eingang),
             ],
         );
         abbild.schreiben(
             &mut recht,
-            &DatenpunktId::neu("mock.k1.0"),
+            &DatenpunktId::neu("mock.p1.k1"),
             Wert::Digital(true),
         );
 

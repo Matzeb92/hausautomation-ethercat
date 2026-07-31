@@ -1,0 +1,37 @@
+//! Klemmen von Beckhoff Automation.
+//!
+//! Beckhoff kodiert die Typbezeichnung in die Produkt-Id: die oberen 16 Bit
+//! sind die Typnummer, die unteren 16 Bit die Geraetefamilie. Aus
+//! `0x07d8_3052` wird `0x07D8` = 2008 dezimal, also EL2008.
+
+pub mod ek1100;
+pub mod el1809;
+pub mod el2008;
+
+pub const HERSTELLER: &str = "Beckhoff";
+
+/// Hersteller-Id von Beckhoff Automation, wie sie am Bus gemeldet wird.
+pub const HERSTELLER_ID: u32 = 0x0000_0002;
+
+/// Produkt-Id einer EL-Klemme aus ihrer Typnummer: `2008` → `0x07d8_3052`.
+pub const fn el_produkt_id(typnummer: u32) -> u32 {
+    (typnummer << 16) | 0x3052
+}
+
+/// Produkt-Id eines EK-Kopplers aus seiner Typnummer: `1100` → `0x044c_2c52`.
+pub const fn ek_produkt_id(typnummer: u32) -> u32 {
+    (typnummer << 16) | 0x2c52
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Die Rechnung gegen die in `docs/hardware.md` genannten Werte gehalten.
+    #[test]
+    fn produkt_ids_folgen_dem_beckhoff_schema() {
+        assert_eq!(el_produkt_id(2008), 0x07d8_3052);
+        assert_eq!(el_produkt_id(1809), 0x0711_3052);
+        assert_eq!(ek_produkt_id(1100), 0x044c_2c52);
+    }
+}

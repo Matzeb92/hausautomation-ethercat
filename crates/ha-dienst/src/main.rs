@@ -8,6 +8,7 @@
 //! hat, bevor es an die Sicherheitsschicht uebergeht.
 
 use std::error::Error;
+use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -51,7 +52,22 @@ fn argumente_lesen() -> Argumente {
     }
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+/// Gibt den Fehler ueber `Display` aus, nicht ueber `Debug`.
+///
+/// `fn main() -> Result<..>` wuerde `Debug` nehmen und aus einem mehrzeiligen
+/// Hinweis eine Zeile voller `\n` machen. Gerade die Meldung zu fehlendem
+/// CAP_NET_RAW soll aber lesbar sein — sie ist der Grund, warum es sie gibt.
+fn main() -> ExitCode {
+    match starten() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fehler) => {
+            eprintln!("Start fehlgeschlagen: {fehler}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn starten() -> Result<(), Box<dyn Error>> {
     let argumente = argumente_lesen();
 
     // Quellenauswahl: die einzige Stelle im Programm, die beide Adapter kennt.
@@ -60,7 +76,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         Box::new(MockQuelle::neu("mock", &Bestueckung::beispiel()))
     } else {
         println!("Starte auf EtherCAT ueber {}.", argumente.schnittstelle);
-        Box::new(EtherCatQuelle::neu("ethercat", argumente.schnittstelle))
+        // Prueft Schnittstelle und Rechte und startet den TX/RX-Thread.
+        // Schlaegt das fehl, sagt die Meldung warum — insbesondere bei
+        // fehlendem CAP_NET_RAW, das sich sonst als "kein Interface
+        // gefunden" tarnt.
+        Box::new(EtherCatQuelle::neu("ethercat", argumente.schnittstelle)?)
     };
 
     // Bus-Scan vor dem ersten Takt — er darf allokieren und dauern, der Zyklus

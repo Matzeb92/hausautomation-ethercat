@@ -137,8 +137,12 @@ impl MockQuelle {
             // Position wie im Schaltschrank abgezaehlt: die erste Klemme ist 1.
             let position = index.saturating_add(1).min(u16::MAX as usize) as u16;
 
-            for kanal in 0..klemme.kanaele {
-                let adresse = Kanaladresse::neu(format!("{kennung}.k{position}.{kanal}"));
+            // Kanalnummern ab 1, wie auf einer echten Klemme aufgedruckt, und
+            // dieselbe Adressgrammatik wie beim EtherCAT-Adapter. Zwei Quellen
+            // mit zwei Adress-Sprachen waeren genau die Unordnung, die spaeter
+            // in der Konfigurationsdatenbank wehtut.
+            for kanal in 1..=klemme.kanaele {
+                let adresse = Kanaladresse::neu(format!("{kennung}.p{position}.k{kanal}"));
 
                 // Definierter Zustand von Anfang an: alles aus.
                 match klemme.richtung {
@@ -266,9 +270,9 @@ mod tests {
 
         let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
         assert_eq!(funde.len(), 4);
-        assert_eq!(funde[0].adresse, Kanaladresse::neu("mock.k1.0"));
+        assert_eq!(funde[0].adresse, Kanaladresse::neu("mock.p1.k1"));
         assert_eq!(funde[0].richtung, Leserichtung::Eingang);
-        assert_eq!(funde[3].adresse, Kanaladresse::neu("mock.k2.1"));
+        assert_eq!(funde[3].adresse, Kanaladresse::neu("mock.p2.k2"));
         assert_eq!(funde[3].richtung, Leserichtung::Ausgang);
         assert_eq!(funde[3].klemme.typ, "EL2008");
         assert_eq!(quelle.zustand(), Quellenzustand::Bereit);
@@ -277,7 +281,7 @@ mod tests {
     #[test]
     fn ausgang_wird_angenommen_und_zurueckgemeldet() {
         let mut quelle = mock();
-        let ausgang = Kanaladresse::neu("mock.k2.0");
+        let ausgang = Kanaladresse::neu("mock.p2.k1");
 
         assert_eq!(quelle.lesen(&ausgang), Some(Wert::Digital(false)));
         assert_eq!(quelle.schreiben(&ausgang, Wert::Digital(true)), Ok(()));
@@ -288,7 +292,7 @@ mod tests {
     fn eingang_wirkt_erst_mit_dem_naechsten_zyklus() {
         let mut quelle = mock();
         let geber = quelle.eingangsgeber();
-        let eingang = Kanaladresse::neu("mock.k1.1");
+        let eingang = Kanaladresse::neu("mock.p1.k2");
 
         assert_eq!(geber.setzen(&eingang, Wert::Digital(true)), Ok(()));
         assert_eq!(quelle.lesen(&eingang), Some(Wert::Digital(false)));
@@ -300,7 +304,7 @@ mod tests {
     #[test]
     fn unbekannte_kanaele_werden_abgewiesen() {
         let mut quelle = mock();
-        let erfunden = Kanaladresse::neu("mock.k9.9");
+        let erfunden = Kanaladresse::neu("mock.p9.k9");
 
         assert_eq!(
             quelle.schreiben(&erfunden, Wert::Digital(true)),
@@ -320,7 +324,7 @@ mod tests {
     #[test]
     fn ausgaenge_lassen_sich_nicht_von_aussen_setzen() {
         let quelle = mock();
-        let ausgang = Kanaladresse::neu("mock.k2.0");
+        let ausgang = Kanaladresse::neu("mock.p2.k1");
 
         assert_eq!(
             quelle.eingangsgeber().setzen(&ausgang, Wert::Digital(true)),

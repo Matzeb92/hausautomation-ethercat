@@ -102,6 +102,15 @@ impl Zyklus {
     ///
     /// Bricht beim ersten Fehler ab — der Aufrufer entscheidet, ob das Haus in
     /// den Watchdog laufen soll oder ob neu verbunden wird.
+    ///
+    /// # Bekannte Luecke: Rahmenverlust
+    ///
+    /// Dass **jeder** Fehler sofort abbricht, ist fuer den Dauerbetrieb zu
+    /// scharf. Ein einzelner verlorener EtherCAT-Rahmen ist auf einem realen
+    /// Bus ein normales Ereignis und darf nicht das ganze Haus dunkel machen.
+    /// Was fehlt — Toleranz, definiertes Verhalten beim Aufgeben, Tests —
+    /// steht in `docs/phasen.md`, Abschnitt "Bekannte Luecken". Eigener
+    /// Auftrag, faellig vor der ersten echten Inbetriebnahme.
     pub fn laufen(
         &mut self,
         takt: Duration,
@@ -110,6 +119,9 @@ impl Zyklus {
         let mut naechster = Instant::now();
 
         while weiterlaufen.load(Ordering::Relaxed) {
+            // Hier bricht die Schleife beim ersten Fehler ab. Fuer einen
+            // verlorenen Rahmen ist das die falsche Antwort — siehe die
+            // bekannte Luecke oben und in docs/phasen.md.
             self.schritt()?;
 
             naechster += takt;

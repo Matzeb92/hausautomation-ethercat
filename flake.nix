@@ -23,9 +23,11 @@
           ];
 
           buildInputs = [
-            # ethercrab spricht rohe Ethernet-Rahmen ueber libpcap.
+            # Auf Linux braucht ethercrab weder libpcap noch libudev: es
+            # oeffnet den Raw-Socket ueber nix/libc selbst, pcap ist dort nur
+            # der Windows-Pfad. Beide bleiben vorerst stehen, bis der erste
+            # Lauf an echter Hardware zeigt, ob wirklich nichts danach greift.
             pkgs.libpcap
-            # libudev, um Netzwerk-Schnittstellen aufzuzaehlen.
             pkgs.udev
           ];
 

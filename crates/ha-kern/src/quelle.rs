@@ -30,7 +30,9 @@ pub struct Kanalfund {
     pub richtung: Leserichtung,
     /// Klemme, an der der Kanal sitzt.
     pub klemme: Klemmenangabe,
-    /// Nummer des Kanals innerhalb seiner Klemme, ab 0. Nur zur Anzeige.
+    /// Nummer des Kanals innerhalb seiner Klemme, ab 1 — so, wie sie auf der
+    /// Klemme aufgedruckt ist. Nur zur Anzeige; die Bitrechnung im Adapter
+    /// bleibt davon unberuehrt.
     pub kanal: u16,
 }
 
@@ -89,6 +91,16 @@ pub enum QuellenFehler {
     /// sondern ein Zuordnungsfehler: die Konfiguration passt nicht zu dem, was
     /// der Scan gefunden hat.
     UnbekannterKanal(Kanaladresse),
+    /// Die angegebene Schnittstelle gibt es nicht. Der Text nennt die
+    /// vorhandenen.
+    SchnittstelleFehlt(String),
+    /// Dem Prozess fehlen Rechte. Der Text sagt, welche und wie man sie gibt.
+    ///
+    /// Eigene Variante, weil fehlende Rechte sich auf der untersten Ebene als
+    /// etwas voellig anderes aeussern — meist als "kein Interface gefunden".
+    /// Diese Verwechslung kostet Stunden, und genau davor soll der Typ hier
+    /// schuetzen.
+    RechteFehlen(String),
 }
 
 impl fmt::Display for QuellenFehler {
@@ -98,6 +110,8 @@ impl fmt::Display for QuellenFehler {
             Self::Zyklus(grund) => write!(f, "Buszyklus fehlgeschlagen: {grund}"),
             Self::NichtUnterstuetzt(was) => write!(f, "nicht unterstuetzt: {was}"),
             Self::UnbekannterKanal(adresse) => write!(f, "unbekannter Kanal: {adresse}"),
+            Self::SchnittstelleFehlt(text) => write!(f, "{text}"),
+            Self::RechteFehlen(text) => write!(f, "{text}"),
         }
     }
 }
