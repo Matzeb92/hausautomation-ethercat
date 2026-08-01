@@ -25,11 +25,14 @@ pub struct Schreibrecht(());
 /// Der gemeinsam gelesene Zustand aller Datenpunkte.
 ///
 /// Die Echtzeit-Welt haelt das Original und schreibt hinein, die Bedien-Welt
-/// liest eine Abschrift. Wie die Abschrift ohne Sperre zur Bedien-Welt kommt
-/// (Doppelpuffer), entscheidet die Aufgabe, die den Webserver anbindet.
+/// liest eine Abschrift. Wie die Abschrift ohne Sperre hinueberkommt, steht in
+/// [`crate::verteilung`].
 #[derive(Debug, Default)]
 pub struct Zustandsabbild {
     werte: BTreeMap<DatenpunktId, Wert>,
+    /// Ob sich seit der letzten Veroeffentlichung wirklich ein Wert geaendert
+    /// hat. Spart dem Zyklus in einem stillen Haus jede Arbeit.
+    veraendert: bool,
 }
 
 impl Zustandsabbild {
@@ -63,13 +66,60 @@ impl Zustandsabbild {
     ///
     /// Nimmt die Id geliehen und klont sie nur beim ersten Mal: der Aufruf
     /// steht im Takt, und ab dem zweiten Zyklus soll er nicht mehr allokieren.
+    ///
+    /// Der Aenderungsmerker wird nur gesetzt, wenn der Wert sich wirklich
+    /// unterscheidet. Der Zyklus schreibt in jedem Takt alle Ausgaenge
+    /// hinunter und bekommt alle Werte zurueck; ohne diesen Vergleich saehe
+    /// jeder Takt wie eine Aenderung aus, und die Bedien-Welt bekaeme 200-mal
+    /// je Sekunde denselben Zustand vorgelegt.
     pub fn schreiben(&mut self, _recht: &mut Schreibrecht, id: &DatenpunktId, wert: Wert) {
         match self.werte.get_mut(id) {
-            Some(vorhanden) => *vorhanden = wert,
+            Some(vorhanden) => {
+                if *vorhanden != wert {
+                    *vorhanden = wert;
+                    self.veraendert = true;
+                }
+            }
             None => {
                 self.werte.insert(id.clone(), wert);
+                self.veraendert = true;
             }
         }
+    }
+
+    /// Wirft alles weg, was der Pruefung nicht standhaelt.
+    ///
+    /// Gebraucht nach einer Umkonfiguration: benennt der Nutzer einen Kanal um,
+    /// verschwindet der alte Datenpunkt. Bliebe sein Wert stehen, wuerde die
+    /// Oberflaeche einen Zustand anzeigen, den niemand mehr bedient.
+    ///
+    /// Verlangt Schreibrecht wie [`Zustandsabbild::schreiben`] — hier
+    /// verschwinden Werte, und das ist eine Aenderung am Zustand der Anlage.
+    pub fn behalten(
+        &mut self,
+        _recht: &mut Schreibrecht,
+        pruefung: impl Fn(&DatenpunktId) -> bool,
+    ) {
+        let vorher = self.werte.len();
+        self.werte.retain(|id, _| pruefung(id));
+        if self.werte.len() != vorher {
+            self.veraendert = true;
+        }
+    }
+
+    /// Ob sich seit der letzten Bestaetigung ein Wert geaendert hat.
+    pub fn veraendert(&self) -> bool {
+        self.veraendert
+    }
+
+    /// Setzt den Aenderungsmerker zurueck.
+    ///
+    /// Braucht **kein** Schreibrecht: hier aendert sich kein Wert und damit
+    /// nichts an der Anlage. Der Merker sagt nur, ob jemand die Werte schon
+    /// abgeholt hat. Wer ihn zurechtruecken wollte, koennte damit hoechstens
+    /// eine Veroeffentlichung verpassen — nie einen Ausgang schalten.
+    pub fn veraenderung_bestaetigen(&mut self) {
+        self.veraendert = false;
     }
 }
 
@@ -98,5 +148,42 @@ mod tests {
         abbild.schreiben(&mut recht, &id, Wert::Digital(false));
         assert_eq!(abbild.lesen(&id), Some(Wert::Digital(false)));
         assert_eq!(abbild.anzahl(), 1);
+    }
+
+    #[test]
+    fn derselbe_wert_ist_keine_aenderung() {
+        let (mut abbild, mut recht) = kern_starten();
+        let id = DatenpunktId::neu("licht.kueche");
+
+        abbild.schreiben(&mut recht, &id, Wert::Digital(true));
+        assert!(abbild.veraendert());
+
+        abbild.veraenderung_bestaetigen();
+        assert!(!abbild.veraendert());
+
+        // Der Zyklus schreibt in jedem Takt denselben Wert hinunter und
+        // bekommt ihn zurueck. Das ist keine Aenderung.
+        abbild.schreiben(&mut recht, &id, Wert::Digital(true));
+        assert!(!abbild.veraendert());
+
+        abbild.schreiben(&mut recht, &id, Wert::Digital(false));
+        assert!(abbild.veraendert());
+    }
+
+    #[test]
+    fn weggefallene_datenpunkte_verschwinden() {
+        let (mut abbild, mut recht) = kern_starten();
+        let bleibt = DatenpunktId::neu("licht.kueche");
+        let geht = DatenpunktId::neu("mock.p2.k1");
+
+        abbild.schreiben(&mut recht, &bleibt, Wert::Digital(true));
+        abbild.schreiben(&mut recht, &geht, Wert::Digital(true));
+        abbild.veraenderung_bestaetigen();
+
+        abbild.behalten(&mut recht, |id| id != &geht);
+
+        assert_eq!(abbild.lesen(&geht), None);
+        assert_eq!(abbild.lesen(&bleibt), Some(Wert::Digital(true)));
+        assert!(abbild.veraendert());
     }
 }

@@ -1,0 +1,125 @@
+//! Test des WebSockets: **Zustandsaenderungen erreichen alle verbundenen
+//! Clients, ohne dass der Browser fragt.**
+//!
+//! Anders als die REST-Tests laeuft hier der echte Server auf einem echten
+//! Socket, mit einem echten WebSocket-Client als Gegenstelle. Der Weg vom
+//! veroeffentlichten Stand ueber den Abholtakt bis zur Nachricht im Browser
+//! laesst sich sonst nicht als Ganzes pruefen.
+//!
+//! Der Buszyklus ist dabei durch den `Veroeffentlicher` vertreten: der Test
+//! legt einen Stand hin, genau wie der Zyklus es nach einem Takt tut.
+
+mod gemeinsam;
+
+use std::net::{SocketAddr, TcpListener};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
+
+use gemeinsam::{ANDERER_AUSGANG, AUSGANG};
+
+/// So lange wird auf eine Nachricht gewartet. Grosszuegig gegenueber dem
+/// Abholtakt von 20 ms, damit eine ausgelastete Testmaschine nicht faelschlich
+/// durchfaellt.
+const GEDULD: Duration = Duration::from_secs(5);
+
+/// Sucht einen freien Port, indem er ihn kurz belegt und wieder freigibt.
+fn freier_port() -> SocketAddr {
+    let horcher = TcpListener::bind("127.0.0.1:0").expect("Port frei");
+    horcher.local_addr().expect("Adresse")
+}
+
+async fn naechste_nachricht(
+    strom: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
+) -> Value {
+    loop {
+        let nachricht = tokio::time::timeout(GEDULD, strom.next())
+            .await
+            .expect("innerhalb der Geduld eine Nachricht")
+            .expect("Verbindung steht")
+            .expect("Nachricht lesbar");
+
+        if let Message::Text(text) = nachricht {
+            return serde_json::from_str(&text).expect("JSON");
+        }
+        // Ping und Pong ueberspringen.
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn aenderungen_erreichen_den_client_ohne_dass_er_fragt() {
+    let mut aufbau = gemeinsam::aufbauen();
+    let adresse = freier_port();
+
+    let bedienwelt = Arc::clone(&aufbau.bedienwelt);
+    thread::Builder::new()
+        .name(String::from("testserver"))
+        .spawn(move || {
+            let _ = ha_api::bedienen(bedienwelt, adresse);
+        })
+        .expect("Thread startbar");
+
+    let (mut verbindung, _) = verbinden(adresse).await;
+
+    // Beim Verbinden das Vollbild: alle bekannten Werte auf einmal.
+    let vollbild = naechste_nachricht(&mut verbindung).await;
+    assert_eq!(vollbild["art"], json!("vollbild"));
+    assert_eq!(vollbild["stand"], json!(0));
+    assert_eq!(vollbild["werte"], json!({}));
+
+    // Der "Buszyklus" schaltet.
+    aufbau.melden(AUSGANG, true);
+
+    let aenderung = naechste_nachricht(&mut verbindung).await;
+    assert_eq!(aenderung["art"], json!("aenderung"));
+    assert_eq!(aenderung["werte"], json!({ AUSGANG: true }));
+    assert!(aenderung["stand"].as_u64().unwrap_or(0) > 0);
+
+    // Nur der Unterschied geht ueber die Leitung, nicht der ganze Zustand.
+    aufbau.melden(ANDERER_AUSGANG, false);
+    let aenderung = naechste_nachricht(&mut verbindung).await;
+    assert_eq!(aenderung["werte"], json!({ ANDERER_AUSGANG: false }));
+
+    // Ein zweiter Client bekommt beim Verbinden den vollstaendigen Stand —
+    // nicht nur, was seit seinem Erscheinen passiert ist.
+    let (mut zweiter, _) = verbinden(adresse).await;
+    let vollbild = naechste_nachricht(&mut zweiter).await;
+    assert_eq!(vollbild["art"], json!("vollbild"));
+    assert_eq!(
+        vollbild["werte"],
+        json!({ AUSGANG: true, ANDERER_AUSGANG: false })
+    );
+
+    // Und beide sehen dieselbe naechste Aenderung.
+    aufbau.melden(AUSGANG, false);
+    for client in [&mut verbindung, &mut zweiter] {
+        let aenderung = naechste_nachricht(client).await;
+        assert_eq!(aenderung["werte"], json!({ AUSGANG: false }));
+    }
+}
+
+async fn verbinden(
+    adresse: SocketAddr,
+) -> (
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    tokio_tungstenite::tungstenite::handshake::client::Response,
+) {
+    let ziel = format!("ws://{adresse}/ws");
+    let bis = tokio::time::Instant::now() + GEDULD;
+
+    loop {
+        match tokio_tungstenite::connect_async(ziel.clone()).await {
+            Ok(verbunden) => return verbunden,
+            Err(fehler) if tokio::time::Instant::now() < bis => {
+                // Der Server im anderen Thread ist noch nicht so weit.
+                let _ = fehler;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(fehler) => panic!("Verbindung zu {ziel} nicht moeglich: {fehler}"),
+        }
+    }
+}

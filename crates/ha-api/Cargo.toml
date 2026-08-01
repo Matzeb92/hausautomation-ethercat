@@ -5,7 +5,36 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# Kern, Fachlogik, Konfiguration — aber weder ha-quellen noch ha-laufzeit noch
+# ha-sicherheit. Dieses Crate kann kein `Schreibrecht` herstellen; jeder Befehl
+# von aussen laeuft zwangslaeufig durch die Befehlsqueue.
 [dependencies]
 ha-kern.workspace = true
 ha-geraete.workspace = true
 ha-konfiguration.workspace = true
+
+# Webserver mit WebSocket. `ws` ist ein Zusatzmerkmal von axum und nicht in den
+# Vorgaben enthalten.
+axum = { version = "0.8", features = ["ws"] }
+
+# Laufzeit fuer axum. Nur die Teile, die gebraucht werden: Mehrfaden-Zeitplaner,
+# TCP-Annahme, Zeitgeber fuer den Abholtakt, Synchronisierung fuer die
+# Rundsendung an die WebSocket-Clients.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# Die Endpunkte werden direkt gegen den Router geprueft, ohne Socket und ohne
+# echten Buszyklus: `oneshot` schickt eine Anfrage hinein und liefert die
+# Antwort zurueck.
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+
+# WebSocket-Client fuer den Live-Test. Der Server bekommt dabei einen echten
+# Socket und eine echte Gegenstelle — der Weg vom veroeffentlichten Stand bis
+# zur Nachricht im Browser laesst sich sonst nicht als Ganzes pruefen.
+tokio-tungstenite = "0.30"
+futures-util = "0.3"

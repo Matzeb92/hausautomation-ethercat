@@ -1,0 +1,151 @@
+//! WebSocket: Zustandsaenderungen an alle verbundenen Clients.
+//!
+//! # Wie die Aenderungen entstehen
+//!
+//! Der Buszyklus ruft niemanden. Er legt seinen Stand im
+//! `Zustandsverteiler` hin und geht weiter. Hier holt eine Aufgabe ihn im
+//! festen Abholtakt ab, **vergleicht ihn mit dem zuletzt gesendeten** und
+//! schickt den Unterschied an alle Clients.
+//!
+//! Der Vergleich steht damit in der Bedien-Welt und nicht im Takt. Das ist der
+//! Kern des Zuschnitts: der Zyklus weiss nicht, wie viele Browser
+//! angeschlossen sind, ob einer langsam ist und ob ueberhaupt einer zusieht.
+//!
+//! Ausgelassene Zwischenstaende sind unschaedlich. Wird zwischen zwei
+//! Abholungen zweimal geschaltet, sieht der Browser den Netto-Unterschied — nie
+//! einen falschen Zustand. Fuer eine Zustandsanzeige ist das genau richtig.
+//!
+//! # Wenn ein Client nicht hinterherkommt
+//!
+//! Jeder Client haengt an einer begrenzten Warteschlange. Laeuft sie ueber,
+//! wird ihm ein neues Vollbild geschickt, statt ihn mit luechenhaften
+//! Aenderungen weiterlaufen zu lassen. Reicht auch das nicht, wird er getrennt
+//! und holt sich beim Neuverbinden ein Vollbild. Den Buszyklus erreicht davon
+//! nichts: zwischen ihm und dieser Warteschlange steht der Verteiler.
+
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::response::Response;
+use serde_json::{json, Value};
+use tokio::sync::broadcast::error::RecvError;
+
+use ha_kern::verteilung::Zustandsschnappschuss;
+
+use crate::rest::wert_als_json;
+use crate::{Bedienwelt, ABHOLTAKT};
+
+/// Holt im festen Takt beim Verteiler ab und sendet Unterschiede.
+///
+/// Laeuft, solange der Webserver laeuft.
+pub async fn verteilen(welt: Arc<Bedienwelt>) {
+    let mut letzter = welt.verteiler.lesen();
+    let mut takt = tokio::time::interval(ABHOLTAKT);
+    takt.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        takt.tick().await;
+
+        let jetzt = welt.verteiler.lesen();
+        // Der Stand steigt mit jeder Veroeffentlichung, und veroeffentlicht
+        // wird nur bei echter Aenderung. In einem stillen Haus passiert hier
+        // also nichts als dieser Vergleich.
+        if jetzt.stand() == letzter.stand() {
+            continue;
+        }
+
+        let aenderungen = jetzt.unterschied_zu(&letzter);
+        letzter = jetzt;
+        if aenderungen.is_empty() {
+            continue;
+        }
+
+        let werte: serde_json::Map<String, Value> = aenderungen
+            .into_iter()
+            .map(|(id, wert)| (id.text().to_owned(), wert_als_json(wert)))
+            .collect();
+
+        // Kein Empfaenger ist kein Fehler: dann sieht gerade niemand zu.
+        let _ = welt.live.send(
+            json!({
+                "art": "aenderung",
+                "stand": letzter.stand(),
+                "werte": werte,
+            })
+            .to_string(),
+        );
+    }
+}
+
+pub async fn verbinden(
+    aufstieg: WebSocketUpgrade,
+    State(welt): State<Arc<Bedienwelt>>,
+) -> Response {
+    aufstieg.on_upgrade(move |verbindung| bedienen(verbindung, welt))
+}
+
+async fn bedienen(mut verbindung: WebSocket, welt: Arc<Bedienwelt>) {
+    // Erst anmelden, dann das Vollbild holen: andersherum koennte zwischen
+    // beidem eine Aenderung durchrutschen und der Client bliebe auf einem
+    // veralteten Wert stehen. So bekommt er sie hoechstens doppelt, und
+    // derselbe Wert zweimal schadet nicht.
+    let mut zuhoerer = welt.live.subscribe();
+    let stand = welt.verteiler.lesen();
+
+    if verbindung
+        .send(Message::Text(vollbild(&stand).into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            nachricht = zuhoerer.recv() => match nachricht {
+                Ok(text) => {
+                    if verbindung.send(Message::Text(text.into())).await.is_err() {
+                        return;
+                    }
+                }
+                // Der Client haengt zu weit zurueck. Statt ihn mit
+                // luechenhaften Aenderungen weiterlaufen zu lassen, bekommt er
+                // den ganzen Zustand neu.
+                Err(RecvError::Lagged(_)) => {
+                    let stand = welt.verteiler.lesen();
+                    if verbindung
+                        .send(Message::Text(vollbild(&stand).into()))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(RecvError::Closed) => return,
+            },
+            // Der Client schickt nichts Fachliches — Befehle laufen ueber REST,
+            // damit sie denselben geprueften Weg nehmen wie jede andere
+            // Bedienung. Gelesen wird trotzdem, sonst blieben Ping und
+            // Verbindungsabbau unbemerkt.
+            eingang = verbindung.recv() => match eingang {
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => return,
+            },
+        }
+    }
+}
+
+fn vollbild(stand: &Zustandsschnappschuss) -> String {
+    let werte: serde_json::Map<String, Value> = stand
+        .alle()
+        .map(|(id, wert)| (id.text().to_owned(), wert_als_json(Some(*wert))))
+        .collect();
+
+    json!({
+        "art": "vollbild",
+        "stand": stand.stand(),
+        "werte": werte,
+    })
+    .to_string()
+}

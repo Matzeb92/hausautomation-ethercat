@@ -12,6 +12,9 @@ result-*
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 /daten/
 
 # Frontend (kommt spaeter nach web/, siehe README)

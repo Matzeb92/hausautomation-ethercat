@@ -12,65 +12,99 @@
 use std::error::Error;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ha_kern::befehl::Empfaenger;
-use ha_kern::quelle::{Quelle, QuellenFehler};
-use ha_kern::zuordnung::Zuordnung;
+use ha_kern::quelle::{Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::verteilung::{Betriebszaehler, Veroeffentlicher};
+use ha_kern::zuordnung::{Zuordnung, Zuordnungsposteingang};
 use ha_kern::zustandsabbild::Zustandsabbild;
 use ha_sicherheit::{Sicherheitsfehler, Sicherheitsschicht};
 
 /// Ein Buszyklus mit allem, was er dafuer besitzt.
 ///
 /// Der Zyklus haelt das Original des Zustandsabbilds. Nach aussen gibt er es
-/// nur lesend heraus.
+/// nie heraus — er legt ueber den [`Veroeffentlicher`] Abschriften hin, die die
+/// Bedien-Welt abholt, ohne ihn dabei aufzuhalten.
 pub struct Zyklus {
     quelle: Box<dyn Quelle>,
     sicherheit: Sicherheitsschicht,
     abbild: Zustandsabbild,
     befehle: Empfaenger,
     zuordnung: Zuordnung,
-    takte: u64,
-    verspaetete_takte: u64,
+    zuordnungspost: Zuordnungsposteingang,
+    veroeffentlicher: Veroeffentlicher,
+    zaehler: Arc<Betriebszaehler>,
+    scanauftrag: Arc<Scanauftrag>,
+}
+
+/// Alles, was der Zyklus zum Laufen braucht.
+///
+/// Als eigener Typ, weil `Zyklus::neu` sonst acht Stellungen haette und beim
+/// Verdrahten niemand mehr saehe, was wohin geht.
+pub struct Ausstattung {
+    pub quelle: Box<dyn Quelle>,
+    pub sicherheit: Sicherheitsschicht,
+    pub abbild: Zustandsabbild,
+    pub befehle: Empfaenger,
+    pub zuordnung: Zuordnung,
+    pub zuordnungspost: Zuordnungsposteingang,
+    pub veroeffentlicher: Veroeffentlicher,
+    pub zaehler: Arc<Betriebszaehler>,
+    pub scanauftrag: Arc<Scanauftrag>,
 }
 
 impl Zyklus {
-    pub fn neu(
-        quelle: Box<dyn Quelle>,
-        sicherheit: Sicherheitsschicht,
-        abbild: Zustandsabbild,
-        befehle: Empfaenger,
-        zuordnung: Zuordnung,
-    ) -> Self {
+    pub fn neu(ausstattung: Ausstattung) -> Self {
         Self {
-            quelle,
-            sicherheit,
-            abbild,
-            befehle,
-            zuordnung,
-            takte: 0,
-            verspaetete_takte: 0,
+            quelle: ausstattung.quelle,
+            sicherheit: ausstattung.sicherheit,
+            abbild: ausstattung.abbild,
+            befehle: ausstattung.befehle,
+            zuordnung: ausstattung.zuordnung,
+            zuordnungspost: ausstattung.zuordnungspost,
+            veroeffentlicher: ausstattung.veroeffentlicher,
+            zaehler: ausstattung.zaehler,
+            scanauftrag: ausstattung.scanauftrag,
         }
     }
 
     /// Ein einzelner Takt, immer in dieser Reihenfolge:
     ///
-    /// 1. alle wartenden Befehle durch die Sicherheitsschicht in den Sollzustand
-    /// 2. jeden Ausgang mit seinem Sollwert zur Quelle schreiben
-    /// 3. Prozessabbild mit der Quelle tauschen
-    /// 4. gemeldete Werte durch die Sicherheitsschicht ins Zustandsabbild
+    /// 1. eine neue Zuordnung uebernehmen, falls die Bedien-Welt eine geschickt hat
+    /// 2. alle wartenden Befehle durch die Sicherheitsschicht in den Sollzustand
+    /// 3. jeden Ausgang mit seinem Sollwert zur Quelle schreiben
+    /// 4. Prozessabbild mit der Quelle tauschen
+    /// 5. gemeldete Werte durch die Sicherheitsschicht ins Zustandsabbild
+    /// 6. den neuen Stand veroeffentlichen, falls sich etwas geaendert hat
     ///
     /// Blockiert nicht. Ist die Befehlsqueue leer, laeuft der Takt trotzdem
-    /// vollstaendig durch — Schritt 2 haelt die Ausgaenge bedient, worauf der
+    /// vollstaendig durch — Schritt 3 haelt die Ausgaenge bedient, worauf der
     /// Klemmen-Watchdog und das Notlicht-Ruhestromprinzip angewiesen sind.
     ///
-    /// Schritt 2 schreibt in jedem Takt **alle** Ausgaenge, nicht nur die
+    /// Schritt 3 schreibt in jedem Takt **alle** Ausgaenge, nicht nur die
     /// geaenderten. Das kostet ein paar Zuweisungen und spart die
     /// Fehlerquelle, die eine Aenderungsverfolgung mit sich braechte: ein
     /// verpasster Vermerk waere ein Ausgang, der stillschweigend im falschen
     /// Zustand bleibt.
+    ///
+    /// Schritt 6 ist der einzige Griff nach aussen, und er ist ein atomarer
+    /// Zeigertausch. Wie lange die Bedien-Welt mit dem Stand danach beschaeftigt
+    /// ist, geht den Zyklus nichts an — siehe `ha_kern::verteilung`.
     pub fn schritt(&mut self) -> Result<(), LaufzeitFehler> {
+        if let Some(neue) = self.zuordnungspost.abholen() {
+            // Die Sicherheitsschicht wirft weg, was es nicht mehr gibt:
+            // Sollwerte ohne Datenpunkt waeren Ausgaenge, die niemand mehr
+            // bedient. Die alte Zuordnung faellt dabei hier im Takt weg — das
+            // kostet Mikrosekunden und passiert nur, wenn der Nutzer gerade
+            // konfiguriert, nicht im Dauerbetrieb.
+            self.sicherheit
+                .zuordnung_gewechselt(&mut self.abbild, &neue);
+            self.zuordnung = neue;
+        }
+
         while let Some(befehl) = self.befehle.abholen() {
             self.sicherheit.anwenden(befehl)?;
         }
@@ -88,8 +122,32 @@ impl Zyklus {
             }
         }
 
-        self.takte = self.takte.saturating_add(1);
+        self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
+        self.zaehler.takt_gezaehlt();
         Ok(())
+    }
+
+    /// Fuehrt einen angeforderten Bus-Scan aus, falls einer ansteht.
+    ///
+    /// Laeuft **zwischen** zwei Takten, nie in einem: der Scan allokiert, er
+    /// dauert, und bei EtherCAT fuehrt er den Bus durch INIT zurueck nach OP.
+    /// Solange er laeuft, werden die Klemmen nicht bedient und ihre Watchdogs
+    /// schlagen zu. Das ist der Preis eines erneuten Scans und liegt in der
+    /// Natur der Sache — nicht an dieser Umsetzung.
+    ///
+    /// Ein fehlgeschlagener Scan beendet die Schleife nicht: das Ergebnis geht
+    /// als Fehler an die Bedien-Welt, und der Zyklus laeuft mit der bisherigen
+    /// Zuordnung weiter.
+    fn scan_erledigen(&mut self) {
+        if !self.scanauftrag.angefordert() {
+            return;
+        }
+
+        match self.quelle.scannen() {
+            Ok(funde) => self.scanauftrag.ergebnis_melden(funde, None),
+            Err(fehler) => self.scanauftrag.ergebnis_melden(Vec::new(), Some(fehler)),
+        }
+        self.zaehler.scan_gezaehlt();
     }
 
     /// Laeuft im festen Takt, solange `weiterlaufen` gesetzt ist.
@@ -117,8 +175,22 @@ impl Zyklus {
         weiterlaufen: &AtomicBool,
     ) -> Result<(), LaufzeitFehler> {
         let mut naechster = Instant::now();
+        let mut vorheriger_beginn: Option<Instant> = None;
 
         while weiterlaufen.load(Ordering::Relaxed) {
+            // Zwischen zwei Takten, nie in einem. Nach einem Scan ist der
+            // gemessene Abstand zwangslaeufig gross — er wird deshalb nicht in
+            // die Taktluecke gerechnet, sonst waere die Diagnosezahl eine
+            // Mischung aus zwei ganz verschiedenen Dingen.
+            self.scan_erledigen();
+
+            let beginn = Instant::now();
+            if let Some(vorher) = vorheriger_beginn {
+                self.zaehler
+                    .taktluecke_gemeldet(beginn.duration_since(vorher));
+            }
+            vorheriger_beginn = Some(beginn);
+
             // Hier bricht die Schleife beim ersten Fehler ab. Fuer einen
             // verlorenen Rahmen ist das die falsche Antwort — siehe die
             // bekannte Luecke oben und in docs/phasen.md.
@@ -128,8 +200,11 @@ impl Zyklus {
             match naechster.checked_duration_since(Instant::now()) {
                 Some(rest) => thread::sleep(rest),
                 None => {
-                    self.verspaetete_takte = self.verspaetete_takte.saturating_add(1);
+                    self.zaehler.verspaetung_gezaehlt();
                     naechster = Instant::now();
+                    // Ein Scan hat den Takt fuer laenger unterbrochen; die
+                    // Messung setzt danach neu auf.
+                    vorheriger_beginn = None;
                 }
             }
         }
@@ -138,25 +213,38 @@ impl Zyklus {
     }
 
     /// Lesender Blick auf das Zustandsabbild.
+    ///
+    /// Nur fuer den Besitzer des Zyklus — die Bedien-Welt liest ueber den
+    /// `Zustandsverteiler`, weil sie den Zyklus dabei nicht aufhalten darf.
     pub fn abbild(&self) -> &Zustandsabbild {
         &self.abbild
     }
 
-    /// Lesender Blick auf die Zuordnung — die Diagnose braucht beides
-    /// zusammen, um Datenpunkte anzuzeigen.
+    /// Lesender Blick auf die Zuordnung.
     pub fn zuordnung(&self) -> &Zuordnung {
         &self.zuordnung
     }
 
     /// Gelaufene Takte seit dem Start.
     pub fn takte(&self) -> u64 {
-        self.takte
+        self.zaehler.takte()
     }
 
     /// Takte, die ihren Termin verpasst haben. Bleibt der Wert nicht bei
     /// nahezu null, ist die Anlage in Watchdog-Gefahr.
     pub fn verspaetete_takte(&self) -> u64 {
-        self.verspaetete_takte
+        self.zaehler.verspaetete_takte()
+    }
+
+    /// Groesster gemessener Abstand zwischen zwei Taktbeginnen.
+    ///
+    /// Die aussagekraeftigere Zahl von beiden: `verspaetete_takte` zaehlt nur,
+    /// **dass** ein Termin verpasst wurde, nicht **wie weit**. Ein einzelner
+    /// Aussetzer von 200 ms sieht dort aus wie eine Verspaetung um eine
+    /// Mikrosekunde — hier nicht. Naehert sich der Wert den rund 100 ms des
+    /// Klemmen-Watchdogs, faellt im Haus gleich das Licht aus.
+    pub fn laengste_taktluecke(&self) -> Duration {
+        self.zaehler.laengste_taktluecke()
     }
 }
 
@@ -198,7 +286,8 @@ mod tests {
     use ha_kern::befehl::{befehlsqueue, Absender, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
     use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quellenzustand};
-    use ha_kern::zuordnung::{Eintrag, Zuordnung};
+    use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
+    use ha_kern::zuordnung::{zuordnungspost, Eintrag, Zuordnung, Zuordnungsgeber};
     use ha_kern::zustandsabbild::kern_starten;
 
     const AUSGANG: &str = "test.a1";
@@ -278,16 +367,35 @@ mod tests {
         zuordnung
     }
 
-    fn zyklus_bauen() -> (Zyklus, Absender) {
+    /// Baut einen Zyklus um eine beliebige Quelle. Liefert alles zurueck, was
+    /// die Bedien-Welt in den Tests braucht.
+    fn zyklus_bauen_mit(
+        quelle: AttrappenQuelle,
+        zuordnung: Zuordnung,
+    ) -> (Zyklus, Absender, Arc<Zustandsverteiler>, Zuordnungsgeber) {
         let (abbild, recht) = kern_starten();
         let (absender, empfaenger) = befehlsqueue();
-        let zyklus = Zyklus::neu(
-            Box::<AttrappenQuelle>::default(),
-            Sicherheitsschicht::neu(recht),
+        let (verteiler, veroeffentlicher) = verteilung_starten();
+        let (geber, posteingang) = zuordnungspost();
+
+        let zyklus = Zyklus::neu(Ausstattung {
+            quelle: Box::new(quelle),
+            sicherheit: Sicherheitsschicht::neu(recht),
             abbild,
-            empfaenger,
-            zuordnung_bauen(),
-        );
+            befehle: empfaenger,
+            zuordnung,
+            zuordnungspost: posteingang,
+            veroeffentlicher,
+            zaehler: Arc::new(Betriebszaehler::default()),
+            scanauftrag: Scanauftrag::neu(),
+        });
+
+        (zyklus, absender, verteiler, geber)
+    }
+
+    fn zyklus_bauen() -> (Zyklus, Absender) {
+        let (zyklus, absender, _verteiler, _geber) =
+            zyklus_bauen_mit(AttrappenQuelle::default(), zuordnung_bauen());
         (zyklus, absender)
     }
 
@@ -315,26 +423,89 @@ mod tests {
 
     #[test]
     fn eingang_erscheint_im_zustandsabbild() {
-        let (abbild, recht) = kern_starten();
-        let (_absender, empfaenger) = befehlsqueue();
         let mut quelle = AttrappenQuelle::default();
         quelle
             .eingaenge
             .insert(Kanaladresse::neu(EINGANG), Wert::Digital(true));
-
-        let mut zyklus = Zyklus::neu(
-            Box::new(quelle),
-            Sicherheitsschicht::neu(recht),
-            abbild,
-            empfaenger,
-            zuordnung_bauen(),
-        );
+        let (mut zyklus, _absender, _verteiler, _geber) =
+            zyklus_bauen_mit(quelle, zuordnung_bauen());
 
         let id = DatenpunktId::neu(EINGANG);
         assert_eq!(zyklus.abbild().lesen(&id), None);
 
         assert_eq!(zyklus.schritt(), Ok(()));
         assert_eq!(zyklus.abbild().lesen(&id), Some(Wert::Digital(true)));
+    }
+
+    /// Was der Zyklus im Abbild fuehrt, muss die Bedien-Welt ohne Umweg ueber
+    /// den Zyklus sehen.
+    #[test]
+    fn veroeffentlichter_stand_folgt_dem_abbild() {
+        let (mut zyklus, absender, verteiler, _geber) =
+            zyklus_bauen_mit(AttrappenQuelle::default(), zuordnung_bauen());
+        let id = DatenpunktId::neu(AUSGANG);
+
+        assert_eq!(verteiler.lesen().anzahl(), 0);
+
+        assert_eq!(zyklus.schritt(), Ok(()));
+        let nach_erstem = verteiler.lesen();
+        assert_eq!(nach_erstem.lesen(&id), Some(Wert::Digital(false)));
+
+        // Ein stiller Takt aendert nichts und veroeffentlicht deshalb nicht.
+        assert_eq!(zyklus.schritt(), Ok(()));
+        assert_eq!(verteiler.lesen().stand(), nach_erstem.stand());
+
+        absender
+            .senden(Befehl::Schalten {
+                datenpunkt: id.clone(),
+                wert: Wert::Digital(true),
+            })
+            .expect("Empfaenger lebt");
+        assert_eq!(zyklus.schritt(), Ok(()));
+
+        assert!(verteiler.lesen().stand() > nach_erstem.stand());
+        assert_eq!(verteiler.lesen().lesen(&id), Some(Wert::Digital(true)));
+    }
+
+    /// Benennt der Nutzer einen Kanal um, faehrt der Zyklus ab dem naechsten
+    /// Takt die neue Zuordnung ab — und der alte Datenpunkt verschwindet
+    /// vollstaendig, statt als Geist stehen zu bleiben.
+    #[test]
+    fn neue_zuordnung_wird_im_laufenden_betrieb_uebernommen() {
+        let (mut zyklus, absender, verteiler, geber) =
+            zyklus_bauen_mit(AttrappenQuelle::default(), zuordnung_bauen());
+        let unbenannt = DatenpunktId::neu(AUSGANG);
+        let benannt = DatenpunktId::neu("licht.kueche");
+
+        absender
+            .senden(Befehl::Schalten {
+                datenpunkt: unbenannt.clone(),
+                wert: Wert::Digital(true),
+            })
+            .expect("Empfaenger lebt");
+        assert_eq!(zyklus.schritt(), Ok(()));
+        assert_eq!(
+            verteiler.lesen().lesen(&unbenannt),
+            Some(Wert::Digital(true))
+        );
+
+        let mut neue = Zuordnung::leer();
+        neue.aufnehmen(
+            benannt.clone(),
+            Eintrag {
+                quelle: QuellenId::neu("test"),
+                adresse: Kanaladresse::neu(AUSGANG),
+                richtung: Leserichtung::Ausgang,
+            },
+        );
+        geber.senden(neue).expect("Zyklus lebt");
+        assert_eq!(zyklus.schritt(), Ok(()));
+
+        let stand = verteiler.lesen();
+        assert_eq!(stand.lesen(&unbenannt), None);
+        // Sicherheitsregel 4: der neue Name startet aus.
+        assert_eq!(stand.lesen(&benannt), Some(Wert::Digital(false)));
+        assert_eq!(zyklus.zuordnung().anzahl(), 1);
     }
 
     /// Sicherheitsregel 4: ein Ausgang, den niemand befohlen hat, wird aktiv

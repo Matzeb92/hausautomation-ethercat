@@ -7,6 +7,10 @@
 
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use arc_swap::ArcSwapOption;
 
 use crate::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
 
@@ -77,6 +81,76 @@ pub trait Quelle: Send {
     /// Wird aus dem Echtzeit-Thread gerufen und darf **niemals** blockieren —
     /// kein Warten auf Netz, Datenbank oder Datei.
     fn zyklus(&mut self) -> Result<(), QuellenFehler>;
+}
+
+/// Was ein Scan ergeben hat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scanergebnis {
+    /// Laufende Nummer. Die Bedien-Welt erkennt daran, dass ihr Auftrag
+    /// erledigt ist.
+    pub stand: u64,
+    pub funde: Vec<Kanalfund>,
+    /// Gesetzt, wenn der Scan fehlgeschlagen ist. Dann ist `funde` leer.
+    pub fehler: Option<QuellenFehler>,
+}
+
+/// Ein aus der Oberflaeche angeforderter Bus-Scan.
+///
+/// # Warum das ueber die Echtzeit-Welt laeuft
+///
+/// Die Quelle gehoert dem Buszyklus — nur er darf sie anfassen. Ein Scan darf
+/// aber nicht **im** Takt laufen: er allokiert, er dauert, und bei EtherCAT
+/// fuehrt er den Bus durch INIT zurueck nach OP. Deshalb liegt er **zwischen**
+/// zwei Takten, und der Zyklus schaut vor jedem Takt nach, ob einer ansteht.
+///
+/// Das hat einen Preis, der benannt gehoert: waehrend eines erneuten Scans
+/// werden die Klemmen nicht bedient, ihre Watchdogs schlagen zu und die
+/// Ausgaenge fallen ab. Ein Scan ist deshalb nichts, was nebenbei passiert —
+/// die Oberflaeche muss ihn als das anbieten, was er ist.
+#[derive(Debug, Default)]
+pub struct Scanauftrag {
+    angefordert: AtomicBool,
+    ergebnis: ArcSwapOption<Scanergebnis>,
+    stand: AtomicU64,
+}
+
+impl Scanauftrag {
+    pub fn neu() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Bedien-Welt: fordert einen Scan an. Kehrt sofort zurueck.
+    pub fn anfordern(&self) {
+        self.angefordert.store(true, Ordering::SeqCst);
+    }
+
+    /// Echtzeit-Welt: `true`, wenn ein Scan ansteht. Nimmt die Anforderung
+    /// dabei zurueck.
+    pub fn angefordert(&self) -> bool {
+        self.angefordert.swap(false, Ordering::SeqCst)
+    }
+
+    /// Echtzeit-Welt: legt das Ergebnis hin.
+    pub fn ergebnis_melden(&self, funde: Vec<Kanalfund>, fehler: Option<QuellenFehler>) {
+        let stand = self.stand.load(Ordering::SeqCst).wrapping_add(1);
+        self.ergebnis.store(Some(Arc::new(Scanergebnis {
+            stand,
+            funde,
+            fehler,
+        })));
+        self.stand.store(stand, Ordering::SeqCst);
+    }
+
+    /// Bedien-Welt: das zuletzt gemeldete Ergebnis. `None` heisst: noch nie
+    /// gescannt.
+    pub fn ergebnis(&self) -> Option<Arc<Scanergebnis>> {
+        self.ergebnis.load_full()
+    }
+
+    /// Bedien-Welt: Nummer des zuletzt gemeldeten Ergebnisses.
+    pub fn stand(&self) -> u64 {
+        self.stand.load(Ordering::SeqCst)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

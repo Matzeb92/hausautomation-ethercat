@@ -1,0 +1,585 @@
+//! Tests der REST-Endpunkte.
+//!
+//! Geprueft wird direkt gegen den Router — ohne Socket, ohne echten Buszyklus
+//! und ohne Hardware. An der Stelle des Zyklus steht die Empfangsseite der
+//! Befehlsqueue: der Test sieht damit genau das, was die Echtzeit-Welt sehen
+//! wuerde, und kann nachweisen, dass jeder Schaltbefehl tatsaechlich dort
+//! ankommt und nirgends sonst.
+
+mod gemeinsam;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use ha_kern::befehl::Befehl;
+use ha_kern::datenpunkt::{DatenpunktId, Wert};
+
+use gemeinsam::{aufbauen, ANDERER_AUSGANG, AUSGANG, EINGANG};
+
+async fn anfragen(
+    router: &Router,
+    methode: &str,
+    pfad: &str,
+    koerper: Option<Value>,
+) -> (StatusCode, Value) {
+    let bau = Request::builder().method(methode).uri(pfad);
+    let anfrage = match koerper {
+        Some(inhalt) => bau
+            .header("content-type", "application/json")
+            .body(Body::from(inhalt.to_string())),
+        None => bau.body(Body::empty()),
+    }
+    .expect("Anfrage baubar");
+
+    let antwort = router
+        .clone()
+        .oneshot(anfrage)
+        .await
+        .expect("Router antwortet");
+    let kode = antwort.status();
+    let rohdaten = antwort
+        .into_body()
+        .collect()
+        .await
+        .expect("Koerper lesbar")
+        .to_bytes();
+
+    let inhalt = if rohdaten.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&rohdaten).unwrap_or(Value::Null)
+    };
+    (kode, inhalt)
+}
+
+// ----- Diagnose und Einmessen ----------------------------------------------
+
+/// Nach dem ersten Scan ist jeder Kanal in der Diagnose sichtbar und
+/// bedienbar — ohne dass irgendetwas benannt waere.
+#[tokio::test]
+async fn frisch_gescannt_sind_alle_kanaele_unbenannt_sichtbar() {
+    let aufbau = aufbauen();
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/datenpunkte", None).await;
+
+    assert_eq!(kode, StatusCode::OK);
+    let punkte = inhalt["datenpunkte"].as_array().expect("Liste");
+    assert_eq!(punkte.len(), 4);
+    assert!(punkte.iter().all(|punkt| punkt["benannt"] == json!(false)));
+    assert!(punkte
+        .iter()
+        .all(|punkt| punkt["verfuegbar"] == json!(true)));
+    // Noch kein Takt gelaufen: kein Wert ist nicht dasselbe wie "aus".
+    assert!(punkte.iter().all(|punkt| punkt["wert"] == Value::Null));
+}
+
+/// Der Kern des Einmessens: ein unbenannter Ausgang laesst sich schalten, und
+/// der Befehl landet in der Befehlsqueue — dem einzigen Weg nach unten.
+#[tokio::test]
+async fn ein_unbenannter_ausgang_laesst_sich_schalten() {
+    let aufbau = aufbauen();
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/datenpunkte/{AUSGANG}/schalten"),
+        Some(json!({ "wert": true })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu(AUSGANG),
+            wert: Wert::Digital(true),
+        })
+    );
+}
+
+#[tokio::test]
+async fn auf_einen_eingang_laesst_sich_nicht_schreiben() {
+    let aufbau = aufbauen();
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/datenpunkte/{EINGANG}/schalten"),
+        Some(json!({ "wert": true })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert!(inhalt["fehler"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Eingang"));
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Ein Datenpunkt, dessen Kanal nicht am Bus ist, wird abgewiesen — und zwar
+/// mit einer Meldung, die sagt warum. Kein Befehl geht auf die Reise.
+#[tokio::test]
+async fn ein_datenpunkt_ohne_kanal_wird_abgewiesen() {
+    let aufbau = aufbauen();
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/datenpunkte/gibt.es.nicht/schalten",
+        Some(json!({ "wert": true })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    assert!(inhalt["fehler"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("nicht am Bus"));
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+// ----- Benennen ------------------------------------------------------------
+
+/// Benennen ist eine Umbenennung: der alte Name verschwindet, der neue kommt.
+#[tokio::test]
+async fn benennen_verschiebt_den_datenpunkt_auf_den_neuen_namen() {
+    let aufbau = aufbauen();
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche", "bezeichnung": "Deckenlicht" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+
+    // Unter dem alten Namen geht nichts mehr.
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/datenpunkte/{AUSGANG}/schalten"),
+        Some(json!({ "wert": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CONFLICT);
+
+    // Unter dem neuen schon.
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/datenpunkte/licht.kueche/schalten",
+        Some(json!({ "wert": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.kueche"),
+            wert: Wert::Digital(true),
+        })
+    );
+
+    // Der Nachbarkanal bleibt unbenannt und bedienbar.
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/datenpunkte", None).await;
+    let ids: Vec<&str> = inhalt["datenpunkte"]
+        .as_array()
+        .expect("Liste")
+        .iter()
+        .filter_map(|punkt| punkt["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"licht.kueche"));
+    assert!(ids.contains(&ANDERER_AUSGANG));
+    assert!(!ids.contains(&AUSGANG));
+}
+
+#[tokio::test]
+async fn ein_name_darf_nicht_die_adresse_eines_anderen_kanals_sein() {
+    let aufbau = aufbauen();
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": ANDERER_AUSGANG })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    assert!(inhalt["fehler"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("unbedienbar"));
+}
+
+#[tokio::test]
+async fn geloeste_zuordnung_macht_den_kanal_wieder_unbenannt() {
+    let aufbau = aufbauen();
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "DELETE",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/datenpunkte/{AUSGANG}/schalten"),
+        Some(json!({ "wert": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+}
+
+// ----- Zustand -------------------------------------------------------------
+
+/// Was der Zyklus veroeffentlicht, sieht die API sofort — ohne den Zyklus
+/// dabei anzuhalten.
+#[tokio::test]
+async fn veroeffentlichte_werte_erscheinen_in_der_diagnose() {
+    let mut aufbau = aufbauen();
+
+    aufbau.melden(AUSGANG, true);
+    aufbau.melden(ANDERER_AUSGANG, false);
+
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/datenpunkte", None).await;
+    assert_eq!(kode, StatusCode::OK);
+    assert!(inhalt["stand"].as_u64().unwrap_or(0) > 0);
+
+    let punkte = inhalt["datenpunkte"].as_array().expect("Liste");
+    let wert_von = |id: &str| {
+        punkte
+            .iter()
+            .find(|punkt| punkt["id"] == json!(id))
+            .map(|punkt| punkt["wert"].clone())
+            .expect("Datenpunkt vorhanden")
+    };
+
+    assert_eq!(wert_von(AUSGANG), json!(true));
+    assert_eq!(wert_von(ANDERER_AUSGANG), json!(false));
+    // Nie gemeldet heisst null, nicht false.
+    assert_eq!(wert_von(EINGANG), Value::Null);
+}
+
+// ----- Raeume und Geraete --------------------------------------------------
+
+#[tokio::test]
+async fn raeume_anlegen_sortieren_loeschen() {
+    let aufbau = aufbauen();
+
+    let mut ids = Vec::new();
+    for name in ["Kueche", "Flur", "Bad"] {
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/raeume",
+            Some(json!({ "name": name })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CREATED);
+        ids.push(inhalt["id"].as_i64().expect("Nummer"));
+    }
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/raeume/reihenfolge",
+        Some(json!({ "ids": [ids[2], ids[0], ids[1]] })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/raeume", None).await;
+    let namen: Vec<&str> = inhalt["raeume"]
+        .as_array()
+        .expect("Liste")
+        .iter()
+        .filter_map(|raum| raum["name"].as_str())
+        .collect();
+    assert_eq!(namen, vec!["Bad", "Kueche", "Flur"]);
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "DELETE",
+        &format!("/api/raeume/{}", ids[0]),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (kode, _) = anfragen(&aufbau.router(), "DELETE", "/api/raeume/9999", None).await;
+    assert_eq!(kode, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ein_licht_laesst_sich_anlegen_und_schalten() {
+    let mut aufbau = aufbauen();
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+    let (_, raum) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/raeume",
+        Some(json!({ "name": "Kueche" })),
+    )
+    .await;
+
+    let (kode, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Deckenlicht",
+            "art": "licht",
+            "raum": raum["id"],
+            "datenpunkte": { "schalten": "licht.kueche" },
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+    let id = geraet["id"].as_i64().expect("Nummer");
+
+    aufbau.melden("licht.kueche", true);
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+    let geraete = inhalt["geraete"].as_array().expect("Liste");
+    assert_eq!(geraete.len(), 1);
+    assert_eq!(geraete[0]["schaltbar"], json!(true));
+    assert_eq!(geraete[0]["verfuegbar"], json!(true));
+    assert_eq!(geraete[0]["werte"]["schalten"], json!(true));
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/geraete/{id}/schalten"),
+        Some(json!({ "an": false })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.kueche"),
+            wert: Wert::Digital(false),
+        })
+    );
+}
+
+/// Eine Lampe an einem Eingang ist ein Konfigurationsfehler, und der soll beim
+/// Anlegen auffallen — nicht spaeter, wenn beim Druecken nichts passiert.
+#[tokio::test]
+async fn ein_licht_an_einem_eingang_wird_abgewiesen() {
+    let aufbau = aufbauen();
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{EINGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "taster.flur" })),
+    )
+    .await;
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Falsch",
+            "art": "licht",
+            "datenpunkte": { "schalten": "taster.flur" },
+        })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert!(inhalt["fehler"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Ausgang"));
+}
+
+#[tokio::test]
+async fn ein_sensor_laesst_sich_nicht_schalten() {
+    let aufbau = aufbauen();
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{EINGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "taster.flur" })),
+    )
+    .await;
+    let (kode, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Flurtaster",
+            "art": "sensor",
+            "datenpunkte": { "messwert": "taster.flur" },
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/geraete/{}/schalten", geraet["id"]),
+        Some(json!({ "an": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+#[tokio::test]
+async fn eine_unbekannte_geraeteart_wird_abgewiesen() {
+    let aufbau = aufbauen();
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Wohnzimmer",
+            "art": "rollladen",
+            "datenpunkte": {},
+        })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert!(inhalt["fehler"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("rollladen"));
+}
+
+// ----- Sicherung -----------------------------------------------------------
+
+#[tokio::test]
+async fn konfiguration_laesst_sich_sichern_und_wieder_einspielen() {
+    let aufbau = aufbauen();
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche", "bezeichnung": "Deckenlicht" })),
+    )
+    .await;
+    let (_, raum) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/raeume",
+        Some(json!({ "name": "Kueche" })),
+    )
+    .await;
+    anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Deckenlicht",
+            "art": "licht",
+            "raum": raum["id"],
+            "datenpunkte": { "schalten": "licht.kueche" },
+        })),
+    )
+    .await;
+
+    let (kode, sicherung) = anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+    assert_eq!(kode, StatusCode::OK);
+
+    // In eine frische Anlage einspielen.
+    let andere = aufbauen();
+    let (kode, bericht) = anfragen(
+        &andere.router(),
+        "PUT",
+        "/api/konfiguration",
+        Some(sicherung.clone()),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(bericht["geraete"], json!(1));
+
+    let (_, danach) = anfragen(&andere.router(), "GET", "/api/konfiguration", None).await;
+    assert_eq!(danach, sicherung);
+
+    // Und der eingespielte Name ist sofort bedienbar.
+    let (kode, _) = anfragen(
+        &andere.router(),
+        "POST",
+        "/api/datenpunkte/licht.kueche/schalten",
+        Some(json!({ "wert": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn eine_sicherung_aus_fremder_version_wird_abgewiesen() {
+    let aufbau = aufbauen();
+    let (_, mut sicherung) = anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+    sicherung["schema_version"] = json!(99);
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/konfiguration",
+        Some(sicherung),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+}
+
+// ----- Bus -----------------------------------------------------------------
+
+#[tokio::test]
+async fn der_abgleich_ist_abrufbar() {
+    let aufbau = aufbauen();
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/bus/abgleich", None).await;
+
+    assert_eq!(kode, StatusCode::OK);
+    // Eine frische Anlage: zwei neue Klemmen, kein Mangel.
+    assert_eq!(inhalt["beanstandet"], json!(false));
+    assert_eq!(inhalt["unbenannt"], json!(4));
+    assert_eq!(inhalt["befunde"].as_array().expect("Liste").len(), 2);
+}
+
+/// Die Diagnoseansicht braucht die Betriebszahlen des Zyklus. Sie kommen aus
+/// dem `Betriebszaehler` und nicht aus dem Zyklus selbst — sonst muesste die
+/// API ihn dafuer anhalten.
+#[tokio::test]
+async fn der_bus_meldet_seine_betriebszahlen() {
+    let aufbau = aufbauen();
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/bus", None).await;
+
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(inhalt["busse"].as_array().expect("Liste").len(), 1);
+    assert_eq!(inhalt["busse"][0]["quellen_id"], json!("mock"));
+    assert_eq!(inhalt["zyklus"]["takte"], json!(0));
+}

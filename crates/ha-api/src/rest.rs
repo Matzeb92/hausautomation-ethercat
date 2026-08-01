@@ -1,0 +1,819 @@
+//! Die REST-Endpunkte.
+//!
+//! Alle Schaltbefehle — vom Panel, aus der Diagnose, beim Einmessen — gehen
+//! denselben Weg: [`ha_kern::befehl::Absender`], Befehlsqueue,
+//! Sicherheitsschicht. Es gibt keinen Sondermodus und keine Umgehung. Dass es
+//! keine geben *kann*, prueft der Compiler: dieses Crate sieht `ha-sicherheit`
+//! nicht und kann kein `Schreibrecht` herstellen.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle};
+use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
+use ha_konfiguration::{richtung_als_text, Befund, KonfigFehler, Sicherung};
+
+use crate::{jetzt, sperren, ws, Bedienwelt, SCAN_ZEITGRENZE};
+
+pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
+    Router::new()
+        .route("/api/bus", get(bus))
+        .route("/api/bus/scan", post(scannen))
+        .route("/api/bus/abgleich", get(abgleich))
+        .route("/api/klemmen", get(klemmen))
+        .route(
+            "/api/kanaele/{adresse}/zuordnung",
+            put(zuordnung_setzen).delete(zuordnung_loesen),
+        )
+        .route("/api/raeume", get(raeume).post(raum_anlegen))
+        .route("/api/raeume/reihenfolge", put(raeume_sortieren))
+        .route(
+            "/api/raeume/{id}",
+            patch(raum_umbenennen).delete(raum_loeschen),
+        )
+        .route("/api/geraete", get(geraete).post(geraet_anlegen))
+        .route(
+            "/api/geraete/{id}",
+            patch(geraet_aendern).delete(geraet_loeschen),
+        )
+        .route("/api/geraete/{id}/schalten", post(geraet_schalten))
+        .route("/api/datenpunkte", get(datenpunkte))
+        .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
+        .route(
+            "/api/konfiguration",
+            get(konfiguration_holen).put(konfiguration_einspielen),
+        )
+        .route("/api/gesundheit", get(gesundheit))
+        .route("/ws", get(ws::verbinden))
+        .with_state(bedienwelt)
+}
+
+/// Lebenszeichen fuer den Dienst-Watchdog und die Inbetriebnahme.
+async fn gesundheit(State(welt): State<Arc<Bedienwelt>>) -> Json<Value> {
+    Json(json!({
+        "takte": welt.zaehler.takte(),
+        "verspaetete_takte": welt.zaehler.verspaetete_takte(),
+        "laengste_taktluecke_ms": welt.zaehler.laengste_taktluecke().as_millis(),
+    }))
+}
+
+// ----- Bus und Scan --------------------------------------------------------
+
+async fn bus(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let busse = sperren(&welt.konfiguration).busse()?;
+    let stand = welt.verteiler.lesen();
+
+    Ok(Json(json!({
+        "busse": busse.iter().map(|bus| json!({
+            "id": bus.id,
+            "quellen_id": bus.quellen_id,
+            "name": bus.name,
+            "art": bus.art,
+            "schnittstelle": bus.schnittstelle,
+            "zuletzt_gescannt": bus.zuletzt_gescannt,
+        })).collect::<Vec<_>>(),
+        "zyklus": {
+            "takte": welt.zaehler.takte(),
+            "verspaetete_takte": welt.zaehler.verspaetete_takte(),
+            "laengste_taktluecke_ms": welt.zaehler.laengste_taktluecke().as_millis(),
+            "scans": welt.zaehler.scans(),
+            "stand": stand.stand(),
+            "datenpunkte": stand.anzahl(),
+        },
+    })))
+}
+
+/// Scannt den Bus neu.
+///
+/// Der Scan gehoert der Echtzeit-Welt, weil ihr die Quelle gehoert. Er laeuft
+/// zwischen zwei Takten — und in dieser Zeit werden die Klemmen nicht bedient,
+/// ihre Watchdogs schlagen zu und die Ausgaenge fallen ab. Das liegt in der
+/// Natur eines erneuten Bus-Scans: bei EtherCAT geht der Strang dabei durch
+/// INIT zurueck nach OP. Die Oberflaeche muss den Endpunkt deshalb als das
+/// anbieten, was er ist, und nicht als beilaeufige Aktualisierung.
+async fn scannen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let vorher = welt.scanauftrag.stand();
+    welt.scanauftrag.anfordern();
+
+    let begonnen = Instant::now();
+    let ergebnis = loop {
+        if welt.scanauftrag.stand() != vorher {
+            match welt.scanauftrag.ergebnis() {
+                Some(ergebnis) => break ergebnis,
+                None => return Err(Fehler::Zyklus(String::from("Scanergebnis fehlt"))),
+            }
+        }
+        if begonnen.elapsed() > SCAN_ZEITGRENZE {
+            return Err(Fehler::Zeitgrenze(format!(
+                "der Buszyklus hat den Scan in {} s nicht ausgefuehrt — laeuft er noch?",
+                SCAN_ZEITGRENZE.as_secs()
+            )));
+        }
+        tokio::time::sleep(crate::ABHOLTAKT).await;
+    };
+
+    if let Some(fehler) = &ergebnis.fehler {
+        return Err(Fehler::Zyklus(fehler.to_string()));
+    }
+
+    // Erst vergleichen, dann sichern: danach waere die Konfiguration
+    // angeglichen und der Abgleich faende naturgemaess keine Abweichung mehr.
+    let neuer_abgleich = {
+        let mut konfiguration = sperren(&welt.konfiguration);
+        let neuer_abgleich = konfiguration.abgleichen(welt.bus.id, &ergebnis.funde)?;
+        konfiguration.scan_sichern(welt.bus.id, &ergebnis.funde, jetzt())?;
+        neuer_abgleich
+    };
+
+    *sperren(&welt.letzter_scan) = ergebnis.funde.clone();
+    *sperren(&welt.letzter_abgleich) = neuer_abgleich.clone();
+    welt.zuordnung_erneuern()?;
+
+    Ok(Json(abgleich_als_json(&neuer_abgleich)))
+}
+
+async fn abgleich(State(welt): State<Arc<Bedienwelt>>) -> Json<Value> {
+    Json(abgleich_als_json(&sperren(&welt.letzter_abgleich)))
+}
+
+fn abgleich_als_json(abgleich: &ha_konfiguration::Abgleich) -> Value {
+    json!({
+        "beanstandet": abgleich.beanstandet(),
+        "zusammenfassung": abgleich.zusammenfassung(),
+        "kanaele_am_bus": abgleich.kanaele_am_bus,
+        "benannt_und_verfuegbar": abgleich.benannt_und_verfuegbar,
+        "unbenannt": abgleich.unbenannt,
+        "benannt_ohne_kanal": abgleich.benannt_ohne_kanal,
+        "befunde": abgleich.befunde.iter().map(befund_als_json).collect::<Vec<_>>(),
+    })
+}
+
+fn befund_als_json(befund: &Befund) -> Value {
+    let schwerwiegend = befund.schwerwiegend();
+    match befund {
+        Befund::KlemmeFehlt {
+            position,
+            typ,
+            betroffene_datenpunkte,
+        } => json!({
+            "art": "klemme_fehlt",
+            "schwerwiegend": schwerwiegend,
+            "position": position,
+            "typ": typ,
+            "betroffene_datenpunkte": betroffene_datenpunkte,
+            "text": format!(
+                "An Position {position} fehlt die Klemme {typ}. {} Datenpunkte sind ohne Kanal.",
+                betroffene_datenpunkte.len()
+            ),
+        }),
+        Befund::KlemmeAnders {
+            position,
+            erwartet,
+            gefunden,
+        } => json!({
+            "art": "klemme_anders",
+            "schwerwiegend": schwerwiegend,
+            "position": position,
+            "erwartet": erwartet,
+            "gefunden": gefunden,
+            "text": format!(
+                "An Position {position} steht {gefunden}, erwartet war {erwartet}."
+            ),
+        }),
+        Befund::KlemmeUnerwartet { position, typ } => json!({
+            "art": "klemme_unerwartet",
+            "schwerwiegend": schwerwiegend,
+            "position": position,
+            "typ": typ,
+            "text": format!(
+                "An Position {position} ist eine neue Klemme {typ}. \
+                 Ihre Kanaele sind unter ihrer Adresse bedienbar."
+            ),
+        }),
+        Befund::KanalFehlt {
+            adresse,
+            datenpunkt,
+        } => json!({
+            "art": "kanal_fehlt",
+            "schwerwiegend": schwerwiegend,
+            "adresse": adresse,
+            "datenpunkt": datenpunkt,
+            "text": format!(
+                "Der Kanal {adresse} zu {datenpunkt} ist nicht am Bus. \
+                 Der Name bleibt gespeichert."
+            ),
+        }),
+        Befund::RichtungAnders {
+            adresse,
+            datenpunkt,
+            erwartet,
+            gefunden,
+        } => json!({
+            "art": "richtung_anders",
+            "schwerwiegend": schwerwiegend,
+            "adresse": adresse,
+            "datenpunkt": datenpunkt,
+            "erwartet": richtung_als_text(*erwartet),
+            "gefunden": richtung_als_text(*gefunden),
+            "text": format!(
+                "Der Kanal {adresse} ({datenpunkt}) ist jetzt ein {}, gespeichert war ein {}.",
+                richtung_als_text(*gefunden),
+                richtung_als_text(*erwartet)
+            ),
+        }),
+    }
+}
+
+// ----- Klemmen und Kanaele -------------------------------------------------
+
+async fn klemmen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let klemmen = sperren(&welt.konfiguration).klemmen(welt.bus.id)?;
+    let am_bus: Vec<String> = sperren(&welt.letzter_scan)
+        .iter()
+        .map(|fund| fund.adresse.text().to_owned())
+        .collect();
+    let stand = welt.verteiler.lesen();
+    let zuordnung = welt.zuordnung();
+
+    let klemmen: Vec<Value> = klemmen
+        .into_iter()
+        .map(|klemme| {
+            let kanaele: Vec<Value> = klemme
+                .kanaele
+                .iter()
+                .map(|kanal| {
+                    // Der Datenpunkt eines unbenannten Kanals ist seine
+                    // Adresse — genau so faehrt der Zyklus ihn ab.
+                    let id = DatenpunktId::neu(
+                        kanal
+                            .datenpunkt
+                            .clone()
+                            .unwrap_or_else(|| kanal.adresse.clone()),
+                    );
+                    let verfuegbar = zuordnung.eintrag(&id).is_some();
+                    json!({
+                        "adresse": kanal.adresse,
+                        "nummer": kanal.nummer,
+                        "richtung": richtung_als_text(kanal.richtung),
+                        "datenpunkt": id.text(),
+                        "benannt": kanal.datenpunkt.is_some(),
+                        "bezeichnung": kanal.bezeichnung,
+                        "am_bus": am_bus.contains(&kanal.adresse),
+                        "verfuegbar": verfuegbar,
+                        "wert": wert_als_json(stand.lesen(&id)),
+                    })
+                })
+                .collect();
+            json!({
+                "position": klemme.position,
+                "hersteller": klemme.hersteller,
+                "typ": klemme.typ,
+                "revision": klemme.revision,
+                "am_bus": klemme.kanaele.iter().any(|kanal| am_bus.contains(&kanal.adresse)),
+                "kanaele": kanaele,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "stand": stand.stand(), "klemmen": klemmen })))
+}
+
+#[derive(Debug, Deserialize)]
+struct ZuordnungWunsch {
+    datenpunkt: String,
+    #[serde(default)]
+    bezeichnung: Option<String>,
+}
+
+async fn zuordnung_setzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(adresse): Path<String>,
+    Json(wunsch): Json<ZuordnungWunsch>,
+) -> Result<Json<Value>, Fehler> {
+    sperren(&welt.konfiguration).zuordnung_setzen(
+        &adresse,
+        &wunsch.datenpunkt,
+        wunsch.bezeichnung.as_deref(),
+    )?;
+    welt.zuordnung_erneuern()?;
+
+    Ok(Json(json!({
+        "adresse": adresse,
+        "datenpunkt": wunsch.datenpunkt.trim(),
+        "hinweis": "Der Ausgang startet unter dem neuen Namen aus.",
+    })))
+}
+
+async fn zuordnung_loesen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(adresse): Path<String>,
+) -> Result<StatusCode, Fehler> {
+    let geloest = sperren(&welt.konfiguration).zuordnung_loesen(&adresse)?;
+    if !geloest {
+        return Err(Fehler::NichtGefunden(format!(
+            "der Kanal {adresse} ist nicht benannt"
+        )));
+    }
+    welt.zuordnung_erneuern()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ----- Raeume --------------------------------------------------------------
+
+async fn raeume(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let raeume = sperren(&welt.konfiguration).raeume()?;
+    Ok(Json(json!({
+        "raeume": raeume.iter().map(|raum| json!({
+            "id": raum.id,
+            "name": raum.name,
+            "reihenfolge": raum.reihenfolge,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct RaumWunsch {
+    name: String,
+}
+
+async fn raum_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<RaumWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let id = sperren(&welt.konfiguration).raum_anlegen(&wunsch.name)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": wunsch.name.trim() })),
+    ))
+}
+
+async fn raum_umbenennen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<RaumWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).raum_umbenennen(id, &wunsch.name)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "kein Raum mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn raum_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).raum_loeschen(id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "kein Raum mit der Nummer {id}"
+        )))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Reihenfolge {
+    ids: Vec<i64>,
+}
+
+async fn raeume_sortieren(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<Reihenfolge>,
+) -> Result<StatusCode, Fehler> {
+    sperren(&welt.konfiguration).raeume_sortieren(&wunsch.ids)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ----- Geraete -------------------------------------------------------------
+
+async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let zeilen = sperren(&welt.konfiguration).geraete()?;
+    let stand = welt.verteiler.lesen();
+    let zuordnung = welt.zuordnung();
+
+    let geraete: Vec<Value> = zeilen
+        .into_iter()
+        .map(|zeile| {
+            let art = Geraeteart::aus_text(&zeile.art);
+            let werte: BTreeMap<&str, Value> = zeile
+                .rollen
+                .iter()
+                .map(|(rolle, datenpunkt)| {
+                    let id = DatenpunktId::neu(datenpunkt.as_str());
+                    (rolle.as_str(), wert_als_json(stand.lesen(&id)))
+                })
+                .collect();
+            // "Nicht verfuegbar" ist nicht dasselbe wie "aus": haengt der
+            // Datenpunkt an einer Klemme, die nicht am Bus ist, hat er keinen
+            // Wert, und die Oberflaeche darf keinen vortaeuschen.
+            let verfuegbar = zeile.rollen.values().all(|name| {
+                zuordnung
+                    .eintrag(&DatenpunktId::neu(name.as_str()))
+                    .is_some()
+            });
+
+            json!({
+                "id": zeile.id,
+                "name": zeile.name,
+                "art": zeile.art,
+                "art_bekannt": art.is_ok(),
+                "schaltbar": art.map(Geraeteart::schaltbar).unwrap_or(false),
+                "raum": zeile.raum,
+                "reihenfolge": zeile.reihenfolge,
+                "datenpunkte": zeile.rollen,
+                "verfuegbar": verfuegbar,
+                "werte": werte,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "stand": stand.stand(), "geraete": geraete })))
+}
+
+#[derive(Debug, Deserialize)]
+struct GeraetWunsch {
+    name: String,
+    art: String,
+    #[serde(default)]
+    raum: Option<i64>,
+    /// Rolle auf Datenpunktnamen, etwa `{"schalten": "licht.kueche"}`.
+    datenpunkte: BTreeMap<String, String>,
+}
+
+async fn geraet_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<GeraetWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let mut konfiguration = sperren(&welt.konfiguration);
+    geraet_pruefen(&konfiguration, &wunsch.art, &wunsch.datenpunkte)?;
+
+    let id = konfiguration.geraet_anlegen(
+        &wunsch.name,
+        &wunsch.art,
+        wunsch.raum,
+        &wunsch.datenpunkte,
+    )?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// Prueft ein Geraet, bevor es in die Datenbank geht.
+///
+/// Diese Uebersetzung von Text nach Fachbegriff sitzt bewusst hier und nicht in
+/// `ha-konfiguration`: nach den Abhaengigkeitsregeln kennt die Konfiguration
+/// `ha-geraete` nicht. `ha-api` ist die Stelle, an der beide zusammenkommen —
+/// und die Stelle, an der Eingaben von aussen geprueft gehoeren.
+fn geraet_pruefen(
+    konfiguration: &ha_konfiguration::Konfiguration,
+    art: &str,
+    datenpunkte: &BTreeMap<String, String>,
+) -> Result<(), Fehler> {
+    let art = Geraeteart::aus_text(art)?;
+
+    let mut rollen = Vec::new();
+    for (rolle, datenpunkt) in datenpunkte {
+        let rolle = Rolle::aus_text(rolle)?;
+        rollen.push(rolle);
+
+        match konfiguration.datenpunkt_richtung(datenpunkt)? {
+            None => return Err(KonfigFehler::DatenpunktUnbekannt(datenpunkt.clone()).into()),
+            Some(richtung) if richtung != rolle.richtung() => {
+                return Err(Geraetefehler::RichtungFalsch {
+                    rolle,
+                    erwartet: rolle.richtung(),
+                }
+                .into())
+            }
+            Some(_) => {}
+        }
+    }
+
+    // Ueber ein leeres Geraet baut sich `Geraet::rollen_pruefen` die Antwort
+    // selbst — dieselbe Pruefung wie in der Fachlogik, nicht eine zweite
+    // daneben.
+    let probe = Geraet {
+        id: 0,
+        name: String::new(),
+        art,
+        raum: None,
+        reihenfolge: 0,
+        datenpunkte: rollen
+            .into_iter()
+            .map(|rolle| (rolle, DatenpunktId::neu("")))
+            .collect(),
+    };
+    probe.rollen_pruefen()?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct GeraetAenderung {
+    #[serde(default)]
+    name: Option<String>,
+    /// Doppeltes `Option`: aussen "nicht angegeben", innen "keinem Raum
+    /// zugeordnet".
+    #[serde(default, deserialize_with = "doppelt_optional")]
+    raum: Option<Option<i64>>,
+    #[serde(default)]
+    reihenfolge: Option<i64>,
+}
+
+fn doppelt_optional<'de, D>(geber: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<i64>::deserialize(geber).map(Some)
+}
+
+async fn geraet_aendern(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(aenderung): Json<GeraetAenderung>,
+) -> Result<StatusCode, Fehler> {
+    let geaendert = sperren(&welt.konfiguration).geraet_aendern(
+        id,
+        aenderung.name.as_deref(),
+        aenderung.raum,
+        aenderung.reihenfolge,
+    )?;
+    if geaendert {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "kein Geraet mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn geraet_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).geraet_loeschen(id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "kein Geraet mit der Nummer {id}"
+        )))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SchaltWunsch {
+    an: bool,
+}
+
+async fn geraet_schalten(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<SchaltWunsch>,
+) -> Result<StatusCode, Fehler> {
+    let zeile = sperren(&welt.konfiguration)
+        .geraet(id)?
+        .ok_or_else(|| Fehler::NichtGefunden(format!("kein Geraet mit der Nummer {id}")))?;
+
+    let mut datenpunkte = BTreeMap::new();
+    for (rolle, name) in &zeile.rollen {
+        datenpunkte.insert(Rolle::aus_text(rolle)?, DatenpunktId::neu(name.as_str()));
+    }
+    let geraet = Geraet {
+        id: zeile.id,
+        name: zeile.name,
+        art: Geraeteart::aus_text(&zeile.art)?,
+        raum: zeile.raum,
+        reihenfolge: zeile.reihenfolge,
+        datenpunkte,
+    };
+
+    let befehl = geraet.schaltbefehl(wunsch.an)?;
+    let ha_kern::befehl::Befehl::Schalten { datenpunkt, wert } = befehl;
+    schalten(&welt, &datenpunkt, wert)
+}
+
+#[derive(Debug, Deserialize)]
+struct WertWunsch {
+    wert: bool,
+}
+
+/// Schaltet einen einzelnen Datenpunkt.
+///
+/// Der Weg fuers Einmessen: unbenannte Kanaele heissen wie ihre Adresse und
+/// lassen sich damit sofort schalten, ohne dass jemand benennen muesste, was er
+/// noch nicht kennt. Kein Sondermodus — derselbe Befehlsweg wie beim Panel.
+async fn datenpunkt_schalten(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<String>,
+    Json(wunsch): Json<WertWunsch>,
+) -> Result<StatusCode, Fehler> {
+    schalten(&welt, &DatenpunktId::neu(id), Wert::Digital(wunsch.wert))
+}
+
+fn schalten(welt: &Bedienwelt, id: &DatenpunktId, wert: Wert) -> Result<StatusCode, Fehler> {
+    let zuordnung = welt.zuordnung();
+    let Some(eintrag) = zuordnung.eintrag(id) else {
+        return Err(Fehler::NichtVerfuegbar(format!(
+            "der Datenpunkt {id} ist nicht am Bus — die Klemme fehlt oder der Name ist unbekannt"
+        )));
+    };
+
+    match eintrag.richtung {
+        Leserichtung::Ausgang => {}
+        Leserichtung::Eingang => {
+            return Err(Fehler::Ungueltig(format!(
+                "{id} ist ein Eingang; auf einen Eingang laesst sich nicht schreiben"
+            )))
+        }
+    }
+
+    welt.befehle
+        .senden(ha_kern::befehl::Befehl::Schalten {
+            datenpunkt: id.clone(),
+            wert,
+        })
+        .map_err(|fehler| Fehler::Zyklus(fehler.to_string()))?;
+
+    // Angenommen, nicht ausgefuehrt: der Befehl wirkt im naechsten Takt, und
+    // was dabei herauskommt, meldet der Zyklus ueber den WebSocket. Ein
+    // "erledigt" waere hier eine Behauptung ueber die Anlage, die diese Schicht
+    // gar nicht pruefen kann.
+    Ok(StatusCode::ACCEPTED)
+}
+
+// ----- Datenpunkte ---------------------------------------------------------
+
+async fn datenpunkte(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let stand = welt.verteiler.lesen();
+    let zuordnung = welt.zuordnung();
+    let benennungen: BTreeMap<String, (String, Option<String>)> = sperren(&welt.konfiguration)
+        .klemmen(welt.bus.id)?
+        .into_iter()
+        .flat_map(|klemme| klemme.kanaele)
+        .filter_map(|kanal| {
+            kanal
+                .datenpunkt
+                .map(|name| (name, (kanal.adresse, kanal.bezeichnung)))
+        })
+        .collect();
+
+    let mut datenpunkte: Vec<Value> = zuordnung
+        .alle()
+        .map(|(id, eintrag)| {
+            json!({
+                "id": id.text(),
+                "adresse": eintrag.adresse.text(),
+                "quelle": eintrag.quelle.text(),
+                "richtung": richtung_als_text(eintrag.richtung),
+                "benannt": benennungen.contains_key(id.text()),
+                "bezeichnung": benennungen.get(id.text()).and_then(|(_, text)| text.clone()),
+                "verfuegbar": true,
+                "wert": wert_als_json(stand.lesen(id)),
+            })
+        })
+        .collect();
+
+    // Benannte Datenpunkte, deren Kanal nicht am Bus ist. Sie stehen weiter in
+    // der Konfiguration und gehoeren in die Anzeige — als "nicht verfuegbar",
+    // nicht als "aus".
+    for (name, (adresse, bezeichnung)) in &benennungen {
+        if zuordnung
+            .eintrag(&DatenpunktId::neu(name.as_str()))
+            .is_none()
+        {
+            datenpunkte.push(json!({
+                "id": name,
+                "adresse": adresse,
+                "quelle": welt.bus.quellen_id,
+                "richtung": Value::Null,
+                "benannt": true,
+                "bezeichnung": bezeichnung,
+                "verfuegbar": false,
+                "wert": Value::Null,
+            }));
+        }
+    }
+
+    Ok(Json(json!({
+        "stand": stand.stand(),
+        "datenpunkte": datenpunkte,
+    })))
+}
+
+pub(crate) fn wert_als_json(wert: Option<Wert>) -> Value {
+    match wert {
+        // `null` heisst "noch nie gemeldet" und ist etwas anderes als `false`.
+        None => Value::Null,
+        Some(Wert::Digital(gesetzt)) => Value::Bool(gesetzt),
+    }
+}
+
+// ----- Konfiguration sichern und einspielen --------------------------------
+
+async fn konfiguration_holen(
+    State(welt): State<Arc<Bedienwelt>>,
+) -> Result<Json<Sicherung>, Fehler> {
+    Ok(Json(sperren(&welt.konfiguration).exportieren()?))
+}
+
+async fn konfiguration_einspielen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(sicherung): Json<Sicherung>,
+) -> Result<Json<Value>, Fehler> {
+    // Erst pruefen, was diese Schicht pruefen kann: Geraetearten und Rollen
+    // deutet `ha-konfiguration` nicht. Eine Sicherung mit einer unbekannten Art
+    // wuerde sonst still in der Datenbank landen und erst beim Lesen auffallen.
+    for geraet in &sicherung.geraete {
+        let art = Geraeteart::aus_text(&geraet.art)?;
+        let mut rollen = BTreeMap::new();
+        for rolle in geraet.rollen.keys() {
+            rollen.insert(Rolle::aus_text(rolle)?, DatenpunktId::neu(""));
+        }
+        Geraet {
+            id: 0,
+            name: geraet.name.clone(),
+            art,
+            raum: None,
+            reihenfolge: 0,
+            datenpunkte: rollen,
+        }
+        .rollen_pruefen()?;
+    }
+
+    sperren(&welt.konfiguration).importieren(&sicherung)?;
+    welt.zuordnung_erneuern()?;
+
+    Ok(Json(json!({
+        "raeume": sicherung.raeume.len(),
+        "geraete": sicherung.geraete.len(),
+        "hinweis": "Alle Ausgaenge starten aus.",
+    })))
+}
+
+// ----- Fehler --------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum Fehler {
+    Konfiguration(KonfigFehler),
+    Geraet(Geraetefehler),
+    NichtGefunden(String),
+    Ungueltig(String),
+    /// Der Datenpunkt gibt es, aber sein Kanal ist nicht am Bus.
+    NichtVerfuegbar(String),
+    Zeitgrenze(String),
+    Zyklus(String),
+}
+
+impl From<KonfigFehler> for Fehler {
+    fn from(fehler: KonfigFehler) -> Self {
+        Self::Konfiguration(fehler)
+    }
+}
+
+impl From<Geraetefehler> for Fehler {
+    fn from(fehler: Geraetefehler) -> Self {
+        Self::Geraet(fehler)
+    }
+}
+
+impl IntoResponse for Fehler {
+    fn into_response(self) -> Response {
+        let (kode, text) = match &self {
+            Self::Konfiguration(fehler) => (konfig_kode(fehler), fehler.to_string()),
+            Self::Geraet(fehler) => (StatusCode::BAD_REQUEST, fehler.to_string()),
+            Self::NichtGefunden(text) => (StatusCode::NOT_FOUND, text.clone()),
+            Self::Ungueltig(text) => (StatusCode::BAD_REQUEST, text.clone()),
+            Self::NichtVerfuegbar(text) => (StatusCode::CONFLICT, text.clone()),
+            Self::Zeitgrenze(text) => (StatusCode::GATEWAY_TIMEOUT, text.clone()),
+            Self::Zyklus(text) => (StatusCode::SERVICE_UNAVAILABLE, text.clone()),
+        };
+        (kode, Json(json!({ "fehler": text }))).into_response()
+    }
+}
+
+fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
+    match fehler {
+        KonfigFehler::BusUnbekannt(_)
+        | KonfigFehler::KanalUnbekannt(_)
+        | KonfigFehler::DatenpunktUnbekannt(_) => StatusCode::NOT_FOUND,
+        KonfigFehler::NameVergeben(_) | KonfigFehler::NameIstFremdeKanaladresse { .. } => {
+            StatusCode::CONFLICT
+        }
+        KonfigFehler::NameLeer
+        | KonfigFehler::SortierungUnvollstaendig { .. }
+        | KonfigFehler::SicherungVersion { .. }
+        | KonfigFehler::SicherungUnschluessig(_) => StatusCode::BAD_REQUEST,
+        KonfigFehler::Datenbank(_) | KonfigFehler::SchemaZuNeu { .. } => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
+}

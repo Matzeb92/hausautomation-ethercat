@@ -7,3 +7,8 @@ license.workspace = true
 
 # Der Kern haengt bewusst von keinem anderen Crate des Projekts ab.
 [dependencies]
+# Wartefreie Uebergabe des Zustandsabbilds an die Bedien-Welt. Die eine
+# Fremdabhaengigkeit des Kerns, und sie traegt eine Sicherheitszusage: der
+# Buszyklus darf beim Veroeffentlichen auf keinen Leser warten. Begruendung in
+# `verteilung.rs`.
+arc-swap = "1.9"

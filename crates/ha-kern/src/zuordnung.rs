@@ -7,11 +7,33 @@
 //! der Nutzer spaeter in der Oberflaeche um, aendert sich hier ein Schluessel
 //! und sonst nichts.
 //!
-//! Gefuellt wird das Verzeichnis in Phase 1 aus dem Bus-Scan
-//! ([`Zuordnung::vom_scan_uebernehmen`]). Sobald die Konfiguration in SQLite
-//! liegt, kommt es von dort.
+//! # Woher das Verzeichnis kommt
+//!
+//! Aus zwei Quellen, und die Trennung ist wichtig:
+//!
+//! - Was der Nutzer **benannt** hat, steht in der Konfigurationsdatenbank und
+//!   wird von `ha-konfiguration` eingetragen.
+//! - Jeder gefundene Kanal **ohne** Namen kommt ueber
+//!   [`Zuordnung::unbenannte_uebernehmen`] dazu und traegt seine Kanaladresse
+//!   als Namen.
+//!
+//! Damit gilt: **jeder gefundene Kanal hat genau einen Datenpunkt.** Ein frisch
+//! gescannter Schaltschrank ist ab dem ersten Takt vollstaendig bedienbar — man
+//! muss ihn zum Einmessen nicht erst benennen, und das Benennen ist danach eine
+//! Umbenennung, kein Freischalten. Ein unbenannter Datenpunkt ist dabei ein
+//! ganz gewoehnlicher: derselbe Befehlsweg, derselbe Sollzustand, dieselbe
+//! Sicherheitsschicht. Es gibt keinen Einmessmodus.
+//!
+//! Was **nicht** gefunden wurde, steht hier nicht — auch dann nicht, wenn der
+//! Nutzer es benannt hat. Sonst liefe der Zyklus in jedem Takt in einen
+//! `UnbekannterKanal` und eine einzige ausgefallene Klemme legte die ganze
+//! Anlage still. In der Konfiguration bleibt der Name selbstverstaendlich
+//! stehen.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::datenpunkt::{Datenpunkt, DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use crate::quelle::Kanalfund;
@@ -25,7 +47,7 @@ pub struct Eintrag {
     pub richtung: Leserichtung,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Zuordnung {
     eintraege: BTreeMap<DatenpunktId, Eintrag>,
 }
@@ -66,16 +88,38 @@ impl Zuordnung {
         self.eintraege.len()
     }
 
-    /// Uebernimmt ein Scanergebnis eins zu eins: jeder gefundene Kanal wird zu
-    /// einem Datenpunkt, dessen Id gleich seiner Adresse ist.
+    /// Nimmt jeden gefundenen Kanal auf, der noch keinen Datenpunkt traegt.
+    /// Seine Id ist dann seine Kanaladresse.
     ///
-    /// Ein Platzhalter, bis der Nutzer die Kanaele in der Oberflaeche benennt
-    /// und Raeumen zuordnet. Er sorgt dafuer, dass die Anlage direkt nach dem
-    /// Scan bedienbar und in der Diagnose sichtbar ist.
-    pub fn vom_scan_uebernehmen(&mut self, quelle: &QuellenId, funde: &[Kanalfund]) {
-        for fund in funde {
+    /// Aufzurufen **nach** den benannten Eintraegen aus der Konfiguration: was
+    /// der Nutzer benannt hat, behaelt seinen Namen, alles uebrige wird unter
+    /// seiner Adresse bedienbar. Damit ist ein frisch gescannter Schaltschrank
+    /// sofort einmessbar, ohne dass jemand benennen muesste, was er noch nicht
+    /// kennt.
+    ///
+    /// Traegt ein benannter Datenpunkt zufaellig den Namen der Adresse eines
+    /// anderen Kanals, gewinnt der benannte und der andere Kanal bekommt
+    /// keinen Datenpunkt. Das darf gar nicht erst vorkommen — `ha-konfiguration`
+    /// weist solche Namen beim Anlegen und beim Import zurueck.
+    pub fn unbenannte_uebernehmen(&mut self, quelle: &QuellenId, funde: &[Kanalfund]) {
+        let belegt: BTreeSet<&Kanaladresse> = self
+            .eintraege
+            .values()
+            .filter(|eintrag| &eintrag.quelle == quelle)
+            .map(|eintrag| &eintrag.adresse)
+            .collect();
+        let unbenannt: Vec<&Kanalfund> = funde
+            .iter()
+            .filter(|fund| !belegt.contains(&fund.adresse))
+            .collect();
+
+        for fund in unbenannt {
+            let id = DatenpunktId::neu(fund.adresse.text());
+            if self.eintraege.contains_key(&id) {
+                continue;
+            }
             self.aufnehmen(
-                DatenpunktId::neu(fund.adresse.text()),
+                id,
                 Eintrag {
                     quelle: quelle.clone(),
                     adresse: fund.adresse.clone(),
@@ -102,6 +146,64 @@ impl Zuordnung {
     }
 }
 
+/// Sendeseite fuer eine neue Zuordnung. Klonbar, gehoert der Bedien-Welt.
+#[derive(Debug, Clone)]
+pub struct Zuordnungsgeber(Sender<Zuordnung>);
+
+/// Empfangsseite. Genau eine, im Echtzeit-Thread.
+#[derive(Debug)]
+pub struct Zuordnungsposteingang(Receiver<Zuordnung>);
+
+/// Der Weg, auf dem eine geaenderte Konfiguration in den laufenden Zyklus
+/// kommt.
+///
+/// Wie bei der Befehlsqueue: der Zyklus holt ab, ohne zu warten. Die
+/// Bedien-Welt baut die neue Zuordnung fertig aus der Datenbank und schickt sie
+/// als Ganzes — der Zyklus faengt nie an, selbst nachzuschlagen.
+pub fn zuordnungspost() -> (Zuordnungsgeber, Zuordnungsposteingang) {
+    let (sender, receiver) = mpsc::channel();
+    (Zuordnungsgeber(sender), Zuordnungsposteingang(receiver))
+}
+
+impl Zuordnungsgeber {
+    pub fn senden(&self, zuordnung: Zuordnung) -> Result<(), ZuordnungFehler> {
+        self.0
+            .send(zuordnung)
+            .map_err(|_| ZuordnungFehler::EmpfaengerFort)
+    }
+}
+
+impl Zuordnungsposteingang {
+    /// Holt die zuletzt gesendete Zuordnung, ohne zu warten.
+    ///
+    /// Liegen mehrere vor, gilt die neueste; die aelteren werden verworfen.
+    /// Zwischenstaende einer Konfiguration nacheinander abzufahren haette
+    /// keinen Wert — der Nutzer will den Stand, den er zuletzt gespeichert hat.
+    pub fn abholen(&self) -> Option<Zuordnung> {
+        let mut neueste = None;
+        while let Ok(zuordnung) = self.0.try_recv() {
+            neueste = Some(zuordnung);
+        }
+        neueste
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZuordnungFehler {
+    /// Die Echtzeit-Welt nimmt keine Zuordnung mehr entgegen.
+    EmpfaengerFort,
+}
+
+impl fmt::Display for ZuordnungFehler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmpfaengerFort => write!(f, "Echtzeit-Welt nimmt keine Zuordnung mehr entgegen"),
+        }
+    }
+}
+
+impl Error for ZuordnungFehler {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,11 +227,11 @@ mod tests {
     }
 
     #[test]
-    fn scan_wird_eins_zu_eins_uebernommen() {
+    fn unbenannte_kanaele_werden_unter_ihrer_adresse_bedienbar() {
         let mut zuordnung = Zuordnung::leer();
         let quelle = QuellenId::neu("mock");
 
-        zuordnung.vom_scan_uebernehmen(
+        zuordnung.unbenannte_uebernehmen(
             &quelle,
             &[
                 fund("mock.p1.k1", Leserichtung::Eingang),
@@ -147,13 +249,69 @@ mod tests {
         );
     }
 
+    /// Der Fall aus dem Alltag: ein Kanal ist benannt, die uebrigen fuenfzehn
+    /// sind es nicht. Beide Sorten muessen nebeneinander bedienbar sein, und
+    /// der benannte darf nicht doppelt auftauchen.
+    #[test]
+    fn benannte_und_unbenannte_stehen_nebeneinander() {
+        let mut zuordnung = Zuordnung::leer();
+        let quelle = QuellenId::neu("mock");
+        let funde = [
+            fund("mock.p2.k1", Leserichtung::Ausgang),
+            fund("mock.p2.k2", Leserichtung::Ausgang),
+        ];
+
+        // So traegt `ha-konfiguration` ein, was der Nutzer benannt hat.
+        zuordnung.aufnehmen(
+            DatenpunktId::neu("licht.kueche"),
+            Eintrag {
+                quelle: quelle.clone(),
+                adresse: Kanaladresse::neu("mock.p2.k1"),
+                richtung: Leserichtung::Ausgang,
+            },
+        );
+        zuordnung.unbenannte_uebernehmen(&quelle, &funde);
+
+        assert_eq!(zuordnung.anzahl(), 2);
+        assert!(zuordnung
+            .eintrag(&DatenpunktId::neu("licht.kueche"))
+            .is_some());
+        assert!(zuordnung
+            .eintrag(&DatenpunktId::neu("mock.p2.k2"))
+            .is_some());
+        // Der benannte Kanal taucht nicht zusaetzlich unter seiner Adresse auf
+        // — sonst haette derselbe Ausgang zwei Sollwerte.
+        assert!(zuordnung
+            .eintrag(&DatenpunktId::neu("mock.p2.k1"))
+            .is_none());
+    }
+
+    #[test]
+    fn zuordnungspost_liefert_den_neuesten_stand() {
+        let (geber, posteingang) = zuordnungspost();
+        assert!(posteingang.abholen().is_none());
+
+        for adresse in ["mock.p1.k1", "mock.p1.k2", "mock.p1.k3"] {
+            let mut zuordnung = Zuordnung::leer();
+            zuordnung.unbenannte_uebernehmen(
+                &QuellenId::neu("mock"),
+                &[fund(adresse, Leserichtung::Eingang)],
+            );
+            assert_eq!(geber.senden(zuordnung), Ok(()));
+        }
+
+        let abgeholt = posteingang.abholen().expect("drei Staende gesendet");
+        assert!(abgeholt.eintrag(&DatenpunktId::neu("mock.p1.k3")).is_some());
+        assert!(posteingang.abholen().is_none());
+    }
+
     #[test]
     fn datenpunkt_ohne_wert_bleibt_unbekannt() {
         let (mut abbild, mut recht) = kern_starten();
         let mut zuordnung = Zuordnung::leer();
         let quelle = QuellenId::neu("mock");
 
-        zuordnung.vom_scan_uebernehmen(
+        zuordnung.unbenannte_uebernehmen(
             &quelle,
             &[
                 fund("mock.p1.k1", Leserichtung::Eingang),

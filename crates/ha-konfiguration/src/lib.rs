@@ -1,12 +1,1062 @@
 //! Persistenz der Nutzerkonfiguration in SQLite.
 //!
-//! Haelt Bus, Klemme, Kanal, Datenpunkt, Geraet und Raum — alles, was der
-//! Nutzer in der Oberflaeche anlegt. Reine Bedien-Welt: der Echtzeit-Zyklus
-//! greift nie hierauf zu, damit er nie auf die Platte wartet.
+//! Haelt Bus, Klemme, Kanal, Zuordnung, Geraet und Raum — alles, was der Nutzer
+//! in der Oberflaeche anlegt.
 //!
-//! Das Schema ist versioniert. Eine bestehende Konfiguration darf durch ein
-//! Update nie verloren gehen — Migrationen laufen nur vorwaerts und in einer
-//! Transaktion.
+//! # Reine Bedien-Welt
 //!
-//! Noch leer: Schema und Migrationen entstehen mit der Aufgabe, die den
-//! Bus-Scan persistiert.
+//! Der Echtzeit-Zyklus greift nie hierauf zu. Das ist keine Absprache, sondern
+//! eine Eigenschaft des Abhaengigkeitsgraphen: `ha-laufzeit` kennt dieses Crate
+//! nicht und sieht den Typ [`Konfiguration`] gar nicht. Ein Datenbankzugriff im
+//! Takt liesse sich dort nicht hinschreiben.
+//!
+//! Die fertige [`Zuordnung`] kommt beim Start als Ganzes zum Zyklus und danach
+//! ueber `ha_kern::zuordnung::zuordnungspost`. Der Zyklus schlaegt nie selbst
+//! etwas nach.
+//!
+//! # Schema und Migrationen
+//!
+//! Siehe [`schema`]. Migrationen laufen nur vorwaerts, jede in einer
+//! Transaktion. Eine bestehende Konfiguration darf durch ein Update nie
+//! verloren gehen.
+
+pub mod abgleich;
+pub mod schema;
+pub mod sicherung;
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt;
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
+use ha_kern::quelle::Kanalfund;
+use ha_kern::zuordnung::{Eintrag, Zuordnung};
+
+pub use abgleich::{Abgleich, Befund};
+pub use schema::SCHEMA_VERSION;
+pub use sicherung::Sicherung;
+
+/// Die geoeffnete Konfigurationsdatenbank.
+pub struct Konfiguration {
+    verbindung: Connection,
+}
+
+/// Ein Bus, wie er gespeichert ist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusZeile {
+    pub id: i64,
+    pub quellen_id: String,
+    pub name: String,
+    pub art: String,
+    pub schnittstelle: Option<String>,
+    /// Unix-Sekunden des letzten Scans. `None` heisst: noch nie gescannt.
+    pub zuletzt_gescannt: Option<i64>,
+}
+
+/// Eine Klemme mit ihren Kanaelen, so wie die Konfigurationsansicht sie zeigt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KlemmeZeile {
+    pub position: u16,
+    pub hersteller: String,
+    pub typ: String,
+    pub revision: u32,
+    pub kanaele: Vec<KanalZeile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KanalZeile {
+    pub adresse: String,
+    pub nummer: u16,
+    pub richtung: Leserichtung,
+    /// Der Name, den der Nutzer vergeben hat. `None` heisst: noch unbenannt —
+    /// der Kanal ist dann unter seiner Adresse bedienbar.
+    pub datenpunkt: Option<String>,
+    pub bezeichnung: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RaumZeile {
+    pub id: i64,
+    pub name: String,
+    pub reihenfolge: i64,
+}
+
+/// Ein Geraet, wie es gespeichert ist.
+///
+/// `art` und die Rollen stehen als Text — dieses Crate deutet sie nicht.
+/// `ha-geraete` kennt die Bedeutung, und `ha-api` uebersetzt an der Grenze, wo
+/// beide zusammenkommen. Das haelt den Abhaengigkeitsgraphen so, wie er in
+/// `docs/architektur.md` festgelegt ist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeraetZeile {
+    pub id: i64,
+    pub name: String,
+    pub art: String,
+    pub raum: Option<i64>,
+    pub reihenfolge: i64,
+    /// Rolle auf Datenpunktnamen.
+    pub rollen: BTreeMap<String, String>,
+}
+
+impl Konfiguration {
+    /// Oeffnet die Datenbankdatei und bringt sie auf den aktuellen Stand.
+    pub fn oeffnen(pfad: &Path) -> Result<Self, KonfigFehler> {
+        Self::aus_verbindung(Connection::open(pfad)?)
+    }
+
+    /// Eine Datenbank nur im Arbeitsspeicher. Fuer Tests.
+    pub fn im_speicher() -> Result<Self, KonfigFehler> {
+        Self::aus_verbindung(Connection::open_in_memory()?)
+    }
+
+    fn aus_verbindung(mut verbindung: Connection) -> Result<Self, KonfigFehler> {
+        // Ausserhalb jeder Transaktion zu setzen, sonst wirkt es nicht.
+        verbindung.pragma_update(None, "foreign_keys", true)?;
+        // Schreiber und Leser behindern einander nicht — die Bedien-Welt greift
+        // aus mehreren Anfragen gleichzeitig zu.
+        verbindung.pragma_update(None, "journal_mode", "WAL")?;
+        schema::migrieren(&mut verbindung)?;
+        Ok(Self { verbindung })
+    }
+
+    pub fn schema_version(&self) -> Result<u32, KonfigFehler> {
+        Ok(self
+            .verbindung
+            .query_row("PRAGMA user_version", [], |zeile| zeile.get(0))?)
+    }
+
+    // ----- Bus -------------------------------------------------------------
+
+    /// Legt den Bus an oder aktualisiert seine Stammdaten. Liefert seine Id.
+    pub fn bus_sichern(
+        &mut self,
+        quellen_id: &str,
+        name: &str,
+        art: &str,
+        schnittstelle: Option<&str>,
+    ) -> Result<i64, KonfigFehler> {
+        self.verbindung.execute(
+            "INSERT INTO bus (quellen_id, name, art, schnittstelle)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (quellen_id) DO UPDATE
+               SET name = excluded.name,
+                   art = excluded.art,
+                   schnittstelle = excluded.schnittstelle",
+            params![quellen_id, name, art, schnittstelle],
+        )?;
+        self.bus_id(quellen_id)
+    }
+
+    fn bus_id(&self, quellen_id: &str) -> Result<i64, KonfigFehler> {
+        self.verbindung
+            .query_row(
+                "SELECT id FROM bus WHERE quellen_id = ?1",
+                params![quellen_id],
+                |zeile| zeile.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| KonfigFehler::BusUnbekannt(quellen_id.to_owned()))
+    }
+
+    pub fn busse(&self) -> Result<Vec<BusZeile>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT id, quellen_id, name, art, schnittstelle, zuletzt_gescannt
+             FROM bus ORDER BY id",
+        )?;
+        let zeilen = abfrage.query_map([], |zeile| {
+            Ok(BusZeile {
+                id: zeile.get(0)?,
+                quellen_id: zeile.get(1)?,
+                name: zeile.get(2)?,
+                art: zeile.get(3)?,
+                schnittstelle: zeile.get(4)?,
+                zuletzt_gescannt: zeile.get(5)?,
+            })
+        })?;
+        Ok(zeilen.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    // ----- Scan und Abgleich ----------------------------------------------
+
+    /// Vergleicht die gespeicherte Konfiguration mit einem Scanergebnis.
+    ///
+    /// Aendert nichts. Aufzurufen **vor** [`Konfiguration::scan_sichern`] — sonst
+    /// waere die Konfiguration schon angeglichen und der Abgleich faende
+    /// naturgemaess keine Abweichung mehr.
+    pub fn abgleichen(&self, bus_id: i64, funde: &[Kanalfund]) -> Result<Abgleich, KonfigFehler> {
+        let klemmen = self.gespeicherte_klemmen(bus_id)?;
+        let kanaele = self.gespeicherte_kanaele(bus_id)?;
+        Ok(abgleich::vergleichen(&klemmen, &kanaele, funde))
+    }
+
+    fn gespeicherte_klemmen(
+        &self,
+        bus_id: i64,
+    ) -> Result<Vec<abgleich::GespeicherteKlemme>, KonfigFehler> {
+        let mut abfrage = self
+            .verbindung
+            .prepare("SELECT position, typ FROM klemme WHERE bus_id = ?1 ORDER BY position")?;
+        let zeilen = abfrage.query_map(params![bus_id], |zeile| {
+            Ok(abgleich::GespeicherteKlemme {
+                position: zeile.get::<_, i64>(0)? as u16,
+                typ: zeile.get(1)?,
+            })
+        })?;
+        Ok(zeilen.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn gespeicherte_kanaele(
+        &self,
+        bus_id: i64,
+    ) -> Result<Vec<abgleich::GespeicherterKanal>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT k.adresse, kl.position, k.richtung, z.datenpunkt
+             FROM kanal k
+             JOIN klemme kl ON kl.id = k.klemme_id
+             LEFT JOIN zuordnung z ON z.kanal_id = k.id
+             WHERE k.bus_id = ?1
+             ORDER BY kl.position, k.nummer",
+        )?;
+        let zeilen = abfrage.query_map(params![bus_id], |zeile| {
+            Ok(abgleich::GespeicherterKanal {
+                adresse: zeile.get(0)?,
+                position: zeile.get::<_, i64>(1)? as u16,
+                richtung: richtung_aus_text(&zeile.get::<_, String>(2)?),
+                datenpunkt: zeile.get(3)?,
+            })
+        })?;
+        Ok(zeilen.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Uebernimmt ein Scanergebnis in die Datenbank.
+    ///
+    /// **Loescht nie.** Eine Klemme, die der Scan nicht gefunden hat, bleibt
+    /// mitsamt ihren Kanaelen und Namen stehen: sie kann abgeklemmt, defekt
+    /// oder schlicht ausgeschaltet sein. Kommt sie zurueck, ist alles wieder
+    /// da. Was der Nutzer benannt hat, verschwindet nur, wenn er es selbst
+    /// loescht.
+    pub fn scan_sichern(
+        &mut self,
+        bus_id: i64,
+        funde: &[Kanalfund],
+        zeitpunkt: i64,
+    ) -> Result<(), KonfigFehler> {
+        let transaktion = self.verbindung.transaction()?;
+
+        for fund in funde {
+            let position = i64::from(fund.klemme.position);
+            transaktion.execute(
+                "INSERT INTO klemme (bus_id, position, hersteller, typ, revision)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (bus_id, position) DO UPDATE
+                   SET hersteller = excluded.hersteller,
+                       typ = excluded.typ,
+                       revision = excluded.revision",
+                params![
+                    bus_id,
+                    position,
+                    fund.klemme.hersteller,
+                    fund.klemme.typ,
+                    fund.klemme.revision
+                ],
+            )?;
+            let klemme_id: i64 = transaktion.query_row(
+                "SELECT id FROM klemme WHERE bus_id = ?1 AND position = ?2",
+                params![bus_id, position],
+                |zeile| zeile.get(0),
+            )?;
+
+            transaktion.execute(
+                "INSERT INTO kanal (bus_id, klemme_id, adresse, nummer, richtung)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (bus_id, adresse) DO UPDATE
+                   SET klemme_id = excluded.klemme_id,
+                       nummer = excluded.nummer,
+                       richtung = excluded.richtung",
+                params![
+                    bus_id,
+                    klemme_id,
+                    fund.adresse.text(),
+                    i64::from(fund.kanal),
+                    richtung_als_text(fund.richtung)
+                ],
+            )?;
+        }
+
+        transaktion.execute(
+            "UPDATE bus SET zuletzt_gescannt = ?2 WHERE id = ?1",
+            params![bus_id, zeitpunkt],
+        )?;
+        transaktion.commit()?;
+        Ok(())
+    }
+
+    /// Alle gespeicherten Klemmen eines Busses mit ihren Kanaelen.
+    pub fn klemmen(&self, bus_id: i64) -> Result<Vec<KlemmeZeile>, KonfigFehler> {
+        let mut klemmen_abfrage = self.verbindung.prepare(
+            "SELECT id, position, hersteller, typ, revision
+             FROM klemme WHERE bus_id = ?1 ORDER BY position",
+        )?;
+        let roh: Vec<(i64, KlemmeZeile)> = klemmen_abfrage
+            .query_map(params![bus_id], |zeile| {
+                Ok((
+                    zeile.get(0)?,
+                    KlemmeZeile {
+                        position: zeile.get::<_, i64>(1)? as u16,
+                        hersteller: zeile.get(2)?,
+                        typ: zeile.get(3)?,
+                        revision: zeile.get(4)?,
+                        kanaele: Vec::new(),
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut kanal_abfrage = self.verbindung.prepare(
+            "SELECT k.adresse, k.nummer, k.richtung, z.datenpunkt, z.bezeichnung
+             FROM kanal k
+             LEFT JOIN zuordnung z ON z.kanal_id = k.id
+             WHERE k.klemme_id = ?1
+             ORDER BY k.nummer",
+        )?;
+
+        let mut klemmen = Vec::with_capacity(roh.len());
+        for (klemme_id, mut klemme) in roh {
+            klemme.kanaele = kanal_abfrage
+                .query_map(params![klemme_id], |zeile| {
+                    Ok(KanalZeile {
+                        adresse: zeile.get(0)?,
+                        nummer: zeile.get::<_, i64>(1)? as u16,
+                        richtung: richtung_aus_text(&zeile.get::<_, String>(2)?),
+                        datenpunkt: zeile.get(3)?,
+                        bezeichnung: zeile.get(4)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            klemmen.push(klemme);
+        }
+
+        Ok(klemmen)
+    }
+
+    // ----- Zuordnung -------------------------------------------------------
+
+    /// Benennt einen Kanal, oder benennt ihn um.
+    pub fn zuordnung_setzen(
+        &mut self,
+        adresse: &str,
+        datenpunkt: &str,
+        bezeichnung: Option<&str>,
+    ) -> Result<(), KonfigFehler> {
+        let name = datenpunkt.trim();
+        if name.is_empty() {
+            return Err(KonfigFehler::NameLeer);
+        }
+
+        let kanal_id: i64 = self
+            .verbindung
+            .query_row(
+                "SELECT id FROM kanal WHERE adresse = ?1",
+                params![adresse],
+                |zeile| zeile.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| KonfigFehler::KanalUnbekannt(adresse.to_owned()))?;
+
+        // Ein Name, der die Adresse eines *anderen* Kanals ist, wuerde diesen
+        // anderen Kanal lautlos verschwinden lassen: unbenannte Kanaele werden
+        // unter ihrer Adresse gefuehrt, und zwei Datenpunkte mit demselben
+        // Namen kann es nicht geben. Deshalb hier abweisen und nicht erst beim
+        // Aufbauen der Zuordnung schweigend aufloesen.
+        let fremde_adresse: Option<String> = self
+            .verbindung
+            .query_row(
+                "SELECT adresse FROM kanal WHERE adresse = ?1 AND id <> ?2",
+                params![name, kanal_id],
+                |zeile| zeile.get(0),
+            )
+            .optional()?;
+        if let Some(adresse) = fremde_adresse {
+            return Err(KonfigFehler::NameIstFremdeKanaladresse {
+                name: name.to_owned(),
+                adresse,
+            });
+        }
+
+        let vergeben: Option<i64> = self
+            .verbindung
+            .query_row(
+                "SELECT kanal_id FROM zuordnung WHERE datenpunkt = ?1",
+                params![name],
+                |zeile| zeile.get(0),
+            )
+            .optional()?;
+        if matches!(vergeben, Some(anderer) if anderer != kanal_id) {
+            return Err(KonfigFehler::NameVergeben(name.to_owned()));
+        }
+
+        self.verbindung.execute(
+            "INSERT INTO zuordnung (datenpunkt, kanal_id, bezeichnung)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (kanal_id) DO UPDATE
+               SET datenpunkt = excluded.datenpunkt,
+                   bezeichnung = excluded.bezeichnung",
+            params![name, kanal_id, bezeichnung],
+        )?;
+        Ok(())
+    }
+
+    /// Nimmt einem Kanal seinen Namen. Er bleibt danach unter seiner Adresse
+    /// bedienbar.
+    ///
+    /// `false` heisst: dieser Kanal war gar nicht benannt.
+    pub fn zuordnung_loesen(&mut self, adresse: &str) -> Result<bool, KonfigFehler> {
+        let betroffen = self.verbindung.execute(
+            "DELETE FROM zuordnung
+             WHERE kanal_id = (SELECT id FROM kanal WHERE adresse = ?1)",
+            params![adresse],
+        )?;
+        Ok(betroffen > 0)
+    }
+
+    /// Baut die Zuordnung, die der Buszyklus abfaehrt.
+    ///
+    /// Zwei Sorten Eintraege, und die Reihenfolge ist wichtig:
+    ///
+    /// 1. **Benannt** — aus der Datenbank, aber nur, wenn der Kanal auch am Bus
+    ///    gefunden wurde und in dieselbe Richtung zeigt wie gespeichert.
+    /// 2. **Unbenannt** — jeder uebrige gefundene Kanal, unter seiner Adresse.
+    ///
+    /// Damit hat jeder gefundene Kanal genau einen Datenpunkt. Ein frisch
+    /// gescannter Schaltschrank ist sofort einmessbar, ohne dass jemand
+    /// benennen muesste, was er noch nicht kennt — und Benennen ist danach eine
+    /// Umbenennung, kein Freischalten.
+    ///
+    /// Was **nicht** gefunden wurde, steht hier nicht, auch wenn es benannt
+    /// ist. Sonst liefe der Zyklus in jedem Takt in einen `UnbekannterKanal`.
+    pub fn zuordnung_aufbauen(
+        &self,
+        quelle: &QuellenId,
+        funde: &[Kanalfund],
+    ) -> Result<Zuordnung, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT z.datenpunkt, k.adresse, k.richtung
+             FROM zuordnung z
+             JOIN kanal k ON k.id = z.kanal_id
+             ORDER BY z.datenpunkt",
+        )?;
+        let benannte: Vec<(String, String, Leserichtung)> = abfrage
+            .query_map([], |zeile| {
+                Ok((
+                    zeile.get(0)?,
+                    zeile.get(1)?,
+                    richtung_aus_text(&zeile.get::<_, String>(2)?),
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut zuordnung = Zuordnung::leer();
+        for (datenpunkt, adresse, richtung) in benannte {
+            let Some(fund) = funde.iter().find(|fund| fund.adresse.text() == adresse) else {
+                continue;
+            };
+            if fund.richtung != richtung {
+                continue;
+            }
+            zuordnung.aufnehmen(
+                DatenpunktId::neu(datenpunkt),
+                Eintrag {
+                    quelle: quelle.clone(),
+                    adresse: Kanaladresse::neu(adresse),
+                    richtung: fund.richtung,
+                },
+            );
+        }
+
+        zuordnung.unbenannte_uebernehmen(quelle, funde);
+        Ok(zuordnung)
+    }
+
+    /// In welche Richtung der Kanal zeigt, der diesen Datenpunkt traegt.
+    ///
+    /// Aus der **Datenbank**, nicht aus der Zuordnung: beim Anlegen eines
+    /// Geraets muss auch dann geprueft werden koennen, ob eine Lampe an einem
+    /// Ausgang haengt, wenn die Klemme gerade nicht am Bus ist.
+    pub fn datenpunkt_richtung(
+        &self,
+        datenpunkt: &str,
+    ) -> Result<Option<Leserichtung>, KonfigFehler> {
+        let richtung: Option<String> = self
+            .verbindung
+            .query_row(
+                "SELECT k.richtung FROM zuordnung z
+                 JOIN kanal k ON k.id = z.kanal_id
+                 WHERE z.datenpunkt = ?1",
+                params![datenpunkt],
+                |zeile| zeile.get(0),
+            )
+            .optional()?;
+        Ok(richtung.as_deref().map(richtung_aus_text))
+    }
+
+    // ----- Raeume ----------------------------------------------------------
+
+    pub fn raeume(&self) -> Result<Vec<RaumZeile>, KonfigFehler> {
+        let mut abfrage = self
+            .verbindung
+            .prepare("SELECT id, name, reihenfolge FROM raum ORDER BY reihenfolge, id")?;
+        let zeilen = abfrage.query_map([], |zeile| {
+            Ok(RaumZeile {
+                id: zeile.get(0)?,
+                name: zeile.get(1)?,
+                reihenfolge: zeile.get(2)?,
+            })
+        })?;
+        Ok(zeilen.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn raum_anlegen(&mut self, name: &str) -> Result<i64, KonfigFehler> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(KonfigFehler::NameLeer);
+        }
+        let naechste: i64 = self.verbindung.query_row(
+            "SELECT COALESCE(MAX(reihenfolge) + 1, 0) FROM raum",
+            [],
+            |zeile| zeile.get(0),
+        )?;
+        self.verbindung
+            .execute(
+                "INSERT INTO raum (name, reihenfolge) VALUES (?1, ?2)",
+                params![name, naechste],
+            )
+            .map_err(|fehler| {
+                eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+            })?;
+        Ok(self.verbindung.last_insert_rowid())
+    }
+
+    pub fn raum_umbenennen(&mut self, id: i64, name: &str) -> Result<bool, KonfigFehler> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(KonfigFehler::NameLeer);
+        }
+        let betroffen = self
+            .verbindung
+            .execute("UPDATE raum SET name = ?2 WHERE id = ?1", params![id, name])
+            .map_err(|fehler| {
+                eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+            })?;
+        Ok(betroffen > 0)
+    }
+
+    pub fn raum_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        let betroffen = self
+            .verbindung
+            .execute("DELETE FROM raum WHERE id = ?1", params![id])?;
+        Ok(betroffen > 0)
+    }
+
+    /// Bringt die Raeume in die angegebene Reihenfolge.
+    ///
+    /// Die Liste muss **alle** Raeume genau einmal nennen. Eine Teilliste waere
+    /// die haeufigste Fehlerquelle beim Sortieren: was nicht genannt ist, haette
+    /// eine Reihenfolge, die niemand bestimmt hat.
+    pub fn raeume_sortieren(&mut self, ids: &[i64]) -> Result<(), KonfigFehler> {
+        let vorhanden: Vec<i64> = self.raeume()?.into_iter().map(|raum| raum.id).collect();
+        let mut sortiert = ids.to_vec();
+        sortiert.sort_unstable();
+        sortiert.dedup();
+        let mut erwartet = vorhanden.clone();
+        erwartet.sort_unstable();
+        if sortiert != erwartet {
+            return Err(KonfigFehler::SortierungUnvollstaendig {
+                genannt: ids.len(),
+                vorhanden: vorhanden.len(),
+            });
+        }
+
+        let transaktion = self.verbindung.transaction()?;
+        for (rang, id) in ids.iter().enumerate() {
+            transaktion.execute(
+                "UPDATE raum SET reihenfolge = ?2 WHERE id = ?1",
+                params![id, rang as i64],
+            )?;
+        }
+        transaktion.commit()?;
+        Ok(())
+    }
+
+    // ----- Geraete ---------------------------------------------------------
+
+    pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge
+             FROM geraet g
+             LEFT JOIN raum r ON r.id = g.raum_id
+             ORDER BY r.reihenfolge, g.reihenfolge, g.id",
+        )?;
+        let mut geraete: Vec<GeraetZeile> = abfrage
+            .query_map([], |zeile| {
+                Ok(GeraetZeile {
+                    id: zeile.get(0)?,
+                    name: zeile.get(1)?,
+                    art: zeile.get(2)?,
+                    raum: zeile.get(3)?,
+                    reihenfolge: zeile.get(4)?,
+                    rollen: BTreeMap::new(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut rollen_abfrage = self.verbindung.prepare(
+            "SELECT gd.rolle, z.datenpunkt
+             FROM geraet_datenpunkt gd
+             JOIN zuordnung z ON z.id = gd.zuordnung_id
+             WHERE gd.geraet_id = ?1",
+        )?;
+        for geraet in &mut geraete {
+            geraet.rollen = rollen_abfrage
+                .query_map(params![geraet.id], |zeile| {
+                    Ok((zeile.get::<_, String>(0)?, zeile.get::<_, String>(1)?))
+                })?
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
+        }
+
+        Ok(geraete)
+    }
+
+    pub fn geraet(&self, id: i64) -> Result<Option<GeraetZeile>, KonfigFehler> {
+        Ok(self.geraete()?.into_iter().find(|geraet| geraet.id == id))
+    }
+
+    /// Legt ein Geraet an. `rollen` bildet Rollennamen auf Datenpunktnamen ab.
+    ///
+    /// Die Datenpunkte muessen benannt sein — ein Geraet an einem unbenannten
+    /// Kanal waere ein Geraet, dessen Kanal beim naechsten Benennen den Namen
+    /// wechselt. Wer ein Geraet anlegt, hat den Kanal eingemessen und weiss,
+    /// wie er heissen soll.
+    pub fn geraet_anlegen(
+        &mut self,
+        name: &str,
+        art: &str,
+        raum: Option<i64>,
+        rollen: &BTreeMap<String, String>,
+    ) -> Result<i64, KonfigFehler> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(KonfigFehler::NameLeer);
+        }
+
+        let naechste: i64 = self.verbindung.query_row(
+            "SELECT COALESCE(MAX(reihenfolge) + 1, 0) FROM geraet WHERE raum_id IS ?1",
+            params![raum],
+            |zeile| zeile.get(0),
+        )?;
+
+        let transaktion = self.verbindung.transaction()?;
+        transaktion
+            .execute(
+                "INSERT INTO geraet (name, art, raum_id, reihenfolge) VALUES (?1, ?2, ?3, ?4)",
+                params![name, art, raum, naechste],
+            )
+            .map_err(|fehler| {
+                eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+            })?;
+        let geraet_id = transaktion.last_insert_rowid();
+
+        for (rolle, datenpunkt) in rollen {
+            let zuordnung_id: i64 = transaktion
+                .query_row(
+                    "SELECT id FROM zuordnung WHERE datenpunkt = ?1",
+                    params![datenpunkt],
+                    |zeile| zeile.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| KonfigFehler::DatenpunktUnbekannt(datenpunkt.clone()))?;
+            transaktion.execute(
+                "INSERT INTO geraet_datenpunkt (geraet_id, rolle, zuordnung_id)
+                 VALUES (?1, ?2, ?3)",
+                params![geraet_id, rolle, zuordnung_id],
+            )?;
+        }
+
+        transaktion.commit()?;
+        Ok(geraet_id)
+    }
+
+    /// Aendert Name, Raum oder Reihenfolge eines Geraets. `None` laesst das
+    /// jeweilige Feld unveraendert.
+    pub fn geraet_aendern(
+        &mut self,
+        id: i64,
+        name: Option<&str>,
+        raum: Option<Option<i64>>,
+        reihenfolge: Option<i64>,
+    ) -> Result<bool, KonfigFehler> {
+        let Some(vorhanden) = self.geraet(id)? else {
+            return Ok(false);
+        };
+
+        let name = match name {
+            Some(neu) if neu.trim().is_empty() => return Err(KonfigFehler::NameLeer),
+            Some(neu) => neu.trim().to_owned(),
+            None => vorhanden.name,
+        };
+        let raum = raum.unwrap_or(vorhanden.raum);
+        let reihenfolge = reihenfolge.unwrap_or(vorhanden.reihenfolge);
+
+        self.verbindung
+            .execute(
+                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4 WHERE id = ?1",
+                params![id, name, raum, reihenfolge],
+            )
+            .map_err(|fehler| {
+                eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.clone()))
+            })?;
+        Ok(true)
+    }
+
+    pub fn geraet_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        let betroffen = self
+            .verbindung
+            .execute("DELETE FROM geraet WHERE id = ?1", params![id])?;
+        Ok(betroffen > 0)
+    }
+
+    // ----- Sicherung -------------------------------------------------------
+
+    /// Die vollstaendige Konfiguration als Sicherung.
+    pub fn exportieren(&self) -> Result<Sicherung, KonfigFehler> {
+        let raeume: Vec<RaumZeile> = self.raeume()?;
+        let raum_namen: BTreeMap<i64, String> = raeume
+            .iter()
+            .map(|raum| (raum.id, raum.name.clone()))
+            .collect();
+
+        let mut busse = Vec::new();
+        for bus in self.busse()? {
+            let klemmen = self
+                .klemmen(bus.id)?
+                .into_iter()
+                .map(|klemme| sicherung::KlemmeSicherung {
+                    position: klemme.position,
+                    hersteller: klemme.hersteller,
+                    typ: klemme.typ,
+                    revision: klemme.revision,
+                    kanaele: klemme
+                        .kanaele
+                        .into_iter()
+                        .map(|kanal| sicherung::KanalSicherung {
+                            adresse: kanal.adresse,
+                            nummer: kanal.nummer,
+                            richtung: richtung_als_text(kanal.richtung).to_owned(),
+                            datenpunkt: kanal.datenpunkt,
+                            bezeichnung: kanal.bezeichnung,
+                        })
+                        .collect(),
+                })
+                .collect();
+            busse.push(sicherung::BusSicherung {
+                quellen_id: bus.quellen_id,
+                name: bus.name,
+                art: bus.art,
+                schnittstelle: bus.schnittstelle,
+                klemmen,
+            });
+        }
+
+        let geraete = self
+            .geraete()?
+            .into_iter()
+            .map(|geraet| sicherung::GeraetSicherung {
+                name: geraet.name,
+                art: geraet.art,
+                raum: geraet.raum.and_then(|id| raum_namen.get(&id).cloned()),
+                reihenfolge: geraet.reihenfolge,
+                rollen: geraet.rollen,
+            })
+            .collect();
+
+        Ok(Sicherung {
+            schema_version: SCHEMA_VERSION,
+            busse,
+            raeume: raeume
+                .into_iter()
+                .map(|raum| sicherung::RaumSicherung {
+                    name: raum.name,
+                    reihenfolge: raum.reihenfolge,
+                })
+                .collect(),
+            geraete,
+        })
+    }
+
+    /// Spielt eine Sicherung ein und ersetzt dabei die gesamte Konfiguration.
+    ///
+    /// Alles in **einer** Transaktion: entweder die Sicherung ist vollstaendig
+    /// eingespielt, oder die bisherige Konfiguration steht unveraendert da. Ein
+    /// halb eingespieltes Backup gibt es nicht.
+    ///
+    /// Eine Sicherung aus einer anderen Schemaversion wird abgewiesen und nicht
+    /// zurechtgebogen. Lieber eine klare Absage als eine Konfiguration, von der
+    /// niemand weiss, was von ihr angekommen ist.
+    pub fn importieren(&mut self, sicherung: &Sicherung) -> Result<(), KonfigFehler> {
+        if sicherung.schema_version != SCHEMA_VERSION {
+            return Err(KonfigFehler::SicherungVersion {
+                gefunden: sicherung.schema_version,
+                erwartet: SCHEMA_VERSION,
+            });
+        }
+
+        let transaktion = self.verbindung.transaction()?;
+
+        // Die Fremdschluessel raeumen mit: Klemmen, Kanaele, Zuordnungen und
+        // Geraete-Rollen haengen an Bus, Raum und Geraet.
+        transaktion.execute("DELETE FROM geraet", [])?;
+        transaktion.execute("DELETE FROM bus", [])?;
+        transaktion.execute("DELETE FROM raum", [])?;
+
+        let mut raum_ids: BTreeMap<String, i64> = BTreeMap::new();
+        for raum in &sicherung.raeume {
+            transaktion.execute(
+                "INSERT INTO raum (name, reihenfolge) VALUES (?1, ?2)",
+                params![raum.name, raum.reihenfolge],
+            )?;
+            raum_ids.insert(raum.name.clone(), transaktion.last_insert_rowid());
+        }
+
+        let mut zuordnung_ids: BTreeMap<String, i64> = BTreeMap::new();
+        for bus in &sicherung.busse {
+            transaktion.execute(
+                "INSERT INTO bus (quellen_id, name, art, schnittstelle) VALUES (?1, ?2, ?3, ?4)",
+                params![bus.quellen_id, bus.name, bus.art, bus.schnittstelle],
+            )?;
+            let bus_id = transaktion.last_insert_rowid();
+
+            for klemme in &bus.klemmen {
+                transaktion.execute(
+                    "INSERT INTO klemme (bus_id, position, hersteller, typ, revision)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        bus_id,
+                        i64::from(klemme.position),
+                        klemme.hersteller,
+                        klemme.typ,
+                        klemme.revision
+                    ],
+                )?;
+                let klemme_id = transaktion.last_insert_rowid();
+
+                for kanal in &klemme.kanaele {
+                    if kanal.richtung != "eingang" && kanal.richtung != "ausgang" {
+                        return Err(KonfigFehler::SicherungUnschluessig(format!(
+                            "Kanal {} hat die Richtung {:?}, die es nicht gibt",
+                            kanal.adresse, kanal.richtung
+                        )));
+                    }
+                    transaktion.execute(
+                        "INSERT INTO kanal (bus_id, klemme_id, adresse, nummer, richtung)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            bus_id,
+                            klemme_id,
+                            kanal.adresse,
+                            i64::from(kanal.nummer),
+                            kanal.richtung
+                        ],
+                    )?;
+                    let kanal_id = transaktion.last_insert_rowid();
+
+                    if let Some(datenpunkt) = &kanal.datenpunkt {
+                        transaktion.execute(
+                            "INSERT INTO zuordnung (datenpunkt, kanal_id, bezeichnung)
+                             VALUES (?1, ?2, ?3)",
+                            params![datenpunkt, kanal_id, kanal.bezeichnung],
+                        )?;
+                        zuordnung_ids.insert(datenpunkt.clone(), transaktion.last_insert_rowid());
+                    }
+                }
+            }
+        }
+
+        // Dieselbe Pruefung wie beim Benennen ueber die Oberflaeche: ein Name,
+        // der die Adresse eines anderen Kanals ist, liesse diesen Kanal beim
+        // Aufbauen der Zuordnung lautlos verschwinden.
+        for datenpunkt in zuordnung_ids.keys() {
+            let fremd: Option<String> = transaktion
+                .query_row(
+                    "SELECT k.adresse FROM kanal k
+                     LEFT JOIN zuordnung z ON z.kanal_id = k.id
+                     WHERE k.adresse = ?1 AND (z.datenpunkt IS NULL OR z.datenpunkt <> ?1)",
+                    params![datenpunkt],
+                    |zeile| zeile.get(0),
+                )
+                .optional()?;
+            if let Some(adresse) = fremd {
+                return Err(KonfigFehler::NameIstFremdeKanaladresse {
+                    name: datenpunkt.clone(),
+                    adresse,
+                });
+            }
+        }
+
+        for geraet in &sicherung.geraete {
+            let raum_id = match &geraet.raum {
+                Some(name) => Some(*raum_ids.get(name).ok_or_else(|| {
+                    KonfigFehler::SicherungUnschluessig(format!(
+                        "Geraet {:?} nennt den Raum {name:?}, den es in der Sicherung nicht gibt",
+                        geraet.name
+                    ))
+                })?),
+                None => None,
+            };
+
+            transaktion.execute(
+                "INSERT INTO geraet (name, art, raum_id, reihenfolge) VALUES (?1, ?2, ?3, ?4)",
+                params![geraet.name, geraet.art, raum_id, geraet.reihenfolge],
+            )?;
+            let geraet_id = transaktion.last_insert_rowid();
+
+            for (rolle, datenpunkt) in &geraet.rollen {
+                let zuordnung_id = *zuordnung_ids.get(datenpunkt).ok_or_else(|| {
+                    KonfigFehler::SicherungUnschluessig(format!(
+                        "Geraet {:?} nennt den Datenpunkt {datenpunkt:?}, den es in der \
+                         Sicherung nicht gibt",
+                        geraet.name
+                    ))
+                })?;
+                transaktion.execute(
+                    "INSERT INTO geraet_datenpunkt (geraet_id, rolle, zuordnung_id)
+                     VALUES (?1, ?2, ?3)",
+                    params![geraet_id, rolle, zuordnung_id],
+                )?;
+            }
+        }
+
+        transaktion.commit()?;
+        Ok(())
+    }
+}
+
+pub fn richtung_als_text(richtung: Leserichtung) -> &'static str {
+    match richtung {
+        Leserichtung::Eingang => "eingang",
+        Leserichtung::Ausgang => "ausgang",
+    }
+}
+
+/// Deutet den Text aus der Datenbank.
+///
+/// Alles ausser `"ausgang"` gilt als Eingang. Das ist die vorsichtige Seite:
+/// auf einen Eingang wird nicht geschrieben. Ein `CHECK` in der Tabelle laesst
+/// ohnehin nur die beiden Werte zu.
+fn richtung_aus_text(text: &str) -> Leserichtung {
+    match text {
+        "ausgang" => Leserichtung::Ausgang,
+        _ => Leserichtung::Eingang,
+    }
+}
+
+/// Macht aus einem Eindeutigkeitsverstoss der Datenbank eine Meldung, die dem
+/// Nutzer sagt, was los ist.
+fn eindeutig_deuten(
+    fehler: rusqlite::Error,
+    deutung: impl FnOnce() -> KonfigFehler,
+) -> KonfigFehler {
+    match &fehler {
+        rusqlite::Error::SqliteFailure(sqlite, _)
+            if sqlite.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            deutung()
+        }
+        _ => KonfigFehler::from(fehler),
+    }
+}
+
+#[derive(Debug)]
+pub enum KonfigFehler {
+    Datenbank(rusqlite::Error),
+    /// Die Datei stammt von einem neueren Programmstand.
+    SchemaZuNeu {
+        gefunden: u32,
+        unterstuetzt: u32,
+    },
+    BusUnbekannt(String),
+    KanalUnbekannt(String),
+    DatenpunktUnbekannt(String),
+    NameLeer,
+    NameVergeben(String),
+    /// Der gewuenschte Name ist die Adresse eines anderen Kanals. Vergeben
+    /// wuerde er diesen anderen Kanal unbedienbar machen.
+    NameIstFremdeKanaladresse {
+        name: String,
+        adresse: String,
+    },
+    SortierungUnvollstaendig {
+        genannt: usize,
+        vorhanden: usize,
+    },
+    SicherungVersion {
+        gefunden: u32,
+        erwartet: u32,
+    },
+    SicherungUnschluessig(String),
+}
+
+impl fmt::Display for KonfigFehler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Datenbank(fehler) => write!(f, "Datenbankfehler: {fehler}"),
+            Self::SchemaZuNeu {
+                gefunden,
+                unterstuetzt,
+            } => write!(
+                f,
+                "die Konfiguration hat Schemaversion {gefunden}, dieser Programmstand kennt \
+                 nur bis {unterstuetzt} — bitte die neuere Fassung des Dienstes verwenden"
+            ),
+            Self::BusUnbekannt(quelle) => write!(f, "kein Bus mit der Quelle {quelle}"),
+            Self::KanalUnbekannt(adresse) => write!(f, "kein Kanal mit der Adresse {adresse}"),
+            Self::DatenpunktUnbekannt(name) => write!(
+                f,
+                "der Datenpunkt {name} ist nicht vergeben — der Kanal muss erst benannt werden"
+            ),
+            Self::NameLeer => write!(f, "der Name darf nicht leer sein"),
+            Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),
+            Self::NameIstFremdeKanaladresse { name, adresse } => write!(
+                f,
+                "der Name {name} ist die Adresse des Kanals {adresse}; er wuerde diesen Kanal \
+                 unbedienbar machen"
+            ),
+            Self::SortierungUnvollstaendig { genannt, vorhanden } => write!(
+                f,
+                "die Sortierung nennt {genannt} Raeume, es gibt aber {vorhanden} — sie muss \
+                 alle genau einmal nennen"
+            ),
+            Self::SicherungVersion { gefunden, erwartet } => write!(
+                f,
+                "die Sicherung stammt aus Schemaversion {gefunden}, erwartet wird {erwartet}"
+            ),
+            Self::SicherungUnschluessig(grund) => write!(f, "Sicherung unschluessig: {grund}"),
+        }
+    }
+}
+
+impl Error for KonfigFehler {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Datenbank(fehler) => Some(fehler),
+            _ => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for KonfigFehler {
+    fn from(fehler: rusqlite::Error) -> Self {
+        Self::Datenbank(fehler)
+    }
+}

@@ -99,12 +99,48 @@ Dieser Thread darf **niemals** blockieren:
 
 **Bedien-Welt:** Webserver, Datenbank, Automatik-Auswertung, Zeitplaene.
 
-Die beiden Welten kommunizieren ausschliesslich ueber:
-1. ein gemeinsam gelesenes **Zustandsabbild**
-2. eine **Befehlsqueue**
+Die beiden Welten kommunizieren ausschliesslich ueber drei Dinge, und keines
+davon laesst den Zyklus warten:
+
+1. den **Zustandsverteiler** — der Zyklus legt Abschriften hin
+2. die **Befehlsqueue** — der Zyklus holt ab, ohne zu warten
+3. die **Zuordnungspost** — eine geaenderte Konfiguration kommt als Ganzes
 
 Grund: Faellt der Bus-Zyklus laenger als etwa 100 ms aus, schalten die Klemmen
 ihre Ausgaenge per Watchdog selbstaendig ab — im ganzen Haus.
+
+### Warum das Zustandsabbild nicht unter einer Sperre liegt
+
+Die Bedien-Welt liest den Zustand aus einem anderen Thread, waehrend der Zyklus
+hineinschreibt. Ein `Mutex<Zustandsabbild>` scheitert daran nicht, weil Sperren
+teuer waeren, sondern daran, **wie lange ein Leser sie haelt**: ein HTTP-Handler
+serialisiert und schreibt in einen Socket. Ein Browser an schlechtem WLAN
+brauchte Millisekunden, und so lange stuende der Bus.
+
+Stattdessen gibt der Zyklus seinen Zustand nie her. Er legt festgeschriebene
+**Schnappschuesse** hin (`ha_kern::verteilung`), und zwar nur dann, wenn sich
+wirklich ein Wert geaendert hat. Vier Dinge zusammen sorgen dafuer, dass er
+dabei nicht blockieren kann:
+
+- Der Leser bekommt einen eigenen `Arc` und haelt **keine Sperre und keinen
+  Guard**. Er darf beliebig lange brauchen.
+- Veroeffentlichen ist ein atomarer Zeigertausch. Er wartet hoechstens fuer die
+  Dauer weniger Atomoperationen, nie fuer die Dauer einer HTTP-Antwort.
+- In einem stillen Haus wird gar nicht veroeffentlicht.
+- Der abgeloeste Puffer wird wiederverwendet, wenn ihn kein Leser mehr haelt —
+  kein `malloc` im Takt.
+
+**Der Zyklus ruft niemanden.** Er legt seinen Stand hin und geht weiter; die
+Bedien-Welt holt ihn im festen Abholtakt (20 ms), vergleicht ihn mit dem zuletzt
+gesendeten und schickt den Unterschied an die WebSocket-Clients. Der Vergleich
+steht damit in der Bedien-Welt, nicht im Takt: der Zyklus weiss nicht, wie viele
+Browser angeschlossen sind und ob einer langsam ist. Ausgelassene
+Zwischenstaende sind unschaedlich — der Browser bekommt den Netto-Unterschied,
+nie einen falschen Zustand.
+
+Nachgewiesen wird das in `crates/ha-dienst/tests/langsamer_leser.rs`: Leser
+halten ihren Stand 50 ms fest, waehrend der Zyklus mit 5 ms laeuft, und
+`Zyklus::laengste_taktluecke` bleibt weit unter dem Watchdog.
 
 Der naechste Termin wird deshalb fortgeschrieben und nicht nach getaner Arbeit
 neu gemessen: sonst waere die Zykluszeit "Takt **plus** Arbeitszeit" und
@@ -200,10 +236,8 @@ muesste.
 - **Zuordnung** — welcher Datenpunkt an welchem Kanal welcher Quelle haengt.
   Das Verzeichnis zwischen beiden Seiten: hier trifft der vom Nutzer vergebene
   Name (`licht.kueche`) auf die von der Quelle vergebene Kanaladresse, und der
-  Buszyklus faehrt es in jedem Takt ab. Sie ist das Ergebnis von "Kanaele
-  benennen und zuordnen" in der Oberflaeche und gehoert damit in die
-  Konfiguration. Solange die noch nicht steht, uebernimmt der Start das
-  Scanergebnis eins zu eins: Datenpunkt-Id gleich Kanaladresse.
+  Buszyklus faehrt es in jedem Takt ab. Sie kommt aus der Konfiguration und wird
+  beim Start aus ihr gebaut; siehe "Wie die Zuordnung entsteht".
 - **Geraet** — fachliche Einheit aus einem oder mehreren Datenpunkten:
   Lampe (1 Ausgang), Rollladen (2 Ausgaenge + Laufzeiten), Markise,
   Tor (1 Impulsausgang), Sensor (1 Eingang).
@@ -213,6 +247,73 @@ muesste.
 
 Alles davon legt der **Nutzer in der Oberflaeche** an. Nichts davon steht im
 Code.
+
+## Wie die Zuordnung entsteht
+
+Zwei Dinge gehoeren getrennt, und die Trennung traegt den ganzen Einrichtungs-
+ablauf:
+
+- **Was in die Datenbank kommt, entscheidet allein der Nutzer.** Die
+  Erstinbetriebnahme legt keine Zuordnung an — keine erfundenen Namen, keine
+  Geraete, keine Raeume.
+- **Was der Zyklus abfaehrt, ergibt sich aus dem, was am Bus haengt.** Das ist
+  keine Konfiguration, sondern eine Feststellung.
+
+Daraus die Regel:
+
+> **Jeder gefundene Kanal bekommt genau einen Datenpunkt. Hat der Nutzer ihn
+> benannt, traegt er den Namen. Sonst traegt er seine Kanaladresse.**
+
+Damit ist ein frisch gescannter Schaltschrank ab dem ersten Takt vollstaendig
+bedienbar — unter `mock.p2.k1` statt unter `licht.kueche`. Das ist die
+Voraussetzung fuers **Einmessen**: einzelne Ausgaenge schalten, um zu sehen,
+welche Lampe an welchem Kanal haengt (`docs/oberflaeche.md`). Ohne diese Regel
+muesste man benennen, was man noch nicht kennt.
+
+Ein unbenannter Datenpunkt ist dabei ein ganz gewoehnlicher: derselbe
+Befehlsweg, derselbe Sollzustand, dieselbe Sicherheitsschicht. **Es gibt keinen
+Einmessmodus.** Der einzige Unterschied ist, wie der Datenpunkt heisst.
+
+Benennen ist deshalb eine **Umbenennung**, kein Freischalten. Der alte
+Datenpunkt verschwindet, der neue entsteht ohne Sollwert — und ohne Sollwert
+gilt aus (Sicherheitsregel 4). Der Ausgang faellt beim Benennen also ab. Das ist
+eine Entscheidung: einen Sollwert ueber einen Identitaetswechsel mitzuschleppen
+hiesse, dass die Sicherheitsschicht zwei verschieden benannte Datenpunkte fuer
+dieselbe Sache haelt — spaetestens bei der Richtungsverriegelung gefaehrlich.
+
+Ein Name, der die Kanaladresse eines **anderen** Kanals ist, wird abgewiesen:
+er wuerde diesen anderen Kanal lautlos unbedienbar machen.
+
+## Abgleich beim Start
+
+Beim Start wird gescannt und das Ergebnis gegen die gespeicherte Konfiguration
+gehalten. Bei einer Abweichung gilt:
+
+- **Das System startet.** Immer. Eine ausgefallene Klemme im Keller darf nicht
+  das ganze Haus dunkel machen, und die Oberflaeche wird gerade dann gebraucht,
+  wenn etwas nicht stimmt.
+- **In der Zuordnung steht ausschliesslich, was am Bus gefunden wurde.** Sonst
+  liefe der Zyklus in jedem Takt in einen `UnbekannterKanal`, und weil die
+  Schleife beim ersten Fehler abbricht, legte die eine fehlende Klemme alle
+  anderen mit still.
+- **Die Konfiguration bleibt vollstaendig erhalten.** Es wird nie etwas
+  geloescht, nur ergaenzt und aktualisiert.
+- **Ein Datenpunkt ohne Kanal hat keinen Wert** — `None`, nicht "aus". Die
+  Oberflaeche zeigt "nicht verfuegbar".
+- **Gemeldet wird zweifach:** beim Start auf der Konsole und dauerhaft ueber
+  `GET /api/bus/abgleich` fuer die Diagnoseansicht.
+
+## Ein erneuter Scan haelt den Bus an
+
+Die Quelle gehoert dem Buszyklus, also fuehrt nur er einen Scan aus — aber nicht
+**im** Takt: er allokiert, er dauert, und bei EtherCAT geht der Strang dabei
+durch INIT zurueck nach OP. Der Scan liegt deshalb **zwischen** zwei Takten.
+
+Solange er laeuft, werden die Klemmen nicht bedient, ihre Watchdogs schlagen zu
+und die Ausgaenge fallen ab. Das liegt in der Natur der Sache und nicht an der
+Umsetzung — aber es heisst, dass `POST /api/bus/scan` in der Oberflaeche als
+das angeboten werden muss, was es ist, und nicht als beilaeufige
+Aktualisierung.
 
 ## Mock-Modus
 

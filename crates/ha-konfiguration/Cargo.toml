@@ -5,5 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# Nur der Kern. Weder ha-laufzeit noch ha-quellen: der Buszyklus kann die
+# Datenbank nicht anfassen, weil ihm der Typ dafuer nicht sichtbar ist.
 [dependencies]
 ha-kern.workspace = true
+
+# SQLite. `bundled` uebersetzt die Bibliothek mit, statt sie im System zu
+# suchen: eine Datei weniger, die auf dem Zielsystem in der falschen Version
+# liegen kann, und ein reproduzierbarer Build unter NixOS.
+rusqlite = { version = "0.40", features = ["bundled"] }
+
+# Nur fuer Export und Import der Konfiguration als Sicherungsdatei.
+serde = { version = "1", features = ["derive"] }

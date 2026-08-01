@@ -1,0 +1,76 @@
+//! Export und Import der Konfiguration als Sicherungsdatei.
+//!
+//! # Warum verschachteltes JSON und keine Kopie der Datenbankdatei
+//!
+//! Eine Sicherung soll lesbar sein. Wer nach zwei Jahren nachsehen will, an
+//! welchem Kanal die Kuechenlampe haengt, soll die Datei oeffnen koennen und
+//! nicht ein SQLite-Werkzeug suchen muessen.
+//!
+//! # Warum keine Datenbank-Ids in der Datei stehen
+//!
+//! `raum.id` ist eine Zaehlnummer dieser einen Installation und sagt sonst
+//! nichts. Ein Geraet verweist in der Sicherung deshalb auf den **Namen**
+//! seines Raums und auf den **Namen** seines Datenpunkts. Beides hat der Nutzer
+//! vergeben, beides bleibt beim Einspielen gueltig, und eine Sicherung laesst
+//! sich von Hand lesen und notfalls von Hand reparieren.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// Eine vollstaendige Konfiguration als Datei.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sicherung {
+    /// Schemaversion, aus der die Sicherung stammt. Eingespielt wird nur, was
+    /// zum laufenden Programmstand passt.
+    pub schema_version: u32,
+    pub busse: Vec<BusSicherung>,
+    pub raeume: Vec<RaumSicherung>,
+    pub geraete: Vec<GeraetSicherung>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusSicherung {
+    pub quellen_id: String,
+    pub name: String,
+    pub art: String,
+    pub schnittstelle: Option<String>,
+    pub klemmen: Vec<KlemmeSicherung>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KlemmeSicherung {
+    pub position: u16,
+    pub hersteller: String,
+    pub typ: String,
+    pub revision: u32,
+    pub kanaele: Vec<KanalSicherung>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanalSicherung {
+    pub adresse: String,
+    pub nummer: u16,
+    /// `"eingang"` oder `"ausgang"`.
+    pub richtung: String,
+    /// Der vom Nutzer vergebene Name, falls es einen gibt.
+    pub datenpunkt: Option<String>,
+    pub bezeichnung: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaumSicherung {
+    pub name: String,
+    pub reihenfolge: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeraetSicherung {
+    pub name: String,
+    pub art: String,
+    /// Name des Raums, nicht seine Nummer.
+    pub raum: Option<String>,
+    pub reihenfolge: i64,
+    /// Rolle auf Datenpunktnamen, etwa `{"schalten": "licht.kueche"}`.
+    pub rollen: BTreeMap<String, String>,
+}

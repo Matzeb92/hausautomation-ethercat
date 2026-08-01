@@ -22,6 +22,7 @@ use std::fmt;
 
 use ha_kern::befehl::Befehl;
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
+use ha_kern::zuordnung::Zuordnung;
 use ha_kern::zustandsabbild::{Schreibrecht, Zustandsabbild};
 
 /// Traegerin des Schreibrechts.
@@ -97,6 +98,27 @@ impl Sicherheitsschicht {
     /// Bei Eingaengen ist der Wert dagegen das, was die Anlage liefert.
     pub fn rueckmeldung(&mut self, abbild: &mut Zustandsabbild, id: &DatenpunktId, wert: Wert) {
         abbild.schreiben(&mut self.recht, id, wert);
+    }
+
+    /// Raeumt auf, nachdem der Nutzer die Konfiguration geaendert hat.
+    ///
+    /// Datenpunkte, die es in der neuen Zuordnung nicht mehr gibt, verlieren
+    /// ihren Sollwert und ihren Eintrag im Zustandsabbild.
+    ///
+    /// Das ist Sicherheitsregel 4 nach einer Umbenennung: benennt der Nutzer
+    /// `mock.p2.k1` in `licht.kueche` um, waehrend der Ausgang an ist, faellt
+    /// der Ausgang aus. Der neue Datenpunkt hat keinen Sollwert, und ohne
+    /// Sollwert gilt **aus**.
+    ///
+    /// Das ist eine Entscheidung und kein Versehen: einen Sollwert ueber einen
+    /// Identitaetswechsel mitzuschleppen hiesse, dass die Sicherheitsschicht
+    /// annimmt, zwei verschieden benannte Datenpunkte seien dieselbe Sache.
+    /// Spaetestens bei der Richtungsverriegelung waere diese Annahme
+    /// gefaehrlich. Beim Einmessen ist das Verhalten sogar nuetzlich:
+    /// Einschalten unter dem neuen Namen bestaetigt, dass die Benennung sitzt.
+    pub fn zuordnung_gewechselt(&mut self, abbild: &mut Zustandsabbild, neu: &Zuordnung) {
+        self.soll.retain(|id, _| neu.eintrag(id).is_some());
+        abbild.behalten(&mut self.recht, |id| neu.eintrag(id).is_some());
     }
 }
 
@@ -177,5 +199,45 @@ mod tests {
 
         sicherheit.rueckmeldung(&mut abbild, &id, Wert::Digital(true));
         assert_eq!(abbild.lesen(&id), Some(Wert::Digital(true)));
+    }
+
+    /// Sicherheitsregel 4 nach einer Umbenennung: der neue Name startet aus,
+    /// und der alte Zustand bleibt nicht als Geist stehen.
+    #[test]
+    fn umbenannter_ausgang_faellt_in_den_definierten_zustand() {
+        use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId};
+        use ha_kern::zuordnung::Eintrag;
+
+        let (mut abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let alt = DatenpunktId::neu("mock.p2.k1");
+        let neu = DatenpunktId::neu("licht.kueche");
+
+        // Beim Einmessen unter der Adresse eingeschaltet.
+        assert_eq!(
+            sicherheit.anwenden(Befehl::Schalten {
+                datenpunkt: alt.clone(),
+                wert: Wert::Digital(true),
+            }),
+            Ok(())
+        );
+        sicherheit.rueckmeldung(&mut abbild, &alt, Wert::Digital(true));
+        assert_eq!(sicherheit.sollwert(&alt), Wert::Digital(true));
+
+        // Derselbe Kanal, jetzt benannt.
+        let mut zuordnung = Zuordnung::leer();
+        zuordnung.aufnehmen(
+            neu.clone(),
+            Eintrag {
+                quelle: QuellenId::neu("mock"),
+                adresse: Kanaladresse::neu("mock.p2.k1"),
+                richtung: Leserichtung::Ausgang,
+            },
+        );
+        sicherheit.zuordnung_gewechselt(&mut abbild, &zuordnung);
+
+        assert_eq!(sicherheit.sollwert(&alt), Wert::Digital(false));
+        assert_eq!(sicherheit.sollwert(&neu), Wert::Digital(false));
+        assert_eq!(abbild.lesen(&alt), None);
     }
 }

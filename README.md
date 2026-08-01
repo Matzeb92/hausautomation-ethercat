@@ -8,9 +8,9 @@ Die Regeln des Projekts stehen in `CLAUDE.md`, die Hintergruende in `docs/`.
 
 ## Stand
 
-Phase 1, Projektgeruest. Die Schichten stehen und uebersetzen, Fachlogik,
-Hardware-Anbindung und Oberflaeche sind noch nicht gebaut. Siehe
-`docs/phasen.md`.
+Phase 1. Buszyklus, EtherCAT-Adapter, Mock, Konfiguration in SQLite sowie REST
+und WebSocket stehen. **Das Frontend fehlt noch** — bedient wird bisher ueber
+die API. Siehe `docs/phasen.md`.
 
 ## Entwicklungsumgebung
 
@@ -33,12 +33,54 @@ cargo run -p ha-dienst -- --mock         # im Mock-Modus starten
 cargo run -p ha-dienst -- --schnittstelle eth0   # auf echter Hardware
 ```
 
+Weitere Startschalter: `--datenbank <pfad>` (Vorgabe `hausautomation.sqlite`)
+und `--adresse <ip:port>` (Vorgabe `0.0.0.0:8080`).
+
 Ohne `--mock` erwartet der Dienst eine EtherCAT-Strecke. Der Zugriff auf rohe
 Ethernet-Rahmen braucht erweiterte Rechte:
 
 ```sh
 sudo setcap cap_net_raw,cap_net_admin=eip target/debug/hausautomation
 ```
+
+## Schnittstelle
+
+Solange das Frontend fehlt, wird ueber die API bedient. Ein frisch gescannter
+Schaltschrank ist sofort einmessbar: unbenannte Kanaele heissen wie ihre
+Adresse.
+
+```sh
+curl localhost:8080/api/bus            # Busse und Betriebszahlen des Zyklus
+curl localhost:8080/api/bus/abgleich   # Konfiguration gegen gefundenen Bus
+curl localhost:8080/api/klemmen        # gefundene Klemmen mit ihren Kanaelen
+curl localhost:8080/api/datenpunkte    # alle Datenpunkte mit Wert
+
+# Einmessen: einen noch unbenannten Ausgang schalten
+curl -X POST localhost:8080/api/datenpunkte/mock.p2.k1/schalten \
+     -H 'content-type: application/json' -d '{"wert":true}'
+
+# Benennen — der Ausgang startet unter dem neuen Namen aus
+curl -X PUT localhost:8080/api/kanaele/mock.p2.k1/zuordnung \
+     -H 'content-type: application/json' \
+     -d '{"datenpunkt":"licht.kueche","bezeichnung":"Deckenlicht Kueche"}'
+
+# Raeume, Geraete, Sicherung
+curl -X POST localhost:8080/api/raeume -H 'content-type: application/json' \
+     -d '{"name":"Kueche"}'
+curl -X POST localhost:8080/api/geraete -H 'content-type: application/json' \
+     -d '{"name":"Deckenlicht","art":"licht","raum":1,
+          "datenpunkte":{"schalten":"licht.kueche"}}'
+curl localhost:8080/api/konfiguration > sicherung.json
+curl -X PUT localhost:8080/api/konfiguration -H 'content-type: application/json' \
+     --data-binary @sicherung.json
+
+# Live-Zustand ohne Polling
+#   ws://localhost:8080/ws  — beim Verbinden ein Vollbild, danach Aenderungen
+```
+
+`POST /api/bus/scan` scannt neu. **Waehrenddessen wird der Bus nicht bedient,
+die Klemmen-Watchdogs schlagen zu und die Ausgaenge fallen ab** — das liegt in
+der Natur eines erneuten Scans, siehe `docs/architektur.md`.
 
 ## Aufbau
 

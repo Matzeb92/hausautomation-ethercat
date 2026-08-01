@@ -76,3 +76,35 @@ Position, Identitaet, erkannter Typ, Zustand — unabhaengig davon, ob Kanaele
 daraus entstehen.
 
 **Zu schliessen mit dem Auftrag, der die Diagnoseansicht baut.**
+
+### Ein erneuter Scan legt die Ausgaenge um
+
+`POST /api/bus/scan` laesst den Buszyklus zwischen zwei Takten neu scannen.
+Solange das laeuft, werden die Klemmen nicht bedient, ihre Watchdogs schlagen zu
+und die Ausgaenge fallen im ganzen Haus ab.
+
+Das ist kein Umsetzungsfehler — bei EtherCAT geht der Strang beim Scan durch
+INIT zurueck nach OP, und waehrenddessen gibt es keine Prozessdaten. Es ist
+aber ein Verhalten, das der Nutzer **vorher** wissen muss.
+
+Was fehlt: eine Rueckfrage in der Oberflaeche, bevor der Scan losgeht, und die
+Kennzeichnung des Endpunkts als eingreifende Handlung. **Zu schliessen mit dem
+Auftrag, der die Konfigurationsansicht baut.**
+
+### Kein strukturiertes Logging
+
+Die Projektregeln verlangen Logging mit Ebenen. Gemeldet wird heute ueber
+`println!` und `eprintln!` beim Start plus die API (`GET /api/bus/abgleich`).
+Fuer die Entwicklung am Schreibtisch reicht das; fuer einen systemd-Dienst, den
+man nach Monaten befragt, nicht.
+
+Was fehlt: `tracing` mit Ebenen, im Zyklus ereignisbasiert statt im Takt.
+**Eigener Auftrag.**
+
+### Kein Zugriffsschutz auf der API
+
+`docs/oberflaeche.md` sieht eine PIN vor der Konfiguration vor, `docs/phasen.md`
+schiebt sie ausdruecklich auf Phase 3. Bis dahin kann jeder im lokalen Netz die
+Konfiguration aendern, exportieren und einspielen. Das ist die bewusste
+Entscheidung aus dem Phasenplan — hier festgehalten, damit sie nicht vergessen
+wird, bevor die Anlage in den Dauerbetrieb geht.
