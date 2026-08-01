@@ -56,3 +56,23 @@ Was fehlt:
 
 **Eigener Auftrag, faellig vor der ersten echten Inbetriebnahme.** Im Code ist
 die Stelle in `ha-laufzeit` an der Abbruchstelle kommentiert.
+
+### Geraete ohne Prozessdaten fehlen im Scanergebnis
+
+`scannen()` liefert Kanaele. Geraete, die keine Prozessdaten haben — Koppler
+(EK1100), Abzweige (EK1122) — haben keine Kanaele und tauchen deshalb im
+Ergebnis nicht auf. Fuer die Konfiguration ist das richtig: Es gibt an ihnen
+nichts zu benennen und nichts zu schalten. Bei der Position zaehlen sie mit,
+die Adressen der Klemmen dahinter bleiben also stabil.
+
+Fuer die **Diagnoseansicht** ist es falsch. Sie soll den Bus so zeigen, wie er
+im Schaltschrank steht — lueckenlos, mit jedem Geraet an seiner Position. Fehlt
+der Koppler in der Anzeige, stimmt das Bild nicht mit dem ueberein, was der
+Nutzer vor sich sieht, und eine ausgefallene Abzweigklemme ist gar nicht
+erkennbar.
+
+Was fehlt: ein zweiter Weg neben `scannen()`, der **alle** Subgeraete meldet —
+Position, Identitaet, erkannter Typ, Zustand — unabhaengig davon, ob Kanaele
+daraus entstehen.
+
+**Zu schliessen mit dem Auftrag, der die Diagnoseansicht baut.**
