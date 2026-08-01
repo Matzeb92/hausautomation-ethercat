@@ -25,6 +25,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -36,13 +37,22 @@ use ha_kern::verteilung::{verteilung_starten, Betriebszaehler};
 use ha_kern::zuordnung::zuordnungspost;
 use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::{Abgleich, Befund, Konfiguration};
-use ha_laufzeit::{Ausstattung, Zyklus};
+use ha_laufzeit::{Ausstattung, LaufzeitFehler, Zyklus};
 use ha_quellen::ethercat::EtherCatQuelle;
 use ha_quellen::mock::{Bestueckung, MockQuelle};
 use ha_sicherheit::Sicherheitsschicht;
 
 /// Takt der Echtzeit-Welt. Die Klemmen-Watchdogs greifen bei etwa 100 ms.
 const TAKT: Duration = Duration::from_millis(5);
+
+/// Wie lange auf das Ende des Buszyklus gewartet wird, nachdem das gemeinsame
+/// Lebenszeichen gefallen ist.
+///
+/// Danach endet der Prozess trotzdem. Ein Zyklus, der im Bus haengt, darf ihn
+/// nicht am Leben halten: ein Prozess, der nicht endet, sieht fuer systemd
+/// gesund aus und wird nicht neu gestartet — genau der Zustand, den es hier zu
+/// vermeiden gilt.
+const ABSCHALTFRIST: Duration = Duration::from_secs(2);
 
 struct Argumente {
     mock: bool,
@@ -95,11 +105,15 @@ fn argumente_lesen() -> Result<Argumente, Box<dyn Error>> {
 /// `fn main() -> Result<..>` wuerde `Debug` nehmen und aus einem mehrzeiligen
 /// Hinweis eine Zeile voller `\n` machen. Gerade die Meldung zu fehlendem
 /// CAP_NET_RAW soll aber lesbar sein — sie ist der Grund, warum es sie gibt.
+///
+/// `starten` kehrt **nie** mit `Ok` zurueck: solange es kein geordnetes Ende
+/// gibt, ist jede Rueckkehr ein Fehler. Der `Ok`-Zweig steht trotzdem da, damit
+/// er nicht uebersehen wird, falls sich das einmal aendert.
 fn main() -> ExitCode {
     match starten() {
         Ok(()) => ExitCode::SUCCESS,
         Err(fehler) => {
-            eprintln!("Start fehlgeschlagen: {fehler}");
+            eprintln!("Beendet: {fehler}");
             ExitCode::FAILURE
         }
     }
@@ -200,26 +214,104 @@ fn starten() -> Result<(), Box<dyn Error>> {
         abgleich,
     );
 
+    // Ab hier leben die beiden Welten gemeinsam — und sie sterben gemeinsam.
+    //
+    // Beide Richtungen sind gefaehrlich:
+    //
+    // - Stirbt der Zyklus und der Webserver laeuft weiter, antwortet der
+    //   Prozess noch, kann aber nichts mehr. Jeder Schaltbefehl endet in
+    //   "Echtzeit-Welt nimmt keine Befehle mehr entgegen".
+    // - Endet die Bedien-Welt und der Zyklus laeuft weiter, bedient ein
+    //   Prozess ohne jede Bedienmoeglichkeit weiter den echten Bus. Das ist
+    //   der schlimmere der beiden Faelle.
+    //
+    // In beiden sieht der Prozess von aussen gesund aus: systemd startet ihn
+    // nicht neu, und niemand merkt etwas, bis das Licht nicht mehr schaltet.
+    // Deshalb nimmt der, der zuerst geht, den anderen mit, und der Prozess
+    // endet mit einem Fehlercode.
     let weiterlaufen = Arc::new(AtomicBool::new(true));
+    let (melder, zyklus_ende) = mpsc::channel();
     let takt_signal = Arc::clone(&weiterlaufen);
-    let takt = thread::Builder::new()
+
+    // Der Griff auf den Thread wird bewusst nicht behalten: `join` wartet
+    // unbegrenzt, und ein Zyklus, der im Bus haengt, darf den Prozess nicht am
+    // Leben halten. An seine Stelle tritt der Kanal mit Frist.
+    thread::Builder::new()
         .name(String::from("buszyklus"))
         .spawn(move || {
-            if let Err(fehler) = zyklus.laufen(TAKT, &takt_signal) {
-                // Der Buszyklus ist stehengeblieben. Die Bedien-Welt laeuft
-                // weiter: der Nutzer soll in der Diagnose sehen koennen, was
-                // los ist, statt vor einer Seite zu stehen, die nicht mehr
-                // antwortet.
-                eprintln!("Buszyklus beendet: {fehler}");
-            }
+            let ergebnis = zyklus.laufen(TAKT, &takt_signal);
+            takt_signal.store(false, Ordering::Relaxed);
+            let _ = melder.send(ergebnis);
         })?;
 
     println!("Bedienung auf http://{}", argumente.adresse);
-    let ergebnis = ha_api::bedienen(bedienwelt, argumente.adresse);
+    let bedienung = ha_api::bedienen(bedienwelt, argumente.adresse, Arc::clone(&weiterlaufen));
 
+    // `bedienen` setzt das Signal beim Zurueckkehren selbst zurueck. Hier noch
+    // einmal, damit die Zusage nicht daran haengt, dass die andere Seite sie
+    // einhaelt.
     weiterlaufen.store(false, Ordering::Relaxed);
-    let _ = takt.join();
-    ergebnis.map_err(Into::into)
+
+    Err(ende_abwarten(bedienung, &zyklus_ende, ABSCHALTFRIST).into())
+}
+
+/// Wartet auf das Ende des Buszyklus und beschreibt, warum der Betrieb endet.
+///
+/// **Mit Frist statt mit `join`.** Ein Zyklus, der im Bus haengt und nie
+/// zurueckkehrt, wuerde ein `join` unbegrenzt aufhalten — der Prozess bliebe
+/// stehen, obwohl er nichts mehr tut, und systemd startete ihn nicht neu.
+/// Genau dieser Fall ist im Betrieb schon vorgekommen.
+///
+/// Nach der Frist endet der Prozess trotzdem. Das ist kein Aufgeben, sondern
+/// die richtige Reihenfolge: ein Neustart durch systemd bringt die Anlage
+/// zurueck, ein haengender Prozess nicht.
+fn ende_abwarten(
+    bedienung: Result<(), String>,
+    zyklus_ende: &mpsc::Receiver<Result<(), LaufzeitFehler>>,
+    frist: Duration,
+) -> String {
+    ende_beschreiben(bedienung, zyklus_ende.recv_timeout(frist), frist)
+}
+
+/// Beschreibt, warum der Betrieb geendet hat.
+///
+/// Liefert **immer** einen Fehler. Es gibt heute kein geordnetes Ende: das
+/// Programm laeuft, bis es von aussen beendet wird. Jede Rueckkehr aus einer
+/// der beiden Welten ist damit ein Fehler — auch dann, wenn keine der beiden
+/// einen gemeldet hat, denn dann fehlt erst recht die Erklaerung.
+fn ende_beschreiben(
+    bedienung: Result<(), String>,
+    zyklus: Result<Result<(), LaufzeitFehler>, RecvTimeoutError>,
+    frist: Duration,
+) -> String {
+    let mut gruende = Vec::new();
+
+    if let Err(grund) = bedienung {
+        gruende.push(format!("Bedien-Welt: {grund}"));
+    }
+
+    match zyklus {
+        // Angehalten, weil die Bedien-Welt gegangen ist — kein eigener Grund.
+        Ok(Ok(())) => {}
+        Ok(Err(fehler)) => gruende.push(format!("Buszyklus: {fehler}")),
+        Err(RecvTimeoutError::Timeout) => gruende.push(format!(
+            "der Buszyklus hat nach {frist:?} nicht auf das Abschaltsignal reagiert; \
+             der Prozess endet trotzdem"
+        )),
+        // Der Thread ist gegangen, ohne etwas zu melden — er ist in Panik
+        // geraten. Der Kanal ist dann die einzige Spur, die davon bleibt.
+        Err(RecvTimeoutError::Disconnected) => {
+            gruende.push(String::from("der Buszyklus ist abgestuerzt"));
+        }
+    }
+
+    if gruende.is_empty() {
+        gruende.push(String::from(
+            "beide Welten sind ohne Fehlermeldung zurueckgekehrt",
+        ));
+    }
+
+    gruende.join("; ")
 }
 
 /// Meldet Abweichungen zwischen Konfiguration und Bus.
@@ -283,4 +375,117 @@ fn jetzt() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|dauer| i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use ha_kern::quelle::QuellenFehler;
+
+    /// Kurze Frist, damit der Test nicht so lange dauert wie der Betriebsfall.
+    const TESTFRIST: Duration = Duration::from_millis(100);
+
+    /// Der Kanal, ueber den der Zyklus-Thread sein Ende meldet. Solange der
+    /// Absender lebt und schweigt, steht er fuer einen Zyklus, der haengt.
+    type Zyklusmeldung = (
+        mpsc::Sender<Result<(), LaufzeitFehler>>,
+        mpsc::Receiver<Result<(), LaufzeitFehler>>,
+    );
+
+    fn zyklus_der_schweigt() -> Zyklusmeldung {
+        mpsc::channel()
+    }
+
+    /// Der Fall aus dem Betrieb: der Buszyklus haengt und kehrt nie zurueck.
+    ///
+    /// `join` haette hier unbegrenzt gewartet — der Prozess waere stehen
+    /// geblieben, ohne noch etwas zu tun, und systemd haette ihn fuer gesund
+    /// gehalten. Mit Frist endet er trotzdem, und die Meldung sagt warum.
+    #[test]
+    fn ein_haengender_zyklus_haelt_den_prozess_nicht_auf() {
+        let (_absender_bleibt_am_leben, empfaenger) = zyklus_der_schweigt();
+        let begonnen = std::time::Instant::now();
+
+        let meldung = ende_abwarten(Ok(()), &empfaenger, TESTFRIST);
+
+        assert!(
+            begonnen.elapsed() < TESTFRIST * 10,
+            "das Warten hat {:?} gedauert — die Frist greift nicht",
+            begonnen.elapsed()
+        );
+        assert!(
+            meldung.contains("nicht auf das Abschaltsignal reagiert"),
+            "unerwartete Meldung: {meldung}"
+        );
+        assert!(
+            meldung.contains("endet trotzdem"),
+            "die Meldung muss sagen, dass der Prozess endet: {meldung}"
+        );
+    }
+
+    /// Richtung eins: der Zyklus ist mit einem Fehler gegangen. Sein Grund muss
+    /// in der Meldung stehen — sonst steht im Journal nur, dass etwas endete.
+    #[test]
+    fn ein_gestorbener_zyklus_nennt_seinen_grund() {
+        let (absender, empfaenger) = zyklus_der_schweigt();
+        absender
+            .send(Err(LaufzeitFehler::Quelle(QuellenFehler::Zyklus(
+                String::from("Rahmen verloren"),
+            ))))
+            .expect("Empfaenger lebt");
+
+        let meldung = ende_abwarten(Ok(()), &empfaenger, TESTFRIST);
+
+        assert!(meldung.contains("Buszyklus"), "unerwartet: {meldung}");
+        assert!(meldung.contains("Rahmen verloren"), "unerwartet: {meldung}");
+    }
+
+    /// Richtung zwei: die Bedien-Welt kam nicht hoch, der Zyklus hat sich
+    /// daraufhin sauber angehalten. Genannt wird der ausloesende Grund, nicht
+    /// die Folge.
+    #[test]
+    fn eine_gescheiterte_bedien_welt_nennt_ihren_grund() {
+        let (absender, empfaenger) = zyklus_der_schweigt();
+        absender.send(Ok(())).expect("Empfaenger lebt");
+
+        let meldung = ende_abwarten(
+            Err(String::from("0.0.0.0:8080 nicht belegbar: Address in use")),
+            &empfaenger,
+            TESTFRIST,
+        );
+
+        assert!(meldung.contains("Bedien-Welt"), "unerwartet: {meldung}");
+        assert!(meldung.contains("nicht belegbar"), "unerwartet: {meldung}");
+        // Der Zyklus hat sich nur angehalten — das ist kein eigener Grund.
+        assert!(!meldung.contains("Buszyklus"), "unerwartet: {meldung}");
+    }
+
+    /// Ein abgestuerzter Zyklus-Thread meldet nichts mehr. Dass der Kanal
+    /// abbricht, ist dann die einzige Spur, die davon bleibt.
+    #[test]
+    fn ein_abgestuerzter_zyklus_wird_als_solcher_gemeldet() {
+        let (absender, empfaenger) = zyklus_der_schweigt();
+        drop(absender);
+
+        let meldung = ende_abwarten(Ok(()), &empfaenger, TESTFRIST);
+
+        assert!(meldung.contains("abgestuerzt"), "unerwartet: {meldung}");
+    }
+
+    /// Auch ohne gemeldeten Fehler ist das Ende ein Fehler: es gibt kein
+    /// geordnetes Ende, also fehlt dann erst recht die Erklaerung.
+    #[test]
+    fn ein_ende_ohne_fehler_ist_trotzdem_ein_fehler() {
+        let (absender, empfaenger) = zyklus_der_schweigt();
+        absender.send(Ok(())).expect("Empfaenger lebt");
+
+        let meldung = ende_abwarten(Ok(()), &empfaenger, TESTFRIST);
+
+        assert!(!meldung.is_empty());
+        assert!(
+            meldung.contains("ohne Fehlermeldung"),
+            "unerwartet: {meldung}"
+        );
+    }
 }

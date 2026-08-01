@@ -73,6 +73,21 @@ WantedBy=multi-user.target
 - **Echtzeit-Grenzen:** ohne `LimitRTPRIO` scheitert das Setzen der
   Echtzeit-Prioritaet mit "Operation not permitted".
 
+### Worauf `Restart=always` sich verlassen kann
+
+Damit ein Neustart ueberhaupt greift, muss der Prozess erst einmal **enden**.
+Das ist nicht selbstverstaendlich, und beide Gegenbeispiele sind schon
+aufgetreten: ein Webserver, der ohne Buszyklus weiterlief, und ein Buszyklus,
+der ohne Webserver weiterlief. Beide sahen fuer systemd gesund aus.
+
+Deshalb gilt jetzt: **endet eine der beiden Welten, endet der Prozess mit einem
+Fehlercode.** Begruendung und Umsetzung in `docs/architektur.md`, Abschnitt
+"Die beiden Welten sterben gemeinsam".
+
+Fuer die Unit heisst das: `Restart=always` tut, was es soll. Der Preis ist, dass
+ein dauerhaft belegter Port oder ein dauerhaft gestoerter Bus zu einem
+Start-Absturz-Zyklus fuehrt — sichtbar im Journal, siehe naechster Punkt.
+
 ### Was noch zu entscheiden ist
 
 - Soll der Dienst bei wiederholtem Absturz aufgeben (`StartLimitBurst`) oder
@@ -80,7 +95,10 @@ WantedBy=multi-user.target
   hinschaut. Endlos heisst: moeglicher Dauerzyklus aus Start und Absturz.
   Beides hat unangenehme Seiten — bewusst entscheiden.
 - `systemd`-Watchdog (`WatchdogSec` plus Lebenszeichen aus dem Buszyklus):
-  faengt den Fall ab, dass der Prozess laeuft, aber der Zyklus steht.
+  faengt den Fall ab, dass der Prozess laeuft, aber der Zyklus steht. Weniger
+  dringend, seit die beiden Welten gemeinsam enden — aber nicht ueberfluessig:
+  der Watchdog deckt zusaetzlich den Fall ab, dass der Zyklus **haengt**, statt
+  zurueckzukehren. `GET /api/gesundheit` liefert die Zahlen dafuer.
 
 ---
 

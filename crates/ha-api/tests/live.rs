@@ -12,6 +12,7 @@
 mod gemeinsam;
 
 use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -56,10 +57,12 @@ async fn aenderungen_erreichen_den_client_ohne_dass_er_fragt() {
     let adresse = freier_port();
 
     let bedienwelt = Arc::clone(&aufbau.bedienwelt);
+    let weiterlaufen = Arc::new(AtomicBool::new(true));
+    let signal = Arc::clone(&weiterlaufen);
     thread::Builder::new()
         .name(String::from("testserver"))
         .spawn(move || {
-            let _ = ha_api::bedienen(bedienwelt, adresse);
+            let _ = ha_api::bedienen(bedienwelt, adresse, signal);
         })
         .expect("Thread startbar");
 

@@ -99,6 +99,37 @@ Dieser Thread darf **niemals** blockieren:
 
 **Bedien-Welt:** Webserver, Datenbank, Automatik-Auswertung, Zeitplaene.
 
+### Die beiden Welten sterben gemeinsam
+
+Endet eine von beiden, endet der Prozess — mit einem Fehlercode. Das ist keine
+Kosmetik, sondern die Voraussetzung dafuer, dass ein Neustart durch systemd
+ueberhaupt greift. Beide Halbtoten sind im Betrieb schon aufgetreten:
+
+- **Zyklus tot, Webserver lebt.** Der Prozess antwortet noch, kann aber nichts
+  mehr: jeder Schaltbefehl endet in "Echtzeit-Welt nimmt keine Befehle mehr
+  entgegen".
+- **Webserver tot, Zyklus lebt.** Ein Prozess ohne jede Bedienmoeglichkeit
+  bedient weiter den echten Bus. Der schlimmere der beiden Faelle.
+
+In beiden sieht der Prozess von aussen gesund aus: systemd startet ihn nicht
+neu, und niemand merkt etwas, bis das Licht nicht mehr schaltet.
+
+Umgesetzt ueber ein gemeinsames Lebenszeichen. Wer zuerst geht, setzt es
+zurueck; die andere Seite sieht das und hoert ebenfalls auf. Zwei Dinge daran
+sind nicht offensichtlich:
+
+- **Kein `join` auf den Zyklus-Thread, sondern eine Frist.** Ein Zyklus, der im
+  Bus haengt und nie zurueckkehrt, wuerde ein `join` unbegrenzt aufhalten — der
+  Prozess bliebe stehen, ohne noch etwas zu tun. Nach der Frist endet er
+  trotzdem.
+- **Kein geordnetes Schliessen der HTTP-Verbindungen.** Ein WebSocket schliesst
+  sich von selbst nie; darauf zu warten hiesse, dass ein einziger offener
+  Browser das Beenden unbegrenzt aufhaelt. Ist der Zyklus fort, gibt es ohnehin
+  nichts mehr auszuliefern.
+
+Ein geordnetes Ende gibt es heute nicht: das Programm laeuft, bis es beendet
+wird. **Jede** Rueckkehr aus einer der beiden Welten ist deshalb ein Fehler.
+
 Die beiden Welten kommunizieren ausschliesslich ueber drei Dinge, und keines
 davon laesst den Zyklus warten:
 

@@ -30,7 +30,9 @@ mod ws;
 /// Crates ist.
 pub use rest::wege;
 
+use std::future::IntoFuture;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -67,6 +69,22 @@ const SCAN_ZEITGRENZE: Duration = Duration::from_secs(30);
 /// Zyklus erreicht das ohnehin nicht, weil zwischen ihm und dieser
 /// Warteschlange der Verteiler steht.
 const LIVE_PUFFER: usize = 64;
+
+/// Wie oft die Bedien-Welt nachsieht, ob die Echtzeit-Welt noch lebt.
+///
+/// Ein gepolltes Flag statt eines Weckrufs, und das ist hier die richtige
+/// Richtung: 100 ms Verzoegerung beim **Beenden** merkt niemand, und ein Flag
+/// kann — anders als ein Weckruf — nicht verloren gehen. Genau auf diesem Weg
+/// waere ein verlorenes Signal am teuersten: es hiesse, dass ein Webserver
+/// ohne Buszyklus weiterlaeuft.
+const ENDE_PRUEFTAKT: Duration = Duration::from_millis(100);
+
+/// Wie lange die Laufzeit beim Beenden noch aufraeumen darf.
+///
+/// Begrenzt statt unbegrenzt: eine haengende Aufgabe darf den Prozess nicht am
+/// Leben halten. Ein Prozess, der nicht endet, sieht fuer systemd gesund aus
+/// und wird nicht neu gestartet.
+const ABSCHALTFRIST: Duration = Duration::from_secs(2);
 
 /// Alles, was die Bedien-Welt besitzt.
 pub struct Bedienwelt {
@@ -153,13 +171,40 @@ impl Bedienwelt {
 /// Bringt seine eigene Laufzeit mit: der Aufrufer ist `ha-dienst` und damit ein
 /// gewoehnliches Programm ohne `async`. Der Buszyklus laeuft in einem eigenen,
 /// ganz normalen Thread und weiss von alldem nichts.
-pub fn bedienen(bedienwelt: Arc<Bedienwelt>, adresse: SocketAddr) -> Result<(), String> {
+///
+/// # Die beiden Welten leben und sterben gemeinsam
+///
+/// `weiterlaufen` ist das gemeinsame Lebenszeichen, und es wirkt in **beide**
+/// Richtungen:
+///
+/// - **Faellt es**, weil der Buszyklus gegangen ist, hoert dieser Server auf.
+///   Ein Webserver ohne Bus antwortet zwar noch, kann aber nichts mehr: jeder
+///   Schaltbefehl endete in "Echtzeit-Welt nimmt keine Befehle mehr entgegen".
+///   Von aussen saehe der Prozess gesund aus, und systemd startete ihn nicht
+///   neu.
+/// - **Kehrt diese Funktion zurueck**, gleich ob mit Fehler oder ohne, wird es
+///   zurueckgesetzt. Sonst bediente ein Zyklus ohne jede Bedienmoeglichkeit
+///   weiter den echten Bus — der gefaehrlichere der beiden Faelle.
+///
+/// # Kein geordnetes Schliessen der Verbindungen
+///
+/// Bewusst ohne `with_graceful_shutdown`: das wartet, bis alle Verbindungen
+/// geschlossen sind, und ein WebSocket schliesst sich von selbst nie. Ein
+/// einziger offener Browser wuerde das Beenden also unbegrenzt aufhalten —
+/// genau die Haengepartie, um die es hier geht. Ist der Zyklus fort, gibt es
+/// ohnehin nichts mehr auszuliefern.
+pub fn bedienen(
+    bedienwelt: Arc<Bedienwelt>,
+    adresse: SocketAddr,
+    weiterlaufen: Arc<AtomicBool>,
+) -> Result<(), String> {
     let laufzeit = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|fehler| format!("Laufzeit nicht startbar: {fehler}"))?;
 
-    laufzeit.block_on(async move {
+    let signal = Arc::clone(&weiterlaufen);
+    let ergebnis = laufzeit.block_on(async move {
         // Der Abholtakt laeuft, solange der Server laeuft.
         tokio::spawn(ws::verteilen(Arc::clone(&bedienwelt)));
 
@@ -167,10 +212,28 @@ pub fn bedienen(bedienwelt: Arc<Bedienwelt>, adresse: SocketAddr) -> Result<(), 
             .await
             .map_err(|fehler| format!("{adresse} nicht belegbar: {fehler}"))?;
 
-        axum::serve(horcher, rest::wege(bedienwelt))
-            .await
-            .map_err(|fehler| format!("Webserver beendet: {fehler}"))
-    })
+        tokio::select! {
+            ergebnis = axum::serve(horcher, rest::wege(bedienwelt)).into_future() => {
+                ergebnis.map_err(|fehler| format!("Webserver beendet: {fehler}"))
+            }
+            () = ende_abwarten(&signal) => Ok(()),
+        }
+    });
+
+    // Ab hier gibt es keine Bedienung mehr. Der Zyklus darf das nicht
+    // ueberleben — auch dann nicht, wenn die Adresse gar nicht erst belegbar
+    // war und der Server nie stand.
+    weiterlaufen.store(false, Ordering::Relaxed);
+    laufzeit.shutdown_timeout(ABSCHALTFRIST);
+
+    ergebnis
+}
+
+/// Kehrt zurueck, sobald das gemeinsame Lebenszeichen faellt.
+async fn ende_abwarten(weiterlaufen: &AtomicBool) {
+    while weiterlaufen.load(Ordering::Relaxed) {
+        tokio::time::sleep(ENDE_PRUEFTAKT).await;
+    }
 }
 
 /// Nimmt eine Sperre und arbeitet auch nach einer Panik in einem anderen
