@@ -91,6 +91,7 @@ pub trait Klemmentreiber: Sync {
 /// nicht zu rechtfertigen.
 pub static TREIBER: &[&dyn Klemmentreiber] = &[
     &beckhoff::ek1100::EK1100,
+    &beckhoff::el1008::EL1008,
     &beckhoff::el1809::EL1809,
     &beckhoff::el2008::EL2008,
 ];
@@ -201,6 +202,7 @@ mod tests {
         fn beispiel_produkt_id(typ: &str) -> u32 {
             match typ {
                 "EK1100" => beckhoff::ek_produkt_id(1100),
+                "EL1008" => beckhoff::el_produkt_id(1008),
                 "EL1809" => beckhoff::el_produkt_id(1809),
                 "EL2008" => beckhoff::el_produkt_id(2008),
                 sonst => panic!("Treiber {sonst} im Test nicht eingetragen"),

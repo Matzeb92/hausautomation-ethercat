@@ -5,6 +5,7 @@
 //! `0x07d8_3052` wird `0x07D8` = 2008 dezimal, also EL2008.
 
 pub mod ek1100;
+pub mod el1008;
 pub mod el1809;
 pub mod el2008;
 
@@ -32,6 +33,7 @@ mod tests {
     fn produkt_ids_folgen_dem_beckhoff_schema() {
         assert_eq!(el_produkt_id(2008), 0x07d8_3052);
         assert_eq!(el_produkt_id(1809), 0x0711_3052);
+        assert_eq!(el_produkt_id(1008), 0x03f0_3052);
         assert_eq!(ek_produkt_id(1100), 0x044c_2c52);
     }
 }

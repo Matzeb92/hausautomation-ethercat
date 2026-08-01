@@ -58,6 +58,7 @@ keine Prozessdaten ankommen. Konsequenzen:
 
 Digitale Klemmen belegen Bytes, 1 Bit = 1 Kanal:
 - EL2008 (8 Ausgaenge) = 1 Byte
+- EL1008 (8 Eingaenge) = 1 Byte
 - EL1809 (16 Eingaenge) = 2 Byte
 - Koppler (EK1100) = 0 Byte
 
