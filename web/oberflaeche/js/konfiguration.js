@@ -26,8 +26,46 @@ let raeume = [];
 let geraete = [];
 let datenpunkte = [];
 
+/** Wird nach jeder Aenderung gerufen, damit die Bedienseite nachzieht. */
+let nachAenderung = () => {};
+
 export async function laden() {
   await Promise.all([busLaden(), klemmenLaden(), listenLaden()]);
+}
+
+/**
+ * Fuehrt einen Servervorgang aus und macht jeden Fehlschlag sichtbar.
+ *
+ * **Jeder** Aufruf an den Server auf dieser Seite geht hier durch. Das ist der
+ * Punkt: Ein einzelner vergessener `catch` hiesse, dass ein abgelehnter Vorgang
+ * aussieht wie einer, der nichts tut — und der Nutzer versucht es dann ratlos
+ * ein zweites Mal. Mit einer einzigen Stelle kann das nicht passieren.
+ *
+ * @param {string} was      Woran der Fehler haengt, als Vorspann der Meldung
+ * @param {Function} handlung  Der Aufruf selbst
+ * @param {"alles"|"listen"|"nichts"} umfang  Was danach neu geladen wird
+ * @returns {Promise<{ok: boolean, ergebnis?: any}>}
+ */
+async function vorgang(was, handlung, umfang = "listen") {
+  try {
+    const ergebnis = await handlung();
+
+    // Auch das Neuladen gehoert in den Versuch: Schlaegt es fehl, steht sonst
+    // eine veraltete Liste da, ohne dass jemand es erfaehrt.
+    if (umfang === "alles") {
+      await laden();
+    } else if (umfang === "listen") {
+      await listenLaden();
+    }
+    if (umfang !== "nichts") {
+      nachAenderung();
+    }
+
+    return { ok: true, ergebnis };
+  } catch (fehler) {
+    melden(`${was}: ${fehler.message}`, "fehler");
+    return { ok: false };
+  }
 }
 
 // ----- Bus -------------------------------------------------------------------
@@ -85,16 +123,13 @@ async function scannen() {
   knopf.disabled = true;
   knopf.textContent = "Scan läuft …";
 
-  try {
-    const ergebnis = await api.scannen();
+  const { ok, ergebnis } = await vorgang("Scan fehlgeschlagen", api.scannen, "alles");
+  if (ok) {
     melden(ergebnis?.zusammenfassung || "Scan abgeschlossen.");
-    await laden();
-  } catch (fehler) {
-    melden(`Scan fehlgeschlagen: ${fehler.message}`, "fehler");
-  } finally {
-    knopf.disabled = false;
-    knopf.textContent = "Bus neu scannen";
   }
+
+  knopf.disabled = false;
+  knopf.textContent = "Bus neu scannen";
 }
 
 // ----- Klemmen und Kanaele ---------------------------------------------------
@@ -200,15 +235,18 @@ function kanalzeile(kanal) {
   uebernehmen.addEventListener("click", async () => {
     const name = nameFeld.querySelector("input").value.trim();
     if (name === "") {
-      melden("Ein Datenpunkt braucht einen Namen.", "fehler");
+      melden(`${kanal.adresse}: Ein Datenpunkt braucht einen Namen.`, "fehler");
       return;
     }
-    try {
-      await api.kanalBenennen(kanal.adresse, name, bezeichnungFeld.querySelector("input").value.trim());
+    const bezeichnung = bezeichnungFeld.querySelector("input").value.trim();
+
+    const { ok } = await vorgang(
+      kanal.adresse,
+      () => api.kanalBenennen(kanal.adresse, name, bezeichnung),
+      "alles"
+    );
+    if (ok) {
       melden(`${kanal.adresse} heißt jetzt ${name}. Der Ausgang startet unter dem neuen Namen aus.`);
-      await laden();
-    } catch (fehler) {
-      melden(`${kanal.adresse}: ${fehler.message}`, "fehler");
     }
   });
 
@@ -218,13 +256,18 @@ function kanalzeile(kanal) {
     const loesen = document.createElement("button");
     loesen.type = "button";
     loesen.className = "taste";
-    loesen.textContent = "Namen lösen";
+    // Nicht "Namen lösen": das liest sich als Tippfehler für "löschen", und
+    // gelöscht wird hier gar nichts — der Kanal bleibt, er heißt nur wieder
+    // wie seine Adresse.
+    loesen.textContent = "Benennung entfernen";
     loesen.addEventListener("click", async () => {
-      try {
-        await api.kanalLoesen(kanal.adresse);
-        await laden();
-      } catch (fehler) {
-        melden(`${kanal.adresse}: ${fehler.message}`, "fehler");
+      const { ok } = await vorgang(
+        kanal.adresse,
+        () => api.kanalLoesen(kanal.adresse),
+        "alles"
+      );
+      if (ok) {
+        melden(`${kanal.adresse} ist wieder unbenannt und unter seiner Adresse bedienbar.`);
       }
     });
     zeile.append(loesen);
@@ -256,11 +299,16 @@ async function kanalSchalten(kanal) {
   const ziel = schaltziel(wert(kanal.datenpunkt));
   befehle.vermerken(kanal.datenpunkt, ziel);
 
-  try {
-    await api.datenpunktSchalten(kanal.datenpunkt, ziel);
-  } catch (fehler) {
+  // Nichts neu laden: Der Zustand kommt ueber den WebSocket, und ein Neuaufbau
+  // der Kanalliste risse dem Nutzer beim Einmessen die Eingabefelder unter den
+  // Fingern weg.
+  const { ok } = await vorgang(
+    kanal.adresse,
+    () => api.datenpunktSchalten(kanal.datenpunkt, ziel),
+    "nichts"
+  );
+  if (!ok) {
     befehle.verwerfen(kanal.datenpunkt);
-    melden(`${kanal.adresse}: ${fehler.message}`, "fehler");
   }
 }
 
@@ -312,13 +360,11 @@ function raeumeZeichnen() {
     name.type = "text";
     name.value = raum.name;
     name.addEventListener("change", async () => {
-      try {
-        await api.raumUmbenennen(raum.id, name.value.trim());
-        await listenLaden();
-      } catch (fehler) {
-        melden(`Raum: ${fehler.message}`, "fehler");
-        name.value = raum.name;
-      }
+      const { ok } = await vorgang(`Raum ${raum.name}`, () =>
+        api.raumUmbenennen(raum.id, name.value.trim())
+      );
+      // Abgelehnt: das Feld zeigt wieder den Namen, der tatsaechlich gilt.
+      if (!ok) name.value = raum.name;
     });
 
     const hoch = tasteKlein("▲", "Nach oben", stelle === 0, () => verschieben(stelle, -1));
@@ -338,12 +384,7 @@ function raeumeZeichnen() {
         "Löschen"
       );
       if (!weiter) return;
-      try {
-        await api.raumLoeschen(raum.id);
-        await listenLaden();
-      } catch (fehler) {
-        melden(`Raum: ${fehler.message}`, "fehler");
-      }
+      await vorgang(`Raum ${raum.name}`, () => api.raumLoeschen(raum.id));
     });
 
     zeile.append(name, hoch, runter, loeschen);
@@ -367,12 +408,7 @@ async function verschieben(stelle, richtung) {
   const ziel = stelle + richtung;
   [ids[stelle], ids[ziel]] = [ids[ziel], ids[stelle]];
 
-  try {
-    await api.raeumeSortieren(ids);
-    await listenLaden();
-  } catch (fehler) {
-    melden(`Reihenfolge: ${fehler.message}`, "fehler");
-  }
+  await vorgang("Reihenfolge", () => api.raeumeSortieren(ids));
 }
 
 function geraeteZeichnen() {
@@ -387,24 +423,20 @@ function geraeteZeichnen() {
     name.type = "text";
     name.value = geraet.name;
     name.addEventListener("change", async () => {
-      try {
-        await api.geraetAendern(geraet.id, { name: name.value.trim() });
-        await listenLaden();
-      } catch (fehler) {
-        melden(`${geraet.name}: ${fehler.message}`, "fehler");
-        name.value = geraet.name;
-      }
+      const { ok } = await vorgang(geraet.name, () =>
+        api.geraetAendern(geraet.id, { name: name.value.trim() })
+      );
+      if (!ok) name.value = geraet.name;
     });
 
     const raumwahl = raumauswahl(geraet.raum);
+    const vorherigerRaum = raumwahl.value;
     raumwahl.addEventListener("change", async () => {
       const gewaehlt = raumwahl.value === "" ? null : Number(raumwahl.value);
-      try {
-        await api.geraetAendern(geraet.id, { raum: gewaehlt });
-        await listenLaden();
-      } catch (fehler) {
-        melden(`${geraet.name}: ${fehler.message}`, "fehler");
-      }
+      const { ok } = await vorgang(geraet.name, () =>
+        api.geraetAendern(geraet.id, { raum: gewaehlt })
+      );
+      if (!ok) raumwahl.value = vorherigerRaum;
     });
 
     const angabe = document.createElement("span");
@@ -424,12 +456,7 @@ function geraeteZeichnen() {
         "Löschen"
       );
       if (!weiter) return;
-      try {
-        await api.geraetLoeschen(geraet.id);
-        await listenLaden();
-      } catch (fehler) {
-        melden(`${geraet.name}: ${fehler.message}`, "fehler");
-      }
+      await vorgang(geraet.name, () => api.geraetLoeschen(geraet.id));
     });
 
     zeile.append(name, raumwahl, angabe, loeschen);
@@ -517,19 +544,17 @@ function datenpunktwahlFuellen() {
 // ----- Sicherung -------------------------------------------------------------
 
 async function sicherungHolen() {
-  try {
-    const sicherung = await api.konfigurationHolen();
-    const datei = new Blob([JSON.stringify(sicherung, null, 2)], { type: "application/json" });
-    const weg = URL.createObjectURL(datei);
+  const { ok, ergebnis } = await vorgang("Sicherung", api.konfigurationHolen, "nichts");
+  if (!ok) return;
 
-    const verweis = document.createElement("a");
-    verweis.href = weg;
-    verweis.download = `hausautomation-${new Date().toISOString().slice(0, 10)}.json`;
-    verweis.click();
-    URL.revokeObjectURL(weg);
-  } catch (fehler) {
-    melden(`Sicherung: ${fehler.message}`, "fehler");
-  }
+  const datei = new Blob([JSON.stringify(ergebnis, null, 2)], { type: "application/json" });
+  const weg = URL.createObjectURL(datei);
+
+  const verweis = document.createElement("a");
+  verweis.href = weg;
+  verweis.download = `hausautomation-${new Date().toISOString().slice(0, 10)}.json`;
+  verweis.click();
+  URL.revokeObjectURL(weg);
 }
 
 async function sicherungEinspielen(datei) {
@@ -541,37 +566,37 @@ async function sicherungEinspielen(datei) {
   );
   if (!weiter) return;
 
-  try {
-    const inhalt = JSON.parse(await datei.text());
-    const ergebnis = await api.konfigurationEinspielen(inhalt);
+  // Auch das Lesen und Deuten der Datei gehoert in den Vorgang: Eine Datei, die
+  // kein JSON ist, muss denselben sichtbaren Weg nehmen wie eine Ablehnung des
+  // Servers.
+  const { ok, ergebnis } = await vorgang(
+    "Sicherung",
+    async () => api.konfigurationEinspielen(JSON.parse(await datei.text())),
+    "alles"
+  );
+  if (ok) {
     melden(
       `Eingespielt: ${ergebnis?.raeume} Räume, ${ergebnis?.geraete} Geräte. ${ergebnis?.hinweis}`
     );
-    await laden();
-  } catch (fehler) {
-    melden(`Sicherung: ${fehler.message}`, "fehler");
   }
 }
 
 // ----- Verdrahtung -----------------------------------------------------------
 
-export function aufsetzen(nachAenderung) {
-  document.getElementById("knopf-scan").addEventListener("click", async () => {
-    await scannen();
-    nachAenderung();
-  });
+export function aufsetzen(beiAenderung) {
+  nachAenderung = beiAenderung;
+
+  document.getElementById("knopf-scan").addEventListener("click", scannen);
 
   document.getElementById("raum-anlegen").addEventListener("submit", async (ereignis) => {
     ereignis.preventDefault();
     const formular = ereignis.target;
-    try {
-      await api.raumAnlegen(formular.elements.name.value.trim());
-      formular.reset();
-      await listenLaden();
-      nachAenderung();
-    } catch (fehler) {
-      melden(`Raum: ${fehler.message}`, "fehler");
-    }
+    const name = formular.elements.name.value.trim();
+
+    const { ok } = await vorgang("Raum anlegen", () => api.raumAnlegen(name));
+    // Das Feld nur leeren, wenn der Raum wirklich angelegt wurde — sonst muesste
+    // der Nutzer nach einer Ablehnung alles neu tippen.
+    if (ok) formular.reset();
   });
 
   const geraetformular = document.getElementById("geraet-anlegen");
@@ -581,24 +606,20 @@ export function aufsetzen(nachAenderung) {
     const art = geraetformular.elements.art.value;
     const datenpunkt = geraetformular.elements.datenpunkt.value;
     if (datenpunkt === "") {
-      melden("Kein passender Datenpunkt gewählt.", "fehler");
+      melden("Gerät anlegen: Kein passender Datenpunkt gewählt.", "fehler");
       return;
     }
 
     const raum = geraetformular.elements.raum.value;
-    try {
-      await api.geraetAnlegen(
+    const { ok } = await vorgang("Gerät anlegen", () =>
+      api.geraetAnlegen(
         geraetformular.elements.name.value.trim(),
         art,
         raum === "" ? null : Number(raum),
         { [ROLLE_JE_ART[art].rolle]: datenpunkt }
-      );
-      geraetformular.elements.name.value = "";
-      await listenLaden();
-      nachAenderung();
-    } catch (fehler) {
-      melden(`Gerät: ${fehler.message}`, "fehler");
-    }
+      )
+    );
+    if (ok) geraetformular.elements.name.value = "";
   });
 
   document.getElementById("knopf-sicherung-holen").addEventListener("click", sicherungHolen);
@@ -610,9 +631,6 @@ export function aufsetzen(nachAenderung) {
   dateifeld.addEventListener("change", async () => {
     const datei = dateifeld.files[0];
     dateifeld.value = "";
-    if (datei) {
-      await sicherungEinspielen(datei);
-      nachAenderung();
-    }
+    if (datei) await sicherungEinspielen(datei);
   });
 }

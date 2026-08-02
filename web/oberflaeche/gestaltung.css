@@ -45,6 +45,16 @@
 
   --bahn:             oklch(24% 0.016 250);
   --neutral:          oklch(55% 0.02 250);
+
+  /* Eingabefelder. Ohne eigene Werte nimmt der Browser weissen Grund und
+     laesst den hellen Text des dunklen Themas darauf stehen. */
+  --eingabe-grund:        oklch(15% 0.014 250);
+  --eingabe-text:         oklch(96% 0.006 90);   /* 14,5:1 auf --eingabe-grund */
+  --eingabe-rand:         oklch(38% 0.02 250);
+  --eingabe-platzhalter:  oklch(66% 0.02 250);   /*  6,3:1 auf --eingabe-grund */
+
+  /* Native Bedienelemente: Rollbalken, Aufklappliste eines select. */
+  color-scheme: dark;
 }
 
 [data-thema="hell"] {
@@ -78,6 +88,13 @@
 
   --bahn:             oklch(90% 0.006 95);
   --neutral:          oklch(48% 0.02 250);
+
+  --eingabe-grund:        oklch(99% 0.003 95);
+  --eingabe-text:         oklch(22% 0.012 250);  /* 11,9:1 auf --eingabe-grund */
+  --eingabe-rand:         oklch(76% 0.01 95);
+  --eingabe-platzhalter:  oklch(45% 0.015 250);  /*  5,1:1 auf --eingabe-grund */
+
+  color-scheme: light;
 }
 
 /*
@@ -132,9 +149,47 @@ h1, h2, h3 {
 h1 { font-size: var(--schrift-titel); }
 h2 { font-size: var(--schrift-gross); }
 
-button, input, select {
+button, input, select, textarea {
   font: inherit;
-  color: inherit;
+}
+
+/*
+ * Eingabefelder werden hier ueber den Elementnamen gestaltet, nicht ueber eine
+ * Klasse: Ein Feld, das jemand irgendwo ohne Klasse erzeugt, faellt sonst auf
+ * die Browser-Vorgaben zurueck — weisser Grund, und im dunklen Thema steht der
+ * helle Text darauf. Genau das war der Fall bei den Feldern in den Raum- und
+ * Geraetelisten.
+ */
+input, select, textarea {
+  min-height: var(--treffer);
+  padding: 0 var(--abstand);
+  background: var(--eingabe-grund);
+  color: var(--eingabe-text);
+  border: var(--rand) solid var(--eingabe-rand);
+  border-radius: var(--rundung);
+}
+
+input::placeholder {
+  color: var(--eingabe-platzhalter);
+  opacity: 1; /* Firefox daempft Platzhalter sonst zusaetzlich ab. */
+}
+
+/* Die aufgeklappte Liste wird vom System gezeichnet; ohne diese Angabe erbt
+   sie auf manchen Plattformen nicht das Thema. */
+option {
+  background: var(--eingabe-grund);
+  color: var(--eingabe-text);
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--neutral);
+}
+
+/* Ausser Textfeldern: eine Datei-Auswahl und Kaestchen bringen ihr eigenes
+   Mass mit. */
+input[type="file"], input[type="checkbox"], input[type="radio"] {
+  min-height: 0;
+  padding: 0;
 }
 
 /* Sichtbarer Fokus — am Panel selten, am Laptop unverzichtbar. */

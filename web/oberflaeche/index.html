@@ -26,34 +26,42 @@
 </head>
 
 <body>
-  <header class="kopf">
-    <h1>Zuhause</h1>
-    <div class="kopfknoepfe">
-      <button id="knopf-ansicht" class="kopfknopf" type="button" aria-label="Konfiguration">
-        <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
-          <use href="#sinnbild-zahnrad"></use>
-        </svg>
-      </button>
-      <button id="knopf-thema" class="kopfknopf" type="button" aria-label="Helles Thema">
-        <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
-          <use href="#sinnbild-mond"></use>
-        </svg>
-      </button>
-    </div>
-  </header>
-
   <!--
-    Ein Abriss der Verbindung ist ein Zustand der ganzen Seite, nicht der
-    einzelnen Kachel: die fuenf Geraetezustaende sagen etwas ueber den
-    Datenpunkt aus, nicht ueber die Leitung. Sichtbar wird er zweifach — als
-    Band und dadurch, dass alle Bedienelemente gedaempft und gesperrt sind.
+    Kopf und Baender bleiben beim Rollen stehen. Die Konfigurationsseite ist
+    lang: eine Meldung am Dokumentanfang haette der Nutzer nie gesehen, und ein
+    Vorgang, der scheitert, saehe aus wie einer, der nichts tut.
   -->
-  <p id="verbindungsband" class="band band-getrennt" role="status" hidden>
-    Keine Verbindung zur Anlage. Die angezeigten Werte sind der letzte bekannte
-    Stand und können veraltet sein.
-  </p>
+  <div class="kopfbereich">
+    <header class="kopf">
+      <h1>Zuhause</h1>
+      <div class="kopfknoepfe">
+        <button id="knopf-ansicht" class="kopfknopf" type="button" aria-label="Konfiguration">
+          <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+            <use href="#sinnbild-zahnrad"></use>
+          </svg>
+        </button>
+        <button id="knopf-thema" class="kopfknopf" type="button" aria-label="Helles Thema">
+          <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+            <use href="#sinnbild-mond"></use>
+          </svg>
+        </button>
+      </div>
+    </header>
 
-  <p id="meldung" class="band" role="status" hidden></p>
+    <!--
+      Ein Abriss der Verbindung ist ein Zustand der ganzen Seite, nicht der
+      einzelnen Kachel: die fuenf Geraetezustaende sagen etwas ueber den
+      Datenpunkt aus, nicht ueber die Leitung. Sichtbar wird er zweifach — als
+      Band und dadurch, dass alle Bedienelemente gedaempft und gesperrt sind.
+    -->
+    <p id="verbindungsband" class="band band-getrennt" role="status" hidden>
+      Keine Verbindung zur Anlage. Die angezeigten Werte sind der letzte bekannte
+      Stand und können veraltet sein.
+    </p>
+
+    <!-- Antippen blendet die Meldung sofort aus. -->
+    <button id="meldung" class="band" type="button" aria-live="polite" hidden></button>
+  </div>
 
   <main>
     <!-- ----- Bedienung ------------------------------------------------- -->

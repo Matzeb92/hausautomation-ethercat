@@ -5,20 +5,42 @@
  * eine Lampe drueckt und nichts sieht, soll den Grund lesen koennen.
  */
 
+/** Wie lange eine bestaetigende Meldung stehen bleibt. */
 const MELDEDAUER = 6000;
 
 let verbergen = null;
 
+function band() {
+  return document.getElementById("meldung");
+}
+
+/**
+ * Zeigt eine Meldung im Band unter dem Kopf.
+ *
+ * **Ein Fehler verschwindet nicht von selbst.** Er bleibt stehen, bis ihn
+ * jemand antippt oder die naechste Meldung ihn ersetzt. Eine Begruendung, die
+ * sich nach ein paar Sekunden wegstiehlt, ist so gut wie keine — besonders,
+ * wenn man beim Tippen gerade woanders hinsieht. Bestaetigungen duerfen gehen.
+ */
 export function melden(text, art = "hinweis") {
-  const band = document.getElementById("meldung");
-  band.textContent = text;
-  band.classList.toggle("band-fehler", art === "fehler");
-  band.hidden = false;
+  const feld = band();
+  feld.textContent = text;
+  feld.classList.toggle("band-fehler", art === "fehler");
+  feld.hidden = false;
 
   clearTimeout(verbergen);
-  verbergen = setTimeout(() => {
-    band.hidden = true;
-  }, MELDEDAUER);
+  verbergen = null;
+  if (art !== "fehler") {
+    verbergen = setTimeout(() => {
+      feld.hidden = true;
+    }, MELDEDAUER);
+  }
+}
+
+export function meldungLoeschen() {
+  clearTimeout(verbergen);
+  verbergen = null;
+  band().hidden = true;
 }
 
 /**

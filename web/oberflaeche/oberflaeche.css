@@ -8,6 +8,20 @@
 
 /* ----- Kopf ---------------------------------------------------------------- */
 
+/*
+ * Kopf und Baender bleiben beim Rollen oben stehen.
+ *
+ * Der Grund ist kein gestalterischer: Die Konfigurationsseite ist laenger als
+ * ein Bildschirm. Stand die Fehlermeldung am Dokumentanfang, tippte man unten
+ * auf "Übernehmen", der Server lehnte ab — und man sah nichts. Ein Vorgang, der
+ * scheitert, darf nie aussehen wie einer, der nichts tut.
+ */
+.kopfbereich {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
 .kopf {
   display: flex;
   align-items: center;
@@ -46,11 +60,23 @@
 /* ----- Baender und Meldungen ----------------------------------------------- */
 
 .band {
+  display: block;
+  width: 100%;
   margin: 0;
   padding: var(--abstand) var(--abstand-gross);
   font-size: var(--schrift-klein);
+  text-align: left;
   background: var(--flaeche);
+  color: var(--text);
+  border: none;
   border-bottom: 1px solid var(--flaeche-rand);
+  border-radius: 0;
+}
+
+/* Das Meldungsband ist antippbar, um es sofort loszuwerden. */
+button.band {
+  min-height: var(--treffer);
+  cursor: pointer;
 }
 
 .band-getrennt {
@@ -351,15 +377,11 @@ body[data-verbindung="getrennt"] .kanalschalter {
   color: var(--text-leise);
 }
 
+/* Farben und Mindestmass stehen in gestaltung.css am Elementnamen. Hier nur
+   die Anordnung. */
 .feld input,
 .feld select {
-  min-height: var(--treffer);
   min-width: 190px;
-  padding: 0 var(--abstand);
-  background: var(--grund);
-  color: var(--text);
-  border: var(--rand) solid var(--aus-rand);
-  border-radius: var(--rundung);
 }
 
 .liste {

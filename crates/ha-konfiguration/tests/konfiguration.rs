@@ -145,7 +145,14 @@ fn ein_name_wird_nicht_zweimal_vergeben() {
         .zuordnung_setzen("mock.p2.k2", "licht.kueche", None)
         .expect_err("muss abgewiesen werden");
 
-    assert!(matches!(fehler, KonfigFehler::NameVergeben(_)));
+    // Der Fehler nennt den Kanal, an dem der Name schon haengt. Ohne diese
+    // Angabe muesste der Nutzer beim Einmessen den Schaltschrank absuchen.
+    assert!(matches!(
+        &fehler,
+        KonfigFehler::NameAnKanalVergeben { name, adresse }
+            if name == "licht.kueche" && adresse == "mock.p2.k1"
+    ));
+    assert!(fehler.to_string().contains("mock.p2.k1"));
 }
 
 /// Die Kernzusage aus Auftrag 4: eine fehlende Klemme wird **gemeldet**, das

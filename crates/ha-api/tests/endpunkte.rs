@@ -217,6 +217,40 @@ async fn ein_name_darf_nicht_die_adresse_eines_anderen_kanals_sein() {
         .contains("unbedienbar"));
 }
 
+/// Ein doppelt vergebener Name muss sagen, **wo** er schon haengt.
+///
+/// "der Name ist schon vergeben" schickt den Nutzer beim Einmessen auf die
+/// Suche durch den ganzen Schaltschrank; die Adresse des anderen Kanals macht
+/// daraus einen Hinweis.
+#[tokio::test]
+async fn ein_doppelter_name_nennt_den_kanal_der_ihn_schon_hat() {
+    let aufbau = aufbauen();
+    let router = aufbau.router();
+
+    anfragen(
+        &router,
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "PUT",
+        &format!("/api/kanaele/{ANDERER_AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    let text = inhalt["fehler"].as_str().unwrap_or_default();
+    assert!(
+        text.contains(AUSGANG),
+        "nennt den anderen Kanal nicht: {text}"
+    );
+}
+
 #[tokio::test]
 async fn geloeste_zuordnung_macht_den_kanal_wieder_unbenannt() {
     let aufbau = aufbauen();

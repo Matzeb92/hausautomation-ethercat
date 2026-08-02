@@ -809,9 +809,9 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         KonfigFehler::BusUnbekannt(_)
         | KonfigFehler::KanalUnbekannt(_)
         | KonfigFehler::DatenpunktUnbekannt(_) => StatusCode::NOT_FOUND,
-        KonfigFehler::NameVergeben(_) | KonfigFehler::NameIstFremdeKanaladresse { .. } => {
-            StatusCode::CONFLICT
-        }
+        KonfigFehler::NameVergeben(_)
+        | KonfigFehler::NameAnKanalVergeben { .. }
+        | KonfigFehler::NameIstFremdeKanaladresse { .. } => StatusCode::CONFLICT,
         KonfigFehler::NameLeer
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::SicherungVersion { .. }

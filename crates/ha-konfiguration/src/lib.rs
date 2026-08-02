@@ -386,16 +386,27 @@ impl Konfiguration {
             });
         }
 
-        let vergeben: Option<i64> = self
+        // Gleich die Adresse des anderen Kanals mitlesen, nicht nur seine Id:
+        // "der Name ist schon vergeben" laesst den Nutzer suchen, "vergeben an
+        // mock.p2.k1" nicht. Beim Einmessen eines Schaltschranks ist das der
+        // Unterschied zwischen einer Meldung und einem Hinweis.
+        let vergeben: Option<(i64, String)> = self
             .verbindung
             .query_row(
-                "SELECT kanal_id FROM zuordnung WHERE datenpunkt = ?1",
+                "SELECT zuordnung.kanal_id, kanal.adresse
+                 FROM zuordnung JOIN kanal ON kanal.id = zuordnung.kanal_id
+                 WHERE zuordnung.datenpunkt = ?1",
                 params![name],
-                |zeile| zeile.get(0),
+                |zeile| Ok((zeile.get(0)?, zeile.get(1)?)),
             )
             .optional()?;
-        if matches!(vergeben, Some(anderer) if anderer != kanal_id) {
-            return Err(KonfigFehler::NameVergeben(name.to_owned()));
+        if let Some((anderer, adresse)) = vergeben {
+            if anderer != kanal_id {
+                return Err(KonfigFehler::NameAnKanalVergeben {
+                    name: name.to_owned(),
+                    adresse,
+                });
+            }
         }
 
         self.verbindung.execute(
@@ -989,7 +1000,17 @@ pub enum KonfigFehler {
     KanalUnbekannt(String),
     DatenpunktUnbekannt(String),
     NameLeer,
+    /// Ein Raum- oder Geraetename ist schon vergeben.
     NameVergeben(String),
+    /// Der gewuenschte Datenpunktname gehoert schon einem anderen Kanal.
+    ///
+    /// Eigene Variante statt [`KonfigFehler::NameVergeben`], weil hier ein Ort
+    /// dazugehoert: Der Nutzer muss wissen, **wo** der Name schon haengt, sonst
+    /// sucht er ihn im halben Schaltschrank.
+    NameAnKanalVergeben {
+        name: String,
+        adresse: String,
+    },
     /// Der gewuenschte Name ist die Adresse eines anderen Kanals. Vergeben
     /// wuerde er diesen anderen Kanal unbedienbar machen.
     NameIstFremdeKanaladresse {
@@ -1027,6 +1048,11 @@ impl fmt::Display for KonfigFehler {
             ),
             Self::NameLeer => write!(f, "der Name darf nicht leer sein"),
             Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),
+            Self::NameAnKanalVergeben { name, adresse } => write!(
+                f,
+                "der Name {name} ist schon an den Kanal {adresse} vergeben — \
+                 dort zuerst die Benennung entfernen oder einen anderen Namen wählen"
+            ),
             Self::NameIstFremdeKanaladresse { name, adresse } => write!(
                 f,
                 "der Name {name} ist die Adresse des Kanals {adresse}; er würde diesen Kanal \
