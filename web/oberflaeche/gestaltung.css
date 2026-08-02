@@ -1,0 +1,155 @@
+/*
+ * Farbpalette und Masse.
+ *
+ * Die Farbwerte stehen unveraendert so in `docs/gestaltung.md`. Wer sie
+ * aendern will, aendert sie dort zuerst — das Dokument ist die Vorgabe, diese
+ * Datei ihre Umsetzung.
+ *
+ * Bernstein gehoert dem Licht, Blau dem Rollladen. Gruen und Rot sind fuer die
+ * spaetere Diagnoseansicht reserviert und kommen in der Bedienung nicht vor.
+ */
+
+:root, [data-thema="dunkel"] {
+  --grund:            oklch(13% 0.012 250);
+  --flaeche:          oklch(19% 0.014 250);
+  --flaeche-rand:     oklch(30% 0.02 250);
+  --raum-grund:       oklch(22% 0.015 250);
+  --raum-rand:        oklch(30% 0.018 250);
+  --text:             oklch(96% 0.006 90);
+  --text-leise:       oklch(66% 0.02 250);
+
+  /* Kachel im Zustand aus */
+  --aus-grund:        oklch(25% 0.016 250);
+  --aus-rand:         oklch(35% 0.02 250);
+  --aus-symbol:       oklch(62% 0.02 250);
+
+  /* Licht an — Bernstein, nur fuer Licht */
+  --licht-grund:      oklch(74% 0.15 68);
+  --licht-text:       oklch(20% 0.04 68);
+  --licht-symbol:     oklch(22% 0.05 68);
+
+  /* unbekannt — Schraffur, keine Farbe */
+  --unbekannt-rand:   oklch(40% 0.02 250);
+  --unbekannt-text:   oklch(70% 0.02 250);
+  --unbekannt-grund:  repeating-linear-gradient(135deg,
+                        oklch(24% 0.014 250) 0px, oklch(24% 0.014 250) 8px,
+                        oklch(29% 0.016 250) 8px, oklch(29% 0.016 250) 16px);
+
+  /* Stoerung — hell, kein Rot (Rot bleibt der Diagnose) */
+  --stoerung:         oklch(88% 0.015 250);
+
+  /* Rollladen — Blau, nur fuer Rollladen. Ab Phase 2 in Gebrauch. */
+  --rollladen:        oklch(62% 0.11 235);
+  --rollladen-zu:     oklch(34% 0.11 235);
+  --rollladen-zu-text: oklch(95% 0.02 235);
+
+  --bahn:             oklch(24% 0.016 250);
+  --neutral:          oklch(55% 0.02 250);
+}
+
+[data-thema="hell"] {
+  --grund:            oklch(95% 0.005 95);
+  --flaeche:          oklch(99% 0.003 95);
+  --flaeche-rand:     oklch(85% 0.008 95);
+  --raum-grund:       oklch(97% 0.004 95);
+  --raum-rand:        oklch(88% 0.008 95);
+  --text:             oklch(22% 0.012 250);
+  --text-leise:       oklch(45% 0.015 250);
+
+  --aus-grund:        oklch(92% 0.006 95);
+  --aus-rand:         oklch(80% 0.01 95);
+  --aus-symbol:       oklch(48% 0.015 250);
+
+  --licht-grund:      oklch(70% 0.16 65);
+  --licht-text:       oklch(20% 0.04 65);
+  --licht-symbol:     oklch(22% 0.05 65);
+
+  --unbekannt-rand:   oklch(70% 0.01 95);
+  --unbekannt-text:   oklch(45% 0.015 250);
+  --unbekannt-grund:  repeating-linear-gradient(135deg,
+                        oklch(90% 0.006 95) 0px, oklch(90% 0.006 95) 8px,
+                        oklch(85% 0.008 95) 8px, oklch(85% 0.008 95) 16px);
+
+  --stoerung:         oklch(35% 0.02 250);
+
+  --rollladen:        oklch(50% 0.12 235);
+  --rollladen-zu:     oklch(84% 0.07 235);
+  --rollladen-zu-text: oklch(24% 0.09 235);
+
+  --bahn:             oklch(90% 0.006 95);
+  --neutral:          oklch(48% 0.02 250);
+}
+
+/*
+ * Masse.
+ *
+ * Alles in festen Einheiten. Trefferflaechen und Schriftgroessen skalieren
+ * ausdruecklich **nicht** mit der Fensterbreite — ein Finger ist immer gleich
+ * gross. Was sich mit der Breite aendert, ist allein die Anordnung.
+ */
+:root {
+  --treffer:          60px;   /* Mindestmass jeder bedienbaren Flaeche */
+  --kachel-hoehe:     84px;
+  --abstand:          12px;   /* zwischen benachbarten Bedienelementen */
+  --abstand-gross:    20px;   /* zwischen Anzeige und Tastenreihe, zwischen Bloecken */
+  --rundung:          12px;
+  --rand:             2px;    /* liegt immer an; beim Druecken wechselt nur die Farbe */
+
+  --schrift-klein:    14px;
+  --schrift:          17px;
+  --schrift-gross:    21px;
+  --schrift-titel:    28px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* Feste Grundgroesse: die Oberflaeche haengt an einem bekannten Panel. */
+  font-size: var(--schrift);
+  -webkit-text-size-adjust: none;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--grund);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: var(--schrift);
+  line-height: 1.4;
+  /* Kein Textmarkieren beim Bedienen mit dem Finger. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+h1, h2, h3 {
+  margin: 0;
+  font-weight: 600;
+}
+
+h1 { font-size: var(--schrift-titel); }
+h2 { font-size: var(--schrift-gross); }
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+/* Sichtbarer Fokus — am Panel selten, am Laptop unverzichtbar. */
+:focus-visible {
+  outline: 3px solid var(--neutral);
+  outline-offset: 2px;
+}
+
+.leise {
+  color: var(--text-leise);
+  font-size: var(--schrift-klein);
+}
+
+.sinnbild {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}

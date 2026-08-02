@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="de" data-thema="dunkel">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Zuhause</title>
+
+  <!--
+    Das Thema wird hier gesetzt und nicht erst in einem Modul: Module laufen
+    erst nach dem Aufbau des Dokuments, und dann blitzte beim Laden kurz das
+    falsche Thema auf. Der Schluessel "thema" gehoert zu js/thema.js.
+  -->
+  <script>
+    (function () {
+      var gewaehlt = null;
+      try { gewaehlt = localStorage.getItem("thema"); } catch (fehler) { /* privater Modus */ }
+      document.documentElement.dataset.thema = gewaehlt === "hell" ? "hell" : "dunkel";
+    })();
+  </script>
+
+  <link rel="stylesheet" href="/gestaltung.css">
+  <link rel="stylesheet" href="/oberflaeche.css">
+  <script type="module" src="/js/haupt.js"></script>
+</head>
+
+<body>
+  <header class="kopf">
+    <h1>Zuhause</h1>
+    <div class="kopfknoepfe">
+      <button id="knopf-ansicht" class="kopfknopf" type="button" aria-label="Konfiguration">
+        <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+          <use href="#sinnbild-zahnrad"></use>
+        </svg>
+      </button>
+      <button id="knopf-thema" class="kopfknopf" type="button" aria-label="Helles Thema">
+        <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+          <use href="#sinnbild-mond"></use>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!--
+    Ein Abriss der Verbindung ist ein Zustand der ganzen Seite, nicht der
+    einzelnen Kachel: die fuenf Geraetezustaende sagen etwas ueber den
+    Datenpunkt aus, nicht ueber die Leitung. Sichtbar wird er zweifach — als
+    Band und dadurch, dass alle Bedienelemente gedaempft und gesperrt sind.
+  -->
+  <p id="verbindungsband" class="band band-getrennt" role="status" hidden>
+    Keine Verbindung zur Anlage. Die angezeigten Werte sind der letzte bekannte
+    Stand und koennen veraltet sein.
+  </p>
+
+  <p id="meldung" class="band" role="status" hidden></p>
+
+  <main>
+    <!-- ----- Bedienung ------------------------------------------------- -->
+    <section id="ansicht-bedienung" class="ansicht">
+      <div id="raeume"></div>
+      <p id="bedienung-leer" class="hinweis" hidden>
+        Noch keine Geraete eingerichtet.
+        <button type="button" class="verweis" data-ansicht="konfiguration">Zur Konfiguration</button>
+      </p>
+    </section>
+
+    <!-- ----- Konfiguration --------------------------------------------- -->
+    <section id="ansicht-konfiguration" class="ansicht" hidden>
+
+      <section class="block">
+        <h2>Bus</h2>
+        <dl id="buszustand" class="kennzahlen"></dl>
+        <div id="befunde"></div>
+        <p class="warnung">
+          Waehrend eines Scans werden die Klemmen nicht bedient. Ihre Watchdogs
+          schlagen zu, und die Ausgaenge fallen im ganzen Haus ab.
+        </p>
+        <button id="knopf-scan" class="taste taste-eingriff" type="button">Bus neu scannen</button>
+      </section>
+
+      <section class="block">
+        <h2>Klemmen und Kanaele</h2>
+        <p class="leise">
+          Zum Einmessen laesst sich jeder Ausgang hier einzeln schalten — auch
+          bevor er einen Namen hat. Erst sehen, welche Lampe angeht, dann
+          benennen.
+        </p>
+        <div id="klemmen"></div>
+      </section>
+
+      <section class="block">
+        <h2>Raeume</h2>
+        <form id="raum-anlegen" class="zeilenformular">
+          <label class="feld">
+            <span>Neuer Raum</span>
+            <input name="name" type="text" required autocomplete="off" placeholder="Wohnzimmer">
+          </label>
+          <button class="taste" type="submit">Anlegen</button>
+        </form>
+        <ol id="raeume-liste" class="liste"></ol>
+      </section>
+
+      <section class="block">
+        <h2>Geraete</h2>
+        <form id="geraet-anlegen" class="zeilenformular">
+          <label class="feld">
+            <span>Name</span>
+            <input name="name" type="text" required autocomplete="off" placeholder="Deckenlicht">
+          </label>
+          <label class="feld">
+            <span>Art</span>
+            <select name="art">
+              <option value="licht">Licht</option>
+              <option value="sensor">Sensor</option>
+            </select>
+          </label>
+          <label class="feld">
+            <span>Raum</span>
+            <select name="raum">
+              <option value="">ohne Raum</option>
+            </select>
+          </label>
+          <label class="feld">
+            <span>Datenpunkt</span>
+            <select name="datenpunkt" required></select>
+          </label>
+          <button class="taste" type="submit">Anlegen</button>
+        </form>
+        <ol id="geraete-liste" class="liste"></ol>
+      </section>
+
+      <section class="block">
+        <h2>Sicherung</h2>
+        <p class="leise">
+          Die Sicherung enthaelt Raeume, Geraete und die Benennung der Kanaele
+          als eine Datei.
+        </p>
+        <div class="tastenreihe">
+          <button id="knopf-sicherung-holen" class="taste" type="button">Konfiguration sichern</button>
+          <button id="knopf-sicherung-einspielen" class="taste taste-eingriff" type="button">
+            Sicherung einspielen
+          </button>
+          <input id="sicherung-datei" type="file" accept="application/json,.json" hidden>
+        </div>
+      </section>
+
+    </section>
+  </main>
+
+  <!-- Rueckfrage vor eingreifenden Handlungen. Ein Dialog fuer alle Faelle. -->
+  <dialog id="rueckfrage">
+    <h2 id="rueckfrage-titel"></h2>
+    <p id="rueckfrage-text"></p>
+    <div class="tastenreihe">
+      <button id="rueckfrage-abbrechen" class="taste" type="button" value="nein">Abbrechen</button>
+      <button id="rueckfrage-weiter" class="taste taste-eingriff" type="button" value="ja"></button>
+    </div>
+  </dialog>
+
+  <!--
+    Sinnbilder einmal im Dokument, benutzt ueber <use>.
+
+    Ausgeblendet wird ueber Groesse null, nicht ueber `hidden`: ein
+    `display: none` am umgebenden <svg> laesst die Verweise in manchen Browsern
+    ins Leere laufen.
+  -->
+  <svg style="position: absolute; width: 0; height: 0; overflow: hidden" aria-hidden="true"
+    focusable="false">
+    <defs>
+      <g id="sinnbild-zahnrad">
+        <path fill="currentColor"
+          d="M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5Zm0 2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z" />
+        <path fill="currentColor"
+          d="m10.6 2.6-.35 2.1a7.5 7.5 0 0 0-1.6.93L6.6 4.85 3.9 9.15l1.7 1.3a7.6 7.6 0 0 0 0 1.85l-1.7 1.3 2.7 4.3 2.05-.78c.5.38 1.03.7 1.6.93l.35 2.1h4.8l.35-2.1c.57-.23 1.1-.55 1.6-.93l2.05.78 2.7-4.3-1.7-1.3a7.6 7.6 0 0 0 0-1.85l1.7-1.3-2.7-4.3-2.05.78a7.5 7.5 0 0 0-1.6-.93l-.35-2.1Zm1.7 2h1.4l.28 1.7 1.03.42c.4.16.78.39 1.12.66l.87.68 1.6-.6.7 1.12-1.36 1.04.13 1.1a5.6 5.6 0 0 1 0 1.36l-.13 1.1 1.36 1.04-.7 1.12-1.6-.6-.87.68c-.34.27-.72.5-1.12.66l-1.03.42-.28 1.7h-1.4l-.28-1.7-1.03-.42a5.5 5.5 0 0 1-1.12-.66l-.87-.68-1.6.6-.7-1.12L7.06 14.4l-.13-1.1a5.6 5.6 0 0 1 0-1.36l.13-1.1L5.7 9.8l.7-1.12 1.6.6.87-.68c.34-.27.72-.5 1.12-.66l1.03-.42Z" />
+      </g>
+      <path id="sinnbild-mond" fill="currentColor"
+        d="M20.3 14.1a8.4 8.4 0 0 1-10.4-10.4 1 1 0 0 0-1.3-1.2A9.5 9.5 0 1 0 21.5 15.4a1 1 0 0 0-1.2-1.3Zm-8.6 6.4a7.5 7.5 0 0 1-4.2-13.7 10.4 10.4 0 0 0 11.7 11.7 7.5 7.5 0 0 1-7.5 2Z" />
+      <g id="sinnbild-sonne">
+        <circle cx="12" cy="12" r="4.2" fill="currentColor" />
+        <path fill="currentColor"
+          d="M11 1.8h2v3.2h-2Zm0 17h2V22h-2ZM1.8 11h3.2v2H1.8Zm17.2 0H22v2h-3.2ZM4.4 5.8 5.8 4.4l2.3 2.3-1.4 1.4Zm11.5 11.5 1.4-1.4 2.3 2.3-1.4 1.4Zm2.3-12.9 1.4 1.4-2.3 2.3-1.4-1.4ZM4.4 18.2l2.3-2.3 1.4 1.4-2.3 2.3Z" />
+      </g>
+      <path id="sinnbild-lampe-voll" fill="currentColor"
+        d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1Z" />
+      <path id="sinnbild-lampe-umriss" fill="currentColor"
+        d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm2 14h-4v-1.8l-.86-.62a5 5 0 1 1 5.72 0l-.86.62Zm-5 4h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1Z" />
+      <path id="sinnbild-melder" fill="currentColor"
+        d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" />
+    </defs>
+  </svg>
+</body>
+
+</html>

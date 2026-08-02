@@ -1,0 +1,563 @@
+/*
+ * Anordnung, Kacheln, Zustaende.
+ *
+ * Zwei Anordnungen, dieselben Bedienelemente:
+ *   breit  (Wandpanel) — Raeume als Zeilen, Geraete nebeneinander
+ *   schmal (Handy)     — Raeume als gestapelte Karten
+ */
+
+/* ----- Kopf ---------------------------------------------------------------- */
+
+.kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--abstand);
+  padding: var(--abstand) var(--abstand-gross);
+  background: var(--flaeche);
+  border-bottom: 1px solid var(--flaeche-rand);
+}
+
+.kopfknoepfe {
+  display: flex;
+  gap: var(--abstand);
+}
+
+.kopfknopf {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--treffer);
+  min-height: var(--treffer);
+  padding: 0;
+  background: var(--aus-grund);
+  color: var(--text);
+  border: var(--rand) solid var(--aus-rand);
+  border-radius: var(--rundung);
+  cursor: pointer;
+}
+
+.kopfknopf:active,
+.kopfknopf[aria-pressed="true"] {
+  border-color: var(--neutral);
+  filter: brightness(1.25);
+}
+
+/* ----- Baender und Meldungen ----------------------------------------------- */
+
+.band {
+  margin: 0;
+  padding: var(--abstand) var(--abstand-gross);
+  font-size: var(--schrift-klein);
+  background: var(--flaeche);
+  border-bottom: 1px solid var(--flaeche-rand);
+}
+
+.band-getrennt {
+  background: var(--aus-grund);
+  color: var(--text);
+  border-bottom: var(--rand) solid var(--stoerung);
+}
+
+.band-fehler {
+  border-bottom: var(--rand) solid var(--stoerung);
+  color: var(--text);
+}
+
+main {
+  padding: var(--abstand-gross);
+}
+
+.hinweis {
+  color: var(--text-leise);
+  text-align: center;
+  padding: var(--abstand-gross);
+}
+
+.warnung {
+  margin: var(--abstand) 0;
+  padding: var(--abstand);
+  font-size: var(--schrift-klein);
+  border-left: 4px solid var(--stoerung);
+  background: var(--aus-grund);
+  border-radius: 0 var(--rundung) var(--rundung) 0;
+}
+
+.verweis {
+  background: none;
+  border: none;
+  color: var(--text);
+  text-decoration: underline;
+  cursor: pointer;
+  min-height: var(--treffer);
+  padding: 0 var(--abstand);
+}
+
+/* ----- Bedienseite: Raeume ------------------------------------------------- */
+
+.raumzeile {
+  display: grid;
+  grid-template-columns: 12rem 1fr;
+  align-items: center;
+  gap: var(--abstand-gross);
+  margin-bottom: var(--abstand);
+  padding: var(--abstand);
+  background: var(--raum-grund);
+  border: 1px solid var(--raum-rand);
+  border-radius: var(--rundung);
+}
+
+.raumname {
+  font-size: var(--schrift-gross);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Nur die Breite einer Kachel folgt dem Fenster, damit die Zeile am Panel
+ * gefuellt ist. Hoehe, Schriftgroesse und Mindesttrefferflaeche sind fest.
+ */
+.geraete {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--abstand);
+}
+
+/* ----- Geraetekachel ------------------------------------------------------- */
+
+.kachel {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand);
+  min-height: var(--kachel-hoehe);
+  padding: var(--abstand) var(--abstand-gross);
+  text-align: left;
+  border-radius: var(--rundung);
+  /*
+   * Rand und Schatten liegen immer an. Beim Druecken wechselt nur ihre Farbe,
+   * nie eine Groesse oder Position — sonst verrutscht das Layout unter dem
+   * Finger.
+   */
+  border: var(--rand) solid transparent;
+  box-shadow: inset 0 0 0 0 transparent;
+  background: var(--aus-grund);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.kachel[data-schaltbar="nein"] {
+  cursor: default;
+}
+
+.kachel-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kachel-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.kachel-zustand {
+  font-size: var(--schrift-klein);
+  opacity: 0.85;
+}
+
+/*
+ * Die fuenf Zustaende. Jeder ist ohne den Text unterscheidbar:
+ * Flaeche, Rand, Schraffur, Strichelung. Der Text ist Bestaetigung.
+ */
+
+.kachel[data-zustand="an"] {
+  background: var(--licht-grund);
+  color: var(--licht-text);
+  border-color: var(--licht-grund);
+}
+
+.kachel[data-zustand="an"] .sinnbild {
+  color: var(--licht-symbol);
+}
+
+.kachel[data-zustand="aus"] {
+  background: var(--aus-grund);
+  border-color: var(--aus-rand);
+}
+
+.kachel[data-zustand="aus"] .sinnbild {
+  color: var(--aus-symbol);
+}
+
+/* `null` ist nicht `false`: Schraffur, nie die Flaeche von "aus". */
+.kachel[data-zustand="unbekannt"] {
+  background: var(--unbekannt-grund);
+  color: var(--unbekannt-text);
+  border-color: var(--unbekannt-rand);
+}
+
+.kachel[data-zustand="unbekannt"] .sinnbild {
+  color: var(--unbekannt-text);
+}
+
+/*
+ * Wartezustand. Gestrichelter Rand plus ruhiger Puls — die Strichelung traegt
+ * allein, damit der Zustand auch ohne Bewegung erkennbar bleibt.
+ */
+.kachel[data-zustand="wird_geschaltet"] {
+  background: var(--aus-grund);
+  border-style: dashed;
+  border-color: var(--neutral);
+  animation: puls 1.4s ease-in-out infinite;
+}
+
+.kachel[data-zustand="wird_geschaltet"] .sinnbild {
+  color: var(--aus-symbol);
+}
+
+.kachel[data-zustand="keine_rueckmeldung"] {
+  background: var(--aus-grund);
+  border-color: var(--stoerung);
+  box-shadow: inset 0 0 0 var(--rand) var(--stoerung);
+}
+
+.kachel[data-zustand="keine_rueckmeldung"] .sinnbild {
+  color: var(--stoerung);
+}
+
+@keyframes puls {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.68; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kachel[data-zustand="wird_geschaltet"] {
+    animation: none;
+  }
+}
+
+/* Gedrueckt: nur Helligkeit und Randfarbe. */
+.kachel[data-schaltbar="ja"]:active {
+  filter: brightness(1.15);
+  border-color: var(--neutral);
+}
+
+/*
+ * Ohne Verbindung sind die angezeigten Werte der letzte bekannte Stand.
+ * Gedaempft und gesperrt, damit sie nicht wie echte aussehen.
+ */
+body[data-verbindung="getrennt"] .kachel,
+body[data-verbindung="getrennt"] .kanalschalter {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* ----- Konfiguration ------------------------------------------------------- */
+
+.block {
+  margin-bottom: var(--abstand-gross);
+  padding: var(--abstand-gross);
+  background: var(--flaeche);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+}
+
+.block > h2 {
+  margin-bottom: var(--abstand);
+}
+
+.kennzahlen {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--abstand);
+  margin: 0 0 var(--abstand);
+}
+
+.kennzahlen div {
+  padding: var(--abstand);
+  background: var(--aus-grund);
+  border-radius: var(--rundung);
+}
+
+.kennzahlen dt {
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+.kennzahlen dd {
+  margin: 0;
+  font-size: var(--schrift-gross);
+  font-variant-numeric: tabular-nums;
+}
+
+.befund {
+  margin-bottom: var(--abstand);
+  padding: var(--abstand);
+  background: var(--aus-grund);
+  border-left: 4px solid var(--neutral);
+  border-radius: 0 var(--rundung) var(--rundung) 0;
+  font-size: var(--schrift-klein);
+}
+
+.befund[data-schwer="ja"] {
+  border-left-color: var(--stoerung);
+}
+
+.taste {
+  min-height: var(--treffer);
+  padding: 0 var(--abstand-gross);
+  background: var(--aus-grund);
+  color: var(--text);
+  border: var(--rand) solid var(--aus-rand);
+  border-radius: var(--rundung);
+  cursor: pointer;
+}
+
+.taste:active {
+  filter: brightness(1.2);
+  border-color: var(--neutral);
+}
+
+.taste-eingriff {
+  border-color: var(--stoerung);
+}
+
+.taste-klein {
+  min-width: var(--treffer);
+  min-height: var(--treffer);
+  padding: 0 var(--abstand);
+}
+
+.tastenreihe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--abstand);
+  margin-top: var(--abstand-gross);
+}
+
+.zeilenformular {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--abstand);
+  margin-bottom: var(--abstand-gross);
+}
+
+.feld {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+.feld input,
+.feld select {
+  min-height: var(--treffer);
+  min-width: 190px;
+  padding: 0 var(--abstand);
+  background: var(--grund);
+  color: var(--text);
+  border: var(--rand) solid var(--aus-rand);
+  border-radius: var(--rundung);
+}
+
+.liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.liste > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--abstand);
+  padding: var(--abstand) 0;
+  border-top: 1px solid var(--flaeche-rand);
+}
+
+.liste .fuellt {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ----- Klemmen und Kanaele ------------------------------------------------- */
+
+.klemme {
+  margin-bottom: var(--abstand);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+  overflow: hidden;
+}
+
+.klemmenkopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--abstand);
+  padding: var(--abstand);
+  background: var(--raum-grund);
+}
+
+.klemmenkopf .typ {
+  font-weight: 600;
+}
+
+.merkmal {
+  padding: 2px 8px;
+  font-size: var(--schrift-klein);
+  border: 1px solid var(--aus-rand);
+  border-radius: 999px;
+  color: var(--text-leise);
+}
+
+.merkmal[data-am-bus="nein"] {
+  border-color: var(--stoerung);
+  color: var(--text);
+}
+
+.kanal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--abstand);
+  padding: var(--abstand);
+  border-top: 1px solid var(--flaeche-rand);
+}
+
+.kanaladresse {
+  min-width: 150px;
+  font-family: ui-monospace, monospace;
+  font-size: var(--schrift-klein);
+}
+
+/*
+ * Der Schalter zum Einmessen. Traegt dieselben fuenf Zustaende wie eine
+ * Kachel — es ist derselbe Befehlsweg und dieselbe Aussage ueber den
+ * Datenpunkt, nur kleiner.
+ */
+.kanalschalter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 170px;
+  min-height: var(--treffer);
+  padding: 0 var(--abstand);
+  border-radius: var(--rundung);
+  border: var(--rand) solid transparent;
+  background: var(--aus-grund);
+  color: var(--text);
+  font-size: var(--schrift-klein);
+  cursor: pointer;
+}
+
+.kanalschalter[data-zustand="an"] {
+  background: var(--licht-grund);
+  color: var(--licht-text);
+  border-color: var(--licht-grund);
+}
+
+.kanalschalter[data-zustand="aus"] {
+  border-color: var(--aus-rand);
+}
+
+.kanalschalter[data-zustand="unbekannt"] {
+  background: var(--unbekannt-grund);
+  color: var(--unbekannt-text);
+  border-color: var(--unbekannt-rand);
+}
+
+.kanalschalter[data-zustand="wird_geschaltet"] {
+  border-style: dashed;
+  border-color: var(--neutral);
+  animation: puls 1.4s ease-in-out infinite;
+}
+
+.kanalschalter[data-zustand="keine_rueckmeldung"] {
+  border-color: var(--stoerung);
+  box-shadow: inset 0 0 0 var(--rand) var(--stoerung);
+}
+
+.kanalschalter:active {
+  filter: brightness(1.15);
+}
+
+/* Ein Eingang laesst sich nicht schalten: Anzeige statt Taste. */
+.kanalanzeige {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 170px;
+  min-height: var(--treffer);
+  padding: 0 var(--abstand);
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+.punkt {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 50%;
+  border: var(--rand) solid var(--aus-rand);
+  background: var(--aus-grund);
+}
+
+.punkt[data-zustand="an"] {
+  background: var(--licht-grund);
+  border-color: var(--licht-grund);
+}
+
+.punkt[data-zustand="unbekannt"] {
+  background: var(--unbekannt-grund);
+  border-color: var(--unbekannt-rand);
+}
+
+/* ----- Rueckfrage ---------------------------------------------------------- */
+
+dialog {
+  max-width: 34rem;
+  padding: var(--abstand-gross);
+  background: var(--flaeche);
+  color: var(--text);
+  border: var(--rand) solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+}
+
+dialog::backdrop {
+  background: oklch(0% 0 0 / 0.6);
+}
+
+dialog h2 {
+  margin-bottom: var(--abstand);
+}
+
+/* ----- Schmale Anordnung --------------------------------------------------- */
+
+@media (max-width: 899px) {
+  main {
+    padding: var(--abstand);
+  }
+
+  .raumzeile {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+    gap: var(--abstand);
+  }
+
+  .geraete {
+    grid-template-columns: 1fr;
+  }
+
+  .feld input,
+  .feld select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .feld {
+    flex: 1 1 100%;
+  }
+}

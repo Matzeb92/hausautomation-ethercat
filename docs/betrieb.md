@@ -196,6 +196,28 @@ sudo nixos-rebuild switch --rollback
 # oder im Bootmenue eine aeltere Generation waehlen
 ```
 
+### Die Oberflaeche steckt im Binary
+
+`web/oberflaeche/` wird beim Uebersetzen eingebettet. Der Betriebsstand ist
+damit **eine Datei**: kein Verzeichnis, das zur Laufzeit am richtigen Ort liegen
+muss, und kein Weg, den ein Client zusammensetzen koennte. Ausgeliefert wird
+ausschliesslich, was in der Tabelle in `crates/ha-api/src/oberflaeche.rs` steht.
+
+### Der Entwicklungsstand liefert mehr aus als der Betriebsstand
+
+Unter `/pruefung.html` liegt eine Seite, die `js/zustand.js` im Browser
+durchrechnet — die fuenf Zustaende und die Regel, dass `null` nie als "aus"
+erscheint. Sie laeuft damit in genau der Umgebung wie die echte Oberflaeche.
+
+**Sie gehoert nur zum Entwicklungsstand.** Ihr Eintrag in der
+Auslieferungstabelle haengt an `debug_assertions`; im `--release`-Bauvorgang
+faellt mit dem Eintrag auch das `include_str!` weg. Im Betriebsstand liegt sie
+also nicht im Binary und antwortet dort nicht — im Haus soll keine Flaeche
+erreichbar sein, die niemand braucht.
+
+Geprueft wird das in beide Richtungen: `cargo test` verlangt, dass die Seite da
+ist, `cargo test --release`, dass sie fehlt.
+
 ### Regeln
 
 - **Nie am laufenden System kompilieren.** Der Betriebsstand kommt aus einem

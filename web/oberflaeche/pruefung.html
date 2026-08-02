@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="de" data-thema="dunkel">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pruefung — Zustandsableitung</title>
+  <link rel="stylesheet" href="/gestaltung.css">
+  <link rel="stylesheet" href="/oberflaeche.css">
+  <script type="module" src="/js/pruefung.js"></script>
+</head>
+
+<body>
+  <header class="kopf">
+    <h1>Pruefung</h1>
+  </header>
+
+  <main>
+    <section class="block">
+      <h2>Zustandsableitung</h2>
+      <p class="leise">
+        Prueft <code>js/zustand.js</code> — die Stelle, an der entschieden wird,
+        was eine Kachel zeigt. Diese Seite gehoert zum Entwicklungsstand und
+        liegt im Betriebsstand nicht im Binary.
+      </p>
+      <p id="ergebnis" class="band"></p>
+      <ol id="faelle" class="liste"></ol>
+    </section>
+
+    <section class="block">
+      <h2>Die fuenf Zustaende, wie sie aussehen</h2>
+      <p class="leise">
+        Zum Vergleich mit <code>docs/gestaltung.md</code>: jeder Zustand muss
+        sich ohne den Text vom Nachbarn unterscheiden. Der Themenumschalter
+        weiter unten prueft beide Themen.
+      </p>
+      <div class="geraete" id="schau"></div>
+      <div class="tastenreihe">
+        <button id="knopf-thema-pruefung" class="taste" type="button">Thema umschalten</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Dieselben Sinnbilder wie in index.html, damit die Schau echt aussieht. -->
+  <svg style="position: absolute; width: 0; height: 0; overflow: hidden" aria-hidden="true"
+    focusable="false">
+    <defs>
+      <path id="sinnbild-lampe-voll" fill="currentColor"
+        d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm-3 18h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1Z" />
+      <path id="sinnbild-lampe-umriss" fill="currentColor"
+        d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm2 14h-4v-1.8l-.86-.62a5 5 0 1 1 5.72 0l-.86.62Zm-5 4h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1Z" />
+    </defs>
+  </svg>
+</body>
+
+</html>

@@ -55,6 +55,10 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/gesundheit", get(gesundheit))
         .route("/ws", get(ws::verbinden))
         .with_state(bedienwelt)
+        // Die Oberflaeche haengt als Auffanghandler dahinter: sie kann keinen
+        // `/api`-Weg verdecken, weil sie erst drankommt, wenn keiner gepasst
+        // hat.
+        .fallback(crate::oberflaeche::ausliefern)
 }
 
 /// Lebenszeichen fuer den Dienst-Watchdog und die Inbetriebnahme.

@@ -77,6 +77,32 @@ daraus entstehen.
 
 **Zu schliessen mit dem Auftrag, der die Diagnoseansicht baut.**
 
+### Ein unbekannter Klemmentyp braucht einen Codeeingriff
+
+Neue Klemmentypen erfordern eine neue Treiberdatei in `ha-klemmen`. Ueber die
+Oberflaeche kann der Nutzer Kanaele benennen und zuordnen, aber keinen
+unbekannten Klemmentyp bekannt machen — steckt eine Klemme im Schaltschrank,
+fuer die es keinen Treiber gibt, hat sie keine Kanaele und damit nichts, was
+sich benennen liesse.
+
+Treiber gibt es bisher fuer **EK1100, EL2008, EL1809 und EL1008**. Alle
+weiteren geplanten Klemmen fehlen noch: EL2622, EL2798, EL2722, EL2624, EL1704,
+EL3204, EL3004.
+
+Zu pruefen ist ein **automatischer Ersatztreiber fuer unbekannte, rein digitale
+Klemmen**: Er leitet die Kanaele aus der gemeldeten Groesse des Prozessabbilds
+ab und markiert sie ausdruecklich als **vermutet**, damit in Konfiguration und
+Diagnose sichtbar bleibt, dass hier geraten wurde.
+
+Die Einschraenkung ist der eigentliche Punkt: Ein solcher Ersatztreiber darf
+**nur** dort greifen, wo das Geraet sich sicher als digital zu erkennen gibt.
+Analoge Klemmen duerfen davon nie erfasst werden — bei ihnen sagt die Groesse
+des Prozessabbilds nichts ueber die Zahl der Kanaele, und geratene Kanaele auf
+einem Analogausgang waeren eine falsche Aussage genau dort, wo die
+Sicherheitsschicht Grenzwerte erzwingen muss.
+
+**Eigener Auftrag.**
+
 ### Ein erneuter Scan legt die Ausgaenge um
 
 `POST /api/bus/scan` laesst den Buszyklus zwischen zwei Takten neu scannen.
@@ -87,9 +113,10 @@ Das ist kein Umsetzungsfehler — bei EtherCAT geht der Strang beim Scan durch
 INIT zurueck nach OP, und waehrenddessen gibt es keine Prozessdaten. Es ist
 aber ein Verhalten, das der Nutzer **vorher** wissen muss.
 
-Was fehlt: eine Rueckfrage in der Oberflaeche, bevor der Scan losgeht, und die
-Kennzeichnung des Endpunkts als eingreifende Handlung. **Zu schliessen mit dem
-Auftrag, der die Konfigurationsansicht baut.**
+**Geschlossen mit der Konfigurationsansicht.** Der Scan sitzt dort hinter einer
+Rueckfrage, die das Verhalten beim Namen nennt, und der Knopf ist als
+eingreifende Handlung gekennzeichnet. Das Verhalten selbst bleibt, wie es ist —
+es liegt in der Natur eines EtherCAT-Scans.
 
 ### Kein strukturiertes Logging
 

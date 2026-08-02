@@ -17,9 +17,10 @@
 //! Dingen: dem Zeigertausch im Verteiler, der Befehlsqueue und der
 //! Zuordnungspost.
 //!
-//! Liefert spaeter zusaetzlich das gebaute Frontend aus `web/dist` als
-//! statische Dateien aus.
+//! Liefert zusaetzlich die Weboberflaeche aus `web/oberflaeche/` aus. Sie ist
+//! ins Binary eingebettet; die Gruende stehen in [`oberflaeche`].
 
+mod oberflaeche;
 mod rest;
 mod ws;
 

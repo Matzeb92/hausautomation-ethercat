@@ -8,9 +8,21 @@ Die Regeln des Projekts stehen in `CLAUDE.md`, die Hintergruende in `docs/`.
 
 ## Stand
 
-Phase 1. Buszyklus, EtherCAT-Adapter, Mock, Konfiguration in SQLite sowie REST
-und WebSocket stehen. **Das Frontend fehlt noch** — bedient wird bisher ueber
-die API. Siehe `docs/phasen.md`.
+Phase 1. Buszyklus, EtherCAT-Adapter, Mock, Konfiguration in SQLite, REST und
+WebSocket sowie die Weboberflaeche stehen. Bedient wird im Browser unter
+`http://<adresse>:8080` — Bedienseite und Konfiguration. Rollladen, Dimmen und
+die Diagnoseansicht kommen mit ihren Phasen. Siehe `docs/phasen.md`.
+
+## Weboberflaeche
+
+Die Oberflaeche liegt als Quelltext unter `web/oberflaeche/` und wird beim
+Uebersetzen ins Binary eingebettet. **Kein Bauvorgang, kein node, kein
+Paketverwalter** — reines HTML, CSS und ES-Module. `cargo build` bleibt der
+einzige Bauvorgang im Projekt; nach einer Aenderung an der Oberflaeche uebersetzt
+Cargo `ha-api` von selbst neu.
+
+Die verbindlichen Gestaltungsvorgaben stehen in `docs/gestaltung.md`, die
+Entwurfsbilder unter `web/entwurf/` (nicht ausgeliefert).
 
 ## Entwicklungsumgebung
 
