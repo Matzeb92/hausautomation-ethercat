@@ -7,6 +7,7 @@ Vertiefende Dokumente (bei Bedarf lesen):
 - `docs/architektur.md` — Schichten, Datenmodell, Laufzeitverhalten
 - `docs/hardware.md` — EtherCAT, Klemmen, Topologie, Watchdog
 - `docs/oberflaeche.md` — Aufbau der drei UI-Bereiche
+- `docs/gestaltung.md` — Farben, Zustaende, Bedienregeln der Oberflaeche
 - `docs/phasen.md` — Phasenplan und Abnahmekriterien
 
 ## /goal
