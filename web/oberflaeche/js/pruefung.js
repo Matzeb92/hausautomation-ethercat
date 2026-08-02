@@ -86,7 +86,7 @@ pruefen("Ein Wartezustand aus unbekannt heraus bleibt Wartezustand", () => {
   );
 });
 
-pruefen("Nach einer Sekunde ohne Rueckmeldung wechselt der Zustand", () => {
+pruefen("Nach einer Sekunde ohne Rückmeldung wechselt der Zustand", () => {
   gleich(
     zustandAbleiten({
       wert: false,
@@ -148,7 +148,7 @@ for (const fall of faelle) {
   const zeile = document.createElement("li");
   const marke = document.createElement("span");
   marke.className = "merkmal";
-  marke.textContent = fall.bestanden ? "haelt" : "bricht";
+  marke.textContent = fall.bestanden ? "hält" : "bricht";
   if (!fall.bestanden) marke.dataset.amBus = "nein";
 
   const text = document.createElement("span");

@@ -90,9 +90,18 @@ Rollladen sind bei Wind meist nicht gefaehrdet. Kein pauschales Verhalten.
 ## Konventionen
 
 - **Sprache:** Code, Bezeichner, Kommentare, Commits und Oberflaeche auf
-  **Deutsch**. In Bezeichnern **keine Umlaute und kein ss** — `hoehe`,
-  `verzoegerung`, `groesse`. Ausnahme: Namen aus Fremdbibliotheken bleiben
-  wie sie sind.
+  **Deutsch**.
+
+  Die Umlautregel gilt **nur fuer Bezeichner** — Variablen, Funktionen, Typen,
+  Felder, Dateinamen, Datenpunktnamen, CSS-Klassen: dort keine Umlaute und kein
+  ß, also `hoehe`, `verzoegerung`, `groesse`. Ausnahme: Namen aus
+  Fremdbibliotheken bleiben wie sie sind.
+
+  **Alles, was ein Mensch liest, ist richtiges Deutsch** — mit Umlauten und ß.
+  Das sind Oberflaechentexte, Fehlermeldungen (auch die aus der API, denn sie
+  erscheinen in der Oberflaeche), Kommentare, Dokumentation und
+  Commit-Nachrichten. „Übernehmen“, nicht „Uebernehmen“. „Längste Taktlücke“,
+  nicht „Laengste Taktluecke“.
 - **Fehlerbehandlung:** kein `unwrap()`/`expect()` ausserhalb von Tests und
   Startup. Fehler typisiert und nach oben reichen.
 - **Logging:** strukturiert mit Ebenen. Der Echtzeit-Thread loggt nicht im

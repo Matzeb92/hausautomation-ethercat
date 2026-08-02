@@ -202,17 +202,17 @@ pub enum Geraetefehler {
 impl fmt::Display for Geraetefehler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnbekannteArt(art) => write!(f, "unbekannte Geraeteart: {art}"),
+            Self::UnbekannteArt(art) => write!(f, "unbekannte Geräteart: {art}"),
             Self::UnbekannteRolle(rolle) => write!(f, "unbekannte Rolle: {rolle}"),
             Self::NichtSchaltbar(art) => write!(
                 f,
-                "ein Geraet der Art {} laesst sich nicht schalten",
+                "ein Gerät der Art {} lässt sich nicht schalten",
                 art.als_text()
             ),
-            Self::RolleFehlt(rolle) => write!(f, "dem Geraet fehlt der Datenpunkt fuer {rolle}"),
+            Self::RolleFehlt(rolle) => write!(f, "dem Gerät fehlt der Datenpunkt für {rolle}"),
             Self::RolleUnpassend { art, rolle } => write!(
                 f,
-                "die Rolle {rolle} gehoert nicht zu einem Geraet der Art {}",
+                "die Rolle {rolle} gehört nicht zu einem Gerät der Art {}",
                 art.als_text()
             ),
             Self::RichtungFalsch { rolle, erwartet } => {

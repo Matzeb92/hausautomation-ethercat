@@ -182,7 +182,7 @@ impl fmt::Display for QuellenFehler {
         match self {
             Self::NichtVerbunden => write!(f, "Quelle ist nicht verbunden"),
             Self::Zyklus(grund) => write!(f, "Buszyklus fehlgeschlagen: {grund}"),
-            Self::NichtUnterstuetzt(was) => write!(f, "nicht unterstuetzt: {was}"),
+            Self::NichtUnterstuetzt(was) => write!(f, "nicht unterstützt: {was}"),
             Self::UnbekannterKanal(adresse) => write!(f, "unbekannter Kanal: {adresse}"),
             Self::SchnittstelleFehlt(text) => write!(f, "{text}"),
             Self::RechteFehlen(text) => write!(f, "{text}"),

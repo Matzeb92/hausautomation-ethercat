@@ -29,7 +29,7 @@ function ansichtZeigen(name) {
   knopf.setAttribute("aria-pressed", String(inKonfiguration));
   knopf.setAttribute(
     "aria-label",
-    inKonfiguration ? "Zurueck zur Bedienung" : "Konfiguration"
+    inKonfiguration ? "Zurück zur Bedienung" : "Konfiguration"
   );
 
   if (inKonfiguration && !konfigurationGeladen) {
@@ -115,7 +115,7 @@ function aufsetzen() {
     verbindungAnzeigen();
   }, ANLAUFFRIST);
 
-  bedienung.laden().catch((fehler) => melden(`Geraete nicht ladbar: ${fehler.message}`, "fehler"));
+  bedienung.laden().catch((fehler) => melden(`Geräte nicht ladbar: ${fehler.message}`, "fehler"));
 }
 
 aufsetzen();

@@ -137,7 +137,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
             "mock",
         )
     } else {
-        println!("Starte auf EtherCAT ueber {}.", argumente.schnittstelle);
+        println!("Starte auf EtherCAT über {}.", argumente.schnittstelle);
         // Prueft Schnittstelle und Rechte und startet den TX/RX-Thread.
         // Schlaegt das fehl, sagt die Meldung warum — insbesondere bei
         // fehlendem CAP_NET_RAW, das sich sonst als "kein Interface
@@ -301,13 +301,13 @@ fn ende_beschreiben(
         // Der Thread ist gegangen, ohne etwas zu melden — er ist in Panik
         // geraten. Der Kanal ist dann die einzige Spur, die davon bleibt.
         Err(RecvTimeoutError::Disconnected) => {
-            gruende.push(String::from("der Buszyklus ist abgestuerzt"));
+            gruende.push(String::from("der Buszyklus ist abgestürzt"));
         }
     }
 
     if gruende.is_empty() {
         gruende.push(String::from(
-            "beide Welten sind ohne Fehlermeldung zurueckgekehrt",
+            "beide Welten sind ohne Fehlermeldung zurückgekehrt",
         ));
     }
 
@@ -470,7 +470,7 @@ mod tests {
 
         let meldung = ende_abwarten(Ok(()), &empfaenger, TESTFRIST);
 
-        assert!(meldung.contains("abgestuerzt"), "unerwartet: {meldung}");
+        assert!(meldung.contains("abgestürzt"), "unerwartet: {meldung}");
     }
 
     /// Auch ohne gemeldeten Fehler ist das Ende ein Fehler: es gibt kein

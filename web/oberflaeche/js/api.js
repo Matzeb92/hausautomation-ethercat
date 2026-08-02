@@ -6,6 +6,23 @@
  * hier nicht.
  */
 
+/**
+ * Deutet einen Antwortrumpf.
+ *
+ * Nicht jede Antwort hat einen: Ein Schaltbefehl wird mit **202 angenommen**,
+ * eine Löschung mit **204 ohne Inhalt** beantwortet — beide leer. Deshalb wird
+ * hier der gelesene Text geprüft und nicht am Statuscode geraten. Wer nach
+ * Kennziffern sortiert, übersieht die nächste.
+ */
+function deuten(rohtext) {
+  if (rohtext.trim() === "") return null;
+  try {
+    return JSON.parse(rohtext);
+  } catch (fehler) {
+    return null;
+  }
+}
+
 async function anfragen(verfahren, weg, koerper) {
   const einstellungen = { method: verfahren, headers: {} };
   if (koerper !== undefined) {
@@ -15,23 +32,21 @@ async function anfragen(verfahren, weg, koerper) {
 
   const antwort = await fetch(weg, einstellungen);
 
+  // Einmal lesen, dann deuten. Ein Rumpf laesst sich nur einmal abholen, und
+  // Erfolgs- wie Fehlerfall brauchen ihn.
+  const inhalt = deuten(await antwort.text());
+
   if (!antwort.ok) {
-    let text = `${antwort.status} ${antwort.statusText}`;
-    try {
-      const inhalt = await antwort.json();
-      if (inhalt && typeof inhalt.fehler === "string") {
-        text = inhalt.fehler;
-      }
-    } catch (fehler) {
-      /* Antwort ohne JSON — dann bleibt der Statustext. */
-    }
+    const text =
+      inhalt && typeof inhalt.fehler === "string"
+        ? inhalt.fehler
+        : `${antwort.status} ${antwort.statusText}`;
     const gemeldet = new Error(text);
     gemeldet.kode = antwort.status;
     throw gemeldet;
   }
 
-  if (antwort.status === 204) return null;
-  return antwort.json();
+  return inhalt;
 }
 
 export const holen = (weg) => anfragen("GET", weg);

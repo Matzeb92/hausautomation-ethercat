@@ -217,7 +217,7 @@ impl Quelle for EtherCatQuelle {
         .map_err(|fehler| QuellenFehler::Zyklus(format!("Bus-Scan fehlgeschlagen: {fehler}")))?;
 
         let gruppe = async_io::block_on(gruppe.into_op(&self.maindevice)).map_err(|fehler| {
-            QuellenFehler::Zyklus(format!("Uebergang nach OP fehlgeschlagen: {fehler}"))
+            QuellenFehler::Zyklus(format!("Übergang nach OP fehlgeschlagen: {fehler}"))
         })?;
 
         let mut funde = Vec::new();

@@ -38,8 +38,8 @@ async function busLaden() {
   const kennzahlen = document.getElementById("buszustand");
   kennzahlen.replaceChildren(
     kennzahl("Takte", zustand.zyklus.takte),
-    kennzahl("Verspaetete Takte", zustand.zyklus.verspaetete_takte),
-    kennzahl("Laengste Taktluecke", `${zustand.zyklus.laengste_taktluecke_ms} ms`),
+    kennzahl("Verspätete Takte", zustand.zyklus.verspaetete_takte),
+    kennzahl("Längste Taktlücke", `${zustand.zyklus.laengste_taktluecke_ms} ms`),
     kennzahl("Datenpunkte", zustand.zyklus.datenpunkte),
     kennzahl("Scans", zustand.zyklus.scans)
   );
@@ -74,8 +74,8 @@ function kennzahl(name, inhalt) {
 async function scannen() {
   const weiter = await rueckfragen(
     "Bus neu scannen?",
-    "Waehrend des Scans werden die Klemmen nicht bedient. Ihre Watchdogs " +
-      "schlagen zu, und die Ausgaenge fallen im ganzen Haus ab — jedes " +
+    "Während des Scans werden die Klemmen nicht bedient. Ihre Watchdogs " +
+      "schlagen zu, und die Ausgänge fallen im ganzen Haus ab — jedes " +
       "eingeschaltete Licht geht dabei aus. Der Scan dauert einige Sekunden.",
     "Scannen"
   );
@@ -83,11 +83,11 @@ async function scannen() {
 
   const knopf = document.getElementById("knopf-scan");
   knopf.disabled = true;
-  knopf.textContent = "Scan laeuft …";
+  knopf.textContent = "Scan läuft …";
 
   try {
     const ergebnis = await api.scannen();
-    melden(ergebnis.zusammenfassung || "Scan abgeschlossen.");
+    melden(ergebnis?.zusammenfassung || "Scan abgeschlossen.");
     await laden();
   } catch (fehler) {
     melden(`Scan fehlgeschlagen: ${fehler.message}`, "fehler");
@@ -191,12 +191,12 @@ function kanalzeile(kanal) {
 
   const nameFeld = feld("Datenpunkt", kanal.benannt ? kanal.datenpunkt : "", "licht.kueche");
   nameFeld.classList.add("fuellt");
-  const bezeichnungFeld = feld("Bezeichnung", kanal.bezeichnung || "", "Deckenlicht Kueche");
+  const bezeichnungFeld = feld("Bezeichnung", kanal.bezeichnung || "", "Deckenlicht Küche");
 
   const uebernehmen = document.createElement("button");
   uebernehmen.type = "button";
   uebernehmen.className = "taste";
-  uebernehmen.textContent = "Uebernehmen";
+  uebernehmen.textContent = "Übernehmen";
   uebernehmen.addEventListener("click", async () => {
     const name = nameFeld.querySelector("input").value.trim();
     if (name === "") {
@@ -205,7 +205,7 @@ function kanalzeile(kanal) {
     }
     try {
       await api.kanalBenennen(kanal.adresse, name, bezeichnungFeld.querySelector("input").value.trim());
-      melden(`${kanal.adresse} heisst jetzt ${name}. Der Ausgang startet unter dem neuen Namen aus.`);
+      melden(`${kanal.adresse} heißt jetzt ${name}. Der Ausgang startet unter dem neuen Namen aus.`);
       await laden();
     } catch (fehler) {
       melden(`${kanal.adresse}: ${fehler.message}`, "fehler");
@@ -218,7 +218,7 @@ function kanalzeile(kanal) {
     const loesen = document.createElement("button");
     loesen.type = "button";
     loesen.className = "taste";
-    loesen.textContent = "Namen loesen";
+    loesen.textContent = "Namen lösen";
     loesen.addEventListener("click", async () => {
       try {
         await api.kanalLoesen(kanal.adresse);
@@ -329,13 +329,13 @@ function raeumeZeichnen() {
     const loeschen = document.createElement("button");
     loeschen.type = "button";
     loeschen.className = "taste";
-    loeschen.textContent = "Loeschen";
+    loeschen.textContent = "Löschen";
     loeschen.addEventListener("click", async () => {
       const weiter = await rueckfragen(
-        `Raum ${raum.name} loeschen?`,
-        "Die Geraete des Raums bleiben erhalten und stehen danach unter " +
+        `Raum ${raum.name} löschen?`,
+        "Die Geräte des Raums bleiben erhalten und stehen danach unter " +
           "„Ohne Raum“.",
-        "Loeschen"
+        "Löschen"
       );
       if (!weiter) return;
       try {
@@ -415,13 +415,13 @@ function geraeteZeichnen() {
     const loeschen = document.createElement("button");
     loeschen.type = "button";
     loeschen.className = "taste";
-    loeschen.textContent = "Loeschen";
+    loeschen.textContent = "Löschen";
     loeschen.addEventListener("click", async () => {
       const weiter = await rueckfragen(
-        `${geraet.name} loeschen?`,
-        "Die Benennung des Kanals bleibt erhalten. Nur das Geraet verschwindet " +
+        `${geraet.name} löschen?`,
+        "Die Benennung des Kanals bleibt erhalten. Nur das Gerät verschwindet " +
           "von der Bedienseite.",
-        "Loeschen"
+        "Löschen"
       );
       if (!weiter) return;
       try {
@@ -498,7 +498,10 @@ function datenpunktwahlFuellen() {
   if (passend.length === 0) {
     const leer = document.createElement("option");
     leer.value = "";
-    leer.textContent = `kein benannter ${noetig.richtung} vorhanden — Kanal zuerst benennen`;
+    leer.textContent =
+      noetig.richtung === "ausgang"
+        ? "kein benannter Ausgang vorhanden — Kanal zuerst benennen"
+        : "kein benannter Eingang vorhanden — Kanal zuerst benennen";
     auswahl.append(leer);
     return;
   }
@@ -533,7 +536,7 @@ async function sicherungEinspielen(datei) {
   const weiter = await rueckfragen(
     "Sicherung einspielen?",
     "Die bestehende Konfiguration wird durch den Inhalt der Datei ersetzt. " +
-      "Alle Ausgaenge starten danach aus.",
+      "Alle Ausgänge starten danach aus.",
     "Einspielen"
   );
   if (!weiter) return;
@@ -542,7 +545,7 @@ async function sicherungEinspielen(datei) {
     const inhalt = JSON.parse(await datei.text());
     const ergebnis = await api.konfigurationEinspielen(inhalt);
     melden(
-      `Eingespielt: ${ergebnis.raeume} Raeume, ${ergebnis.geraete} Geraete. ${ergebnis.hinweis}`
+      `Eingespielt: ${ergebnis?.raeume} Räume, ${ergebnis?.geraete} Geräte. ${ergebnis?.hinweis}`
     );
     await laden();
   } catch (fehler) {
@@ -578,7 +581,7 @@ export function aufsetzen(nachAenderung) {
     const art = geraetformular.elements.art.value;
     const datenpunkt = geraetformular.elements.datenpunkt.value;
     if (datenpunkt === "") {
-      melden("Kein passender Datenpunkt gewaehlt.", "fehler");
+      melden("Kein passender Datenpunkt gewählt.", "fehler");
       return;
     }
 
@@ -594,7 +597,7 @@ export function aufsetzen(nachAenderung) {
       await listenLaden();
       nachAenderung();
     } catch (fehler) {
-      melden(`Geraet: ${fehler.message}`, "fehler");
+      melden(`Gerät: ${fehler.message}`, "fehler");
     }
   });
 

@@ -66,7 +66,7 @@ export function zustandstext(zustand, verfuegbar = true) {
     case ZUSTAND.wirdGeschaltet:
       return "wird geschaltet …";
     case ZUSTAND.keineRueckmeldung:
-      return "keine Rueckmeldung";
+      return "keine Rückmeldung";
     default:
       return verfuegbar ? "unbekannt" : "nicht am Bus";
   }

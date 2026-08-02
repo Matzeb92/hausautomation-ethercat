@@ -908,7 +908,7 @@ impl Konfiguration {
             let raum_id = match &geraet.raum {
                 Some(name) => Some(*raum_ids.get(name).ok_or_else(|| {
                     KonfigFehler::SicherungUnschluessig(format!(
-                        "Geraet {:?} nennt den Raum {name:?}, den es in der Sicherung nicht gibt",
+                        "Gerät {:?} nennt den Raum {name:?}, den es in der Sicherung nicht gibt",
                         geraet.name
                     ))
                 })?),
@@ -1029,19 +1029,19 @@ impl fmt::Display for KonfigFehler {
             Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),
             Self::NameIstFremdeKanaladresse { name, adresse } => write!(
                 f,
-                "der Name {name} ist die Adresse des Kanals {adresse}; er wuerde diesen Kanal \
+                "der Name {name} ist die Adresse des Kanals {adresse}; er würde diesen Kanal \
                  unbedienbar machen"
             ),
             Self::SortierungUnvollstaendig { genannt, vorhanden } => write!(
                 f,
-                "die Sortierung nennt {genannt} Raeume, es gibt aber {vorhanden} — sie muss \
+                "die Sortierung nennt {genannt} Räume, es gibt aber {vorhanden} — sie muss \
                  alle genau einmal nennen"
             ),
             Self::SicherungVersion { gefunden, erwartet } => write!(
                 f,
                 "die Sicherung stammt aus Schemaversion {gefunden}, erwartet wird {erwartet}"
             ),
-            Self::SicherungUnschluessig(grund) => write!(f, "Sicherung unschluessig: {grund}"),
+            Self::SicherungUnschluessig(grund) => write!(f, "Sicherung unschlüssig: {grund}"),
         }
     }
 }

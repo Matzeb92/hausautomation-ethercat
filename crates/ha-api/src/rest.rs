@@ -118,7 +118,7 @@ async fn scannen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
         }
         if begonnen.elapsed() > SCAN_ZEITGRENZE {
             return Err(Fehler::Zeitgrenze(format!(
-                "der Buszyklus hat den Scan in {} s nicht ausgefuehrt — laeuft er noch?",
+                "der Buszyklus hat den Scan in {} s nicht ausgeführt — läuft er noch?",
                 SCAN_ZEITGRENZE.as_secs()
             )));
         }
@@ -200,7 +200,7 @@ fn befund_als_json(befund: &Befund) -> Value {
             "typ": typ,
             "text": format!(
                 "An Position {position} ist eine neue Klemme {typ}. \
-                 Ihre Kanaele sind unter ihrer Adresse bedienbar."
+                 Ihre Kanäle sind unter ihrer Adresse bedienbar."
             ),
         }),
         Befund::KanalFehlt {
@@ -555,7 +555,7 @@ async fn geraet_aendern(
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Fehler::NichtGefunden(format!(
-            "kein Geraet mit der Nummer {id}"
+            "kein Gerät mit der Nummer {id}"
         )))
     }
 }
@@ -568,7 +568,7 @@ async fn geraet_loeschen(
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Fehler::NichtGefunden(format!(
-            "kein Geraet mit der Nummer {id}"
+            "kein Gerät mit der Nummer {id}"
         )))
     }
 }
@@ -585,7 +585,7 @@ async fn geraet_schalten(
 ) -> Result<StatusCode, Fehler> {
     let zeile = sperren(&welt.konfiguration)
         .geraet(id)?
-        .ok_or_else(|| Fehler::NichtGefunden(format!("kein Geraet mit der Nummer {id}")))?;
+        .ok_or_else(|| Fehler::NichtGefunden(format!("kein Gerät mit der Nummer {id}")))?;
 
     let mut datenpunkte = BTreeMap::new();
     for (rolle, name) in &zeile.rollen {
@@ -635,7 +635,7 @@ fn schalten(welt: &Bedienwelt, id: &DatenpunktId, wert: Wert) -> Result<StatusCo
         Leserichtung::Ausgang => {}
         Leserichtung::Eingang => {
             return Err(Fehler::Ungueltig(format!(
-                "{id} ist ein Eingang; auf einen Eingang laesst sich nicht schreiben"
+                "{id} ist ein Eingang; auf einen Eingang lässt sich nicht schreiben"
             )))
         }
     }
@@ -759,7 +759,7 @@ async fn konfiguration_einspielen(
     Ok(Json(json!({
         "raeume": sicherung.raeume.len(),
         "geraete": sicherung.geraete.len(),
-        "hinweis": "Alle Ausgaenge starten aus.",
+        "hinweis": "Alle Ausgänge starten aus.",
     })))
 }
 

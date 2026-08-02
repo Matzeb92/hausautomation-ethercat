@@ -100,7 +100,7 @@ impl Abgleich {
     /// Kurzfassung fuer die Startausgabe und das Betriebstagebuch.
     pub fn zusammenfassung(&self) -> String {
         format!(
-            "{} Kanaele am Bus, davon {} benannt und {} unbenannt; \
+            "{} Kanäle am Bus, davon {} benannt und {} unbenannt; \
              {} benannte Datenpunkte ohne Kanal; {} Befunde",
             self.kanaele_am_bus,
             self.benannt_und_verfuegbar,
