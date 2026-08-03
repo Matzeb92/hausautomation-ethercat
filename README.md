@@ -10,8 +10,15 @@ Die Regeln des Projekts stehen in `CLAUDE.md`, die Hintergruende in `docs/`.
 
 Phase 1. Buszyklus, EtherCAT-Adapter, Mock, Konfiguration in SQLite, REST und
 WebSocket sowie die Weboberflaeche stehen. Bedient wird im Browser unter
-`http://<adresse>:8080` — Bedienseite und Konfiguration. Rollladen, Dimmen und
-die Diagnoseansicht kommen mit ihren Phasen. Siehe `docs/phasen.md`.
+`http://<adresse>:8080` — Bedienseite und Konfiguration. Ein Busausfall bringt
+die Anlage nicht mehr um: der Takt laeuft weiter, und der Adapter holt sich den
+Bus selbst zurueck.
+
+Der Dauerbetrieb ist eingerichtet — Paket, NixOS-Modul, fester
+Schnittstellenname und taegliche Sicherung; siehe "Betrieb im Haus".
+
+Rollladen, Dimmen und die Diagnoseansicht kommen mit ihren Phasen. Siehe
+`docs/phasen.md`.
 
 ## Weboberflaeche
 
@@ -42,8 +49,12 @@ cargo clippy --all-targets               # Lint
 cargo fmt                                # formatieren
 
 cargo run -p ha-dienst -- --mock         # im Mock-Modus starten
-cargo run -p ha-dienst -- --schnittstelle eth0   # auf echter Hardware
+cargo run -p ha-dienst -- --schnittstelle ethercat0   # auf echter Hardware
 ```
+
+Laeuft der Dienst, gehoert vor einen Lauf an echter Hardware ein
+`sudo systemctl stop hausautomation` — siehe "Dienst und Entwicklungslauf
+gleichzeitig".
 
 Weitere Startschalter: `--datenbank <pfad>` (Vorgabe `hausautomation.sqlite`)
 und `--adresse <ip:port>` (Vorgabe `0.0.0.0:8080`).
@@ -94,6 +105,160 @@ curl -X PUT localhost:8080/api/konfiguration -H 'content-type: application/json'
 die Klemmen-Watchdogs schlagen zu und die Ausgaenge fallen ab** — das liegt in
 der Natur eines erneuten Scans, siehe `docs/architektur.md`.
 
+## Betrieb im Haus
+
+Der Betriebsstand ist ein Paket aus der Flake, kein Arbeitsverzeichnis. Das
+NixOS-Modul im selben Repo bringt den Dienst mit: eigener Benutzer,
+Capabilities statt root, Datenbank unter `/var/lib/hausautomation`, tägliche
+Sicherung. Die Begründungen stehen in `docs/betrieb.md`.
+
+### Einrichten
+
+In der `flake.nix` des Zielsystems:
+
+```nix
+{
+  inputs.hausautomation.url = "github:…/hausautomation";   # oder path:/pfad/zum/repo
+
+  outputs = { nixpkgs, hausautomation, ... }: {
+    nixosConfigurations.hausrechner = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        hausautomation.nixosModules.default
+        {
+          services.hausautomation = {
+            enable = true;
+            # Gibt der Karte über ihre MAC-Adresse den festen Namen
+            # ethercat0 — sonst hängt der Name an der USB-Portnummer.
+            netzwerkkarte.mac = "00:e0:4c:3d:5c:98";
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+Weitere Stellschrauben: `adresse` (Vorgabe `0.0.0.0:8080`), `schnittstelle`
+(Vorgabe `ethercat0`), `mock`, `datenbank` und alles unter `sicherung.`.
+
+### Bauen, aktivieren, zurückrollen
+
+```sh
+# im Arbeitsbaum — muss grün sein, bevor etwas aufs Haus geht
+cargo test
+nix build .#hausautomation
+
+# auf dem Zielsystem
+sudo nixos-rebuild switch --flake .#hausrechner
+
+# zurück
+sudo nixos-rebuild switch --rollback     # oder im Bootmenü eine ältere Generation
+```
+
+**Jeder Neustart legt kurz das Licht im ganzen Haus um** — Ausgänge starten aus
+(Sicherheitsregel 4). Updates gehören in eine ruhige Tageszeit, nicht um 20 Uhr
+an einem Winterabend.
+
+Nachsehen, was läuft:
+
+```sh
+systemctl status hausautomation
+journalctl -u hausautomation -f
+curl localhost:8080/api/gesundheit      # Takte, verspätete Takte, längste Taktlücke
+curl localhost:8080/api/bus             # dazu der Buszustand: gestört seit wann, Versuche, Grund
+```
+
+### Dienst und Entwicklungslauf gleichzeitig — geht nicht
+
+**Zwei EtherCAT-Master an einem Strang gehen nicht.** Solange Dienst und
+Arbeitsbaum auf demselben Rechner liegen, gilt:
+
+```sh
+cargo run -p ha-dienst -- --mock          # der Normalfall, rührt den Bus nicht an
+
+# nur wenn es wirklich die echte Anlage sein muss:
+sudo systemctl stop hausautomation
+cargo run -p ha-dienst -- --schnittstelle ethercat0
+sudo systemctl start hausautomation
+```
+
+Dagegen steht ein Riegel, nicht nur diese Warnung: **der Dienst belegt seine
+Adresse als Allererstes** — vor der Datenbank, vor dem Bus-Scan. Ein zweiter
+Prozess auf demselben Port scheitert daran, bevor er den Strang durch INIT nach
+OP fährt und dabei im ganzen Haus die Ausgänge umlegt. Er hinterlässt dann auch
+keine angefangene Datenbank.
+
+Der Riegel greift nur bei gleicher Adresse. Wer dem Entwicklungslauf mit
+`--adresse` einen anderen Port gibt und dabei `--mock` vergisst, umgeht ihn —
+dann hilft nur noch, es zu wissen.
+
+### Sicherung
+
+Täglich um 03:30 nach `/var/backup/hausautomation/`, dazu eine vor jedem Start
+des Dienstes. 90 Tage Aufbewahrung, die letzten drei Stände bleiben immer.
+Gesichert wird mit `sqlite3 .backup`, nicht mit `cp`: die Datenbank läuft im
+WAL-Modus, und eine Dateikopie erwischt dort einen Stand zwischen zwei
+Schreibvorgängen — sie sieht heil aus und ist es nicht.
+
+**Wogegen das schützt:**
+
+- **Fehlgriff in der Konfiguration.** Ein Raum gelöscht, eine Benennung
+  überschrieben, eine Sicherung falsch eingespielt.
+- **Misslungenes Update.** Eine Migration, die nicht tut, was sie soll.
+- **Beschädigte Datenbank.** Stromausfall im falschen Moment, Dateisystemfehler.
+
+**Wogegen es nicht schützt: Plattenschaden.** Die Sicherungen liegen auf
+derselben Platte wie die Datenbank. Stirbt sie, ist beides fort. Ein zweites
+Gerät ist damit **nicht** erledigt — bis es eingerichtet ist, holt man die
+Sicherungen von Hand auf einen anderen Rechner:
+
+```sh
+rsync -av --rsync-path='sudo rsync' hausrechner:/var/backup/hausautomation/ ~/sicherungen/
+```
+
+### Wiederherstellen
+
+Eine Sicherung, die nie zurückgespielt wurde, ist eine Vermutung. Der ganze
+Weg, einmal ausgeführt:
+
+```sh
+# 1. Welche Stände gibt es?
+sudo ls -lt /var/backup/hausautomation/
+
+# 2. Dienst anhalten — die Datenbank darf beim Tausch niemandem gehören.
+sudo systemctl stop hausautomation
+
+# 3. Den gewünschten Stand einsetzen.
+sudo cp /var/backup/hausautomation/hausautomation-2026-08-03T03-30-00.sqlite \
+        /var/lib/hausautomation/hausautomation.sqlite
+
+# 4. WAL und Shared Memory des alten Standes wegräumen.
+#    Ohne diesen Schritt spielt SQLite ein fremdes Schreibprotokoll auf die
+#    frisch eingesetzte Datei — und macht sie damit kaputt.
+sudo rm -f /var/lib/hausautomation/hausautomation.sqlite-wal \
+           /var/lib/hausautomation/hausautomation.sqlite-shm
+
+# 5. Rechte zurechtrücken: die Kopie gehört sonst root und der Dienst kommt
+#    nicht an seine eigene Datenbank.
+sudo chown hausautomation:hausautomation /var/lib/hausautomation/hausautomation.sqlite
+sudo chmod 0640 /var/lib/hausautomation/hausautomation.sqlite
+
+# 6. Weiter.
+sudo systemctl start hausautomation
+journalctl -u hausautomation -n 20
+```
+
+Danach steht in der Oberfläche wieder der gesicherte Stand. **Die Ausgänge
+starten aus** — auch die, die vor dem Anhalten an waren.
+
+Proben lässt sich das ohne Risiko fürs Haus:
+
+```sh
+cargo run -p ha-dienst -- --mock --datenbank /pfad/zur/sicherung.sqlite --adresse 127.0.0.1:8099
+```
+
 ## Aufbau
 
 ```
@@ -107,18 +272,23 @@ crates/
   ha-konfiguration   SQLite-Persistenz und Migrationen
   ha-api             REST und WebSocket
   ha-dienst          Binaerprogramm, verdrahtet die Schichten
-web/                 Frontend (folgt) — eigener Build, Ausgabe nach web/dist
-docs/                Architektur, Hardware, Oberflaeche, Phasenplan
+web/oberflaeche/     Weboberflaeche, wird ins Binary eingebettet
+nix/                 Paket, NixOS-Modul und Sicherungsskript fuer den Betrieb
+docs/                Architektur, Hardware, Oberflaeche, Betrieb, Phasenplan
 ```
 
 Welches Crate von welchem abhaengen darf und warum, steht in
 `docs/architektur.md` unter "Abhaengigkeitsregeln". Diese Richtung ist keine
 Stilfrage: an ihr haengen die Sicherheitszusagen des Systems.
 
-## Frontend
+## Der Betriebsstand ist eine Datei
 
-Das Frontend bekommt sein eigenes Verzeichnis `web/` neben `crates/` — eigener
-Build, eigene Toolchain, eigener Lebenszyklus. `ha-api` liefert das gebaute
-Ergebnis aus `web/dist` als statische Dateien aus; der Pfad steht zur Laufzeit
-in der Konfiguration, damit `nix build` das Frontend spaeter als eigenen
-Ausgabepfad einhaengen kann.
+Die Oberflaeche steckt eingebettet im Binary; ausgeliefert wird ausschliesslich,
+was in der Tabelle in `crates/ha-api/src/oberflaeche.rs` steht. Damit braucht
+der Dienst kein Verzeichnis, das zur Laufzeit am richtigen Ort liegen muss, und
+es gibt keinen Pfad, den ein Client zusammensetzen koennte.
+
+Die Pruefseite unter `/pruefung.html` gehoert nur zum Entwicklungsstand: ihr
+Eintrag haengt an `debug_assertions`, im Release faellt mit dem Eintrag auch das
+`include_str!` weg. Der Nix-Paketbau fuehrt den Test mit, der das festhaelt —
+**das Paket baut nicht, wenn die Seite im Betriebsstand landet.**

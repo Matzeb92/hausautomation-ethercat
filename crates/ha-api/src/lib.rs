@@ -38,7 +38,7 @@ pub use rest::wege;
 pub use rest::scanergebnis_aufnehmen;
 
 use std::future::IntoFuture;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -194,7 +194,30 @@ impl Bedienwelt {
     }
 }
 
-/// Startet den Webserver. Kehrt erst zurueck, wenn er endet.
+/// Belegt die Adresse, auf der bedient wird.
+///
+/// # Warum das getrennt vom Bedienen ist
+///
+/// **Ein belegter Port ist der Riegel gegen zwei Master am selben Bus.** Auf
+/// demselben Rechner koennen ein Dienst und ein Entwicklungslauf stehen, und
+/// zwei EtherCAT-Master an einem Strang gehen nicht. Wer zuerst da ist, hat die
+/// Adresse; der zweite scheitert hier — **bevor** er die Quelle anfasst und den
+/// Strang durch INIT nach OP faehrt, was im ganzen Haus die Ausgaenge umlegt.
+///
+/// Deshalb wird die Adresse als Erstes belegt und der fertige Horcher
+/// weitergereicht, statt sie erst beim Starten des Servers zu belegen. Eine
+/// Warnung in der Anleitung liest niemand im falschen Moment.
+pub fn adresse_belegen(adresse: SocketAddr) -> Result<TcpListener, String> {
+    let horcher = TcpListener::bind(adresse)
+        .map_err(|fehler| format!("{adresse} nicht belegbar: {fehler}"))?;
+    horcher
+        .set_nonblocking(true)
+        .map_err(|fehler| format!("{adresse} nicht auf nichtblockierend stellbar: {fehler}"))?;
+    Ok(horcher)
+}
+
+/// Startet den Webserver auf einem bereits belegten Horcher. Kehrt erst
+/// zurueck, wenn er endet.
 ///
 /// Bringt seine eigene Laufzeit mit: der Aufrufer ist `ha-dienst` und damit ein
 /// gewoehnliches Programm ohne `async`. Der Buszyklus laeuft in einem eigenen,
@@ -223,7 +246,7 @@ impl Bedienwelt {
 /// ohnehin nichts mehr auszuliefern.
 pub fn bedienen(
     bedienwelt: Arc<Bedienwelt>,
-    adresse: SocketAddr,
+    horcher: TcpListener,
     weiterlaufen: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let laufzeit = tokio::runtime::Builder::new_multi_thread()
@@ -239,9 +262,11 @@ pub fn bedienen(
         // gemacht hat — nach einer Busstoerung.
         tokio::spawn(rest::scans_beobachten(Arc::clone(&bedienwelt)));
 
-        let horcher = tokio::net::TcpListener::bind(adresse)
-            .await
-            .map_err(|fehler| format!("{adresse} nicht belegbar: {fehler}"))?;
+        // Der Horcher ist schon belegt; hier bekommt er nur den Reaktor der
+        // Laufzeit. Das muss innerhalb von `block_on` geschehen, weil es
+        // ausserhalb keinen gibt.
+        let horcher = tokio::net::TcpListener::from_std(horcher)
+            .map_err(|fehler| format!("Horcher nicht uebernehmbar: {fehler}"))?;
 
         tokio::select! {
             ergebnis = axum::serve(horcher, rest::wege(bedienwelt)).into_future() => {

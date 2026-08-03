@@ -59,10 +59,11 @@ async fn aenderungen_erreichen_den_client_ohne_dass_er_fragt() {
     let bedienwelt = Arc::clone(&aufbau.bedienwelt);
     let weiterlaufen = Arc::new(AtomicBool::new(true));
     let signal = Arc::clone(&weiterlaufen);
+    let horcher = ha_api::adresse_belegen(adresse).expect("Adresse belegbar");
     thread::Builder::new()
         .name(String::from("testserver"))
         .spawn(move || {
-            let _ = ha_api::bedienen(bedienwelt, adresse, signal);
+            let _ = ha_api::bedienen(bedienwelt, horcher, signal);
         })
         .expect("Thread startbar");
 

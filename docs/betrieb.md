@@ -2,10 +2,12 @@
 
 Wie das System im Haus laeuft, aktualisiert und gesichert wird.
 
-**Nichts davon ist gebaut.** Dieses Dokument haelt die Entscheidungen fest,
-solange die Ueberlegungen frisch sind. Umgesetzt wird es als eigener Auftrag —
-**vor** der ersten echten Inbetriebnahme, nicht danach. In Phase 1 laeuft das
-Programm von Hand aus dem Terminal, und das ist voellig in Ordnung.
+**Gebaut.** Paket, NixOS-Modul, Link-Regel und Sicherung liegen unter `nix/`;
+die Bedienung des Ganzen steht in der README unter "Betrieb im Haus". Dieses
+Dokument bleibt die Begruendung — was hier steht, ist der Grund fuer das, was
+dort als Einstellung auftaucht.
+
+Offen ist weiterhin, was am Ende unter "Bekannte Luecken" steht.
 
 ---
 
@@ -24,18 +26,24 @@ Programm von Hand aus dem Terminal, und das ist voellig in Ordnung.
 
 ## Betrieb als systemd-Dienst
 
-### Entwurf der Unit
+Umgesetzt in `nix/modul.nix`. Was daraus entsteht — hier zum Nachlesen, ohne
+Nix auswerten zu muessen:
 
 ```ini
 [Unit]
 Description=Hausautomatisierung
 After=network.target
+# Endlos neu starten, ohne Aufgabegrenze. Begruendung weiter unten.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=hausautomation
 Group=hausautomation
-ExecStart=/run/current-system/sw/bin/hausautomation --schnittstelle ethercat0
+ExecStartPre=<sicherungsskript> <datenbank> <ziel> 90 3 10
+ExecStart=<store-pfad>/bin/hausautomation \
+    --datenbank /var/lib/hausautomation/hausautomation.sqlite \
+    --adresse 0.0.0.0:8080 --schnittstelle ethercat0
 WorkingDirectory=/var/lib/hausautomation
 
 # Raw-Socket-Zugriff fuer EtherCAT — statt den Dienst als root zu fahren
@@ -49,17 +57,25 @@ LimitMEMLOCK=infinity
 
 # Der Dienst kommt von selbst wieder hoch
 Restart=always
-RestartSec=2s
+RestartSec=5s
 
 # Absicherung
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 StateDirectory=hausautomation
+StateDirectoryMode=0750
+ReadWritePaths=/var/backup/hausautomation
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+Gegenueber dem urspruenglichen Entwurf geaendert: `RestartSec` von 2 s auf 5 s
+(bei endlosen Neustarts muss kein Rekord aufgestellt werden, und die Sicherung
+vor dem Start soll nicht im Sekundentakt gerufen werden), dazu
+`StartLimitIntervalSec`, `ExecStartPre` und `ReadWritePaths` fuer die
+Sicherung.
 
 ### Begruendungen
 
@@ -95,12 +111,30 @@ sagt, was los ist, und der Adapter holt sich den Bus selbst zurueck. Siehe
 Neustart haette hier auch nichts geholfen — er haette nur zusaetzlich die
 Bedienung weggenommen und den Sollzustand verworfen.
 
+### Entschieden: endlos neu starten
+
+`Restart=always`, `RestartSec=5s`, **`StartLimitIntervalSec=0`**. Letzteres
+schaltet die Ratengrenze ab; ohne das greift die Voreinstellung von systemd
+(fuenf Starts in zehn Sekunden) und der Dienst bliebe stehen, bis jemand
+hinschaut.
+
+Die Abwaegung war: Aufgeben heisst, das Haus bleibt dunkel, bis jemand
+hinsieht. Endlos heisst, ein moeglicher Dauerzyklus aus Start und Absturz.
+
+Ausschlaggebend ist, was ueberhaupt noch zu einem Zyklus fuehren kann. Der
+haeufigste Grund war ein gestoerter Bus — und der beendet den Prozess seit dem
+Busausfall-Auftrag nicht mehr. Was bleibt, sind Faelle wie eine fehlende
+Netzwerkschnittstelle, und genau die kann **von selbst zurueckkommen**: der
+USB-Adapter hat sich im Betrieb schon einmal verabschiedet und kam nach dem
+Umstecken wieder. Endloses Weiterversuchen holt die Steuerung dann ohne Zutun
+zurueck; ein aufgegebener Dienst braeuchte einen Menschen, der es merkt.
+
+Der Preis ist begrenzt: ein Startversuch alle fuenf Sekunden kostet nichts, und
+die Sicherung vor dem Start hat gegen die Schleife eine eigene Sperre (siehe
+unten).
+
 ### Was noch zu entscheiden ist
 
-- Soll der Dienst bei wiederholtem Absturz aufgeben (`StartLimitBurst`) oder
-  endlos neu starten? Aufgeben heisst: Haus bleibt dunkel, bis jemand
-  hinschaut. Endlos heisst: moeglicher Dauerzyklus aus Start und Absturz.
-  Beides hat unangenehme Seiten — bewusst entscheiden.
 - `systemd`-Watchdog (`WatchdogSec` plus Lebenszeichen aus dem Buszyklus):
   faengt den Fall ab, dass der Prozess laeuft, aber der Zyklus steht. Weniger
   dringend, seit die beiden Welten gemeinsam enden — aber nicht ueberfluessig:
@@ -141,7 +175,8 @@ MACAddress=xx:xx:xx:xx:xx:xx
 Name=ethercat0
 ```
 
-Auf NixOS nicht von Hand ablegen, sondern im Modul:
+Auf NixOS nicht von Hand ablegen, sondern im Modul — gebaut, die MAC-Adresse
+kommt aus `services.hausautomation.netzwerkkarte.mac`:
 
 ```nix
 systemd.network.links."10-ethercat" = {
@@ -149,6 +184,11 @@ systemd.network.links."10-ethercat" = {
   linkConfig.Name = "ethercat0";
 };
 ```
+
+Das greift **ohne** `systemd-networkd`: `.link`-Dateien liest udev, gleich ob
+networkd laeuft. So steht es auch ausdruecklich in der nixpkgs-Quelle, und
+darauf beruht, dass hier kein Netzwerk-Daemon eingeschaltet werden muss, den
+sonst niemand braucht.
 
 Begruendungen:
 
@@ -181,8 +221,9 @@ unberuehrt — nur die MAC-Adresse aendert sich.
 
 ### Weg
 
-Das Programm wird ein **Paket in der eigenen Flake**, dazu ein
-**NixOS-Modul** im selben Repo, das die Unit oben bereitstellt.
+Das Programm ist ein **Paket in der eigenen Flake** (`nix/paket.nix`), dazu ein
+**NixOS-Modul** im selben Repo (`nix/modul.nix`), das die Unit oben
+bereitstellt. Wie man das Modul einbindet, steht in der README.
 
 Damit ist ein Update:
 
@@ -225,6 +266,17 @@ erreichbar sein, die niemand braucht.
 Geprueft wird das in beide Richtungen: `cargo test` verlangt, dass die Seite da
 ist, `cargo test --release`, dass sie fehlt.
 
+**Und der Paketbau prueft es mit.** `nix/paket.nix` fuehrt in seiner Pruefphase
+genau diese Tests aus — in Release, denn ein Nix-Bau ist einer. Das Paket baut
+also nicht, wenn die Pruefseite im Betriebsstand landet; die Zusage haengt
+nicht daran, dass jemand vorher an `cargo test --release` gedacht hat.
+
+Bewusst laeuft dort **nicht** die ganze Testsuite: `langsamer_leser` misst
+Taktluecken gegen eine Zeitschranke und wird auf einem ausgelasteten Rechner
+irgendwann falsch rot. Ein Update, das aus dem falschen Grund nicht baut, ist
+im Haus teurer als der entgangene Nachweis — die volle Suite laeuft vorher im
+Arbeitsbaum.
+
 ### Regeln
 
 - **Nie am laufenden System kompilieren.** Der Betriebsstand kommt aus einem
@@ -260,11 +312,37 @@ jede Raumzuordnung, jede Laufzeit. Sie ist der einzige Teil des Systems, der
 sich nicht neu bauen laesst.
 
 - **Taeglich automatisch** exportieren, versioniert (Datum im Dateinamen).
+  → gebaut: Timer um 03:30 nach `/var/backup/hausautomation/`, 90 Tage
+  Aufbewahrung, die letzten drei Staende bleiben immer stehen.
 - **Auf ein zweites Geraet**, nicht nur auf dieselbe Platte. Ein Plattenfehler
-  darf nicht beides treffen.
-- **Vor jedem Update** zusaetzlich sichern.
+  darf nicht beides treffen. → **offen.** Die Sicherungen liegen bisher auf
+  derselben Platte wie die Datenbank; wogegen das schuetzt und wogegen nicht,
+  steht in der README. Bis dahin von Hand abholen.
+- **Vor jedem Update** zusaetzlich sichern. → gebaut als `ExecStartPre`.
 - **Wiederherstellung proben.** Eine Sicherung, die nie zurueckgespielt wurde,
-  ist keine Sicherung, sondern eine Vermutung.
+  ist keine Sicherung, sondern eine Vermutung. → Der Weg steht als
+  Befehlsfolge in der README.
+
+### Warum `sqlite3 .backup` und nicht `cp`
+
+Die Datenbank laeuft im WAL-Modus, und der Dienst haelt sie offen. Beim
+Nachmessen an einer frisch gestarteten Anlage: die Hauptdatei war 4 KB gross,
+die 24 gefundenen Kanaele standen vollstaendig im WAL. Eine Dateikopie haette
+also eine **leere** Datenbank gesichert, die sich anstandslos oeffnen laesst.
+
+`.backup` benutzt die Sicherungs-Schnittstelle von SQLite und liefert einen in
+sich stimmigen Stand, auch waehrend geschrieben wird.
+
+### Warum die Sicherung vor dem Start eine Sperre hat
+
+`Restart=always` ohne Aufgabegrenze und "Sicherung vor jedem Start" ergeben
+zusammen eine Falle: bei einem Startproblem entstuende alle fuenf Sekunden eine
+Sicherung. Die Platte liefe voll, und die Aufbewahrung von Monaten waere von
+einer einzigen Nacht aufgefressen — ausgerechnet dann, wenn die alten Staende
+gebraucht werden.
+
+Deshalb sichert der Startpfad nur, wenn die juengste vorhandene Sicherung aelter
+als zehn Minuten ist. Vor einem Update ist das immer der Fall.
 
 ---
 
@@ -330,6 +408,18 @@ nie gleichzeitig mit einem Entwicklungslauf — **zwei Master am selben Bus gehe
 nicht**. Der Entwicklungslauf nutzt `--mock`, oder der Dienst wird vorher
 gestoppt.
 
+**Dagegen steht ein Riegel, keine blosse Warnung.** Das Programm belegt seine
+Adresse als Allererstes — vor der Datenbank, vor der Quelle, vor dem Scan. Ein
+zweiter Prozess auf demselben Port scheitert daran und endet, **bevor** er den
+Strang durch INIT nach OP faehrt und dabei im ganzen Haus die Ausgaenge umlegt.
+
+Frueher belegte erst der Webserver die Adresse, und das war zu spaet: der
+Portkonflikt fiel auf, als der Schaden schon angerichtet war. Eine Warnung in
+der Anleitung liest niemand im falschen Moment.
+
+Der Riegel greift nur bei gleicher Adresse. Wer dem Entwicklungslauf mit
+`--adresse` einen anderen Port gibt und `--mock` vergisst, umgeht ihn.
+
 Spaeter waere ein zweiter Mini-PC als Bastelgeraet die saubere Loesung.
 
 ---
@@ -358,10 +448,12 @@ Geschlossen: **Rahmenverlust** fuehrte zum Abbruch der Schleife und damit zum
 Abfallen aller Relais. Der Bus wird jetzt toleriert, ueberwacht und
 selbsttaetig zurueckgeholt.
 
----
+Offen aus diesem Dokument:
 
-## Wann das gebaut wird
-
-Als eigener Auftrag, **bevor** das System zum ersten Mal wirklich das Haus
-steuert. Nicht frueher (Phase 1 soll klein bleiben), nicht spaeter (dann laeuft
-es bereits ungesichert).
+- **Sicherung auf ein zweites Geraet.** Die taegliche Sicherung liegt auf
+  derselben Platte wie die Datenbank. Gegen einen Plattenschaden hilft sie
+  nicht.
+- **systemd-Watchdog** fuer den Fall, dass der Zyklus haengt statt
+  zurueckzukehren.
+- **Eingebaute Netzwerkkarte statt USB-Adapter** fuer den Dauerbetrieb.
+- **Neustartzaehler und Laufzeit im Panel** (Stufe 1 der Stoerungserkennung).

@@ -80,6 +80,15 @@ fn eine_belegte_adresse_beendet_den_prozess_mit_fehlercode() {
         let _ = stderr.read_to_string(&mut meldung);
     }
     drop(besetzer);
+
+    // Der Riegel: der zweite Prozess muss sterben, **bevor** er irgendetwas
+    // angefasst hat. Am echten Bus haette ein Scan den Strang durch INIT nach
+    // OP gefahren und im ganzen Haus die Ausgaenge umgelegt — und zwar
+    // ausgerechnet dann, wenn schon ein Dienst laeuft und das Haus bedient.
+    //
+    // Sichtbar wird das an der Datenbank: sie wird nach dem Belegen geoeffnet.
+    // Gibt es sie nicht, ist der Prozess vorher gegangen.
+    let datenbank_angelegt = datenbank.exists();
     aufraeumen(&datenbank);
 
     assert!(
@@ -90,6 +99,11 @@ fn eine_belegte_adresse_beendet_den_prozess_mit_fehlercode() {
     assert!(
         meldung.contains(&adresse.to_string()),
         "die Meldung muss die belegte Adresse nennen, gefunden: {meldung}"
+    );
+    assert!(
+        !datenbank_angelegt,
+        "der Prozess hat die Datenbank angelegt, obwohl die Adresse belegt war — \
+         dann hat er auch die Quelle angefasst und am echten Bus gescannt"
     );
 }
 

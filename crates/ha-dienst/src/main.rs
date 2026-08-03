@@ -122,6 +122,22 @@ fn main() -> ExitCode {
 fn starten() -> Result<(), Box<dyn Error>> {
     let argumente = argumente_lesen()?;
 
+    // **Der Riegel gegen zwei Master am selben Bus.**
+    //
+    // Die Adresse wird als Allererstes belegt — vor der Datenbank, vor der
+    // Quelle, vor dem Scan. Auf demselben Rechner koennen der Dienst und ein
+    // Entwicklungslauf stehen, und zwei EtherCAT-Master an einem Strang gehen
+    // nicht.
+    //
+    // Frueher belegte erst der Webserver die Adresse, und das war zu spaet:
+    // bis dahin hatte der zweite Prozess laengst gescannt, den Strang durch
+    // INIT nach OP gefahren und damit im ganzen Haus die Ausgaenge umgelegt.
+    // Er starb dann zwar am Portkonflikt — aber der Schaden war angerichtet.
+    //
+    // So scheitert er, bevor er irgendetwas angefasst hat: keine Datenbank
+    // angelegt, keine Migration gelaufen, kein Rahmen auf dem Bus.
+    let horcher = ha_api::adresse_belegen(argumente.adresse)?;
+
     let mut konfiguration = Konfiguration::oeffnen(&argumente.datenbank)?;
     println!(
         "Konfiguration: {} (Schemaversion {})",
@@ -252,7 +268,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         })?;
 
     println!("Bedienung auf http://{}", argumente.adresse);
-    let bedienung = ha_api::bedienen(bedienwelt, argumente.adresse, Arc::clone(&weiterlaufen));
+    let bedienung = ha_api::bedienen(bedienwelt, horcher, Arc::clone(&weiterlaufen));
 
     // `bedienen` setzt das Signal beim Zurueckkehren selbst zurueck. Hier noch
     // einmal, damit die Zusage nicht daran haengt, dass die andere Seite sie

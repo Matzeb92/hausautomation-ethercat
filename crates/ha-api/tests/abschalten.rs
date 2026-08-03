@@ -37,11 +37,12 @@ fn server_starten(
     adresse: SocketAddr,
     weiterlaufen: Arc<AtomicBool>,
 ) -> mpsc::Receiver<Result<(), String>> {
+    let horcher = ha_api::adresse_belegen(adresse).expect("Adresse belegbar");
     let (melder, ende) = mpsc::channel();
     thread::Builder::new()
         .name(String::from("testserver"))
         .spawn(move || {
-            let _ = melder.send(ha_api::bedienen(bedienwelt, adresse, weiterlaufen));
+            let _ = melder.send(ha_api::bedienen(bedienwelt, horcher, weiterlaufen));
         })
         .expect("Thread startbar");
     ende
@@ -81,35 +82,34 @@ fn ein_gefallenes_lebenszeichen_beendet_den_webserver() {
     assert_eq!(ergebnis, Ok(()));
 }
 
-/// Richtung zwei — die gefaehrlichere: die Adresse ist belegt, der Server kommt
-/// gar nicht erst hoch. Dann darf der Buszyklus nicht weiterlaufen, sonst
-/// bedient er den echten Bus, ohne dass es dafuer noch eine Bedienung gibt.
+/// Richtung zwei: eine belegte Adresse faellt auf, **bevor** irgendetwas
+/// anderes passiert.
+///
+/// Der Riegel gegen zwei Master am selben Bus. Frueher belegte erst der
+/// Webserver die Adresse — da hatte ein zweiter Prozess laengst gescannt und
+/// im ganzen Haus die Ausgaenge umgelegt. Deshalb ist das Belegen ein eigener
+/// Schritt, den `ha-dienst` als Allererstes tut.
+///
+/// Dass danach auch der Buszyklus mitgeht, prueft
+/// `ha-dienst/tests/prozessende.rs` am fertigen Programm.
 #[test]
-fn eine_belegte_adresse_nimmt_die_echtzeit_welt_mit() {
-    let aufbau = gemeinsam::aufbauen();
+fn eine_belegte_adresse_faellt_beim_belegen_auf() {
     let adresse = freier_port();
 
     // Den Port besetzt halten, solange der Test laeuft.
     let besetzer = TcpListener::bind(adresse).expect("Port belegbar");
-    let weiterlaufen = Arc::new(AtomicBool::new(true));
 
-    let ergebnis = ha_api::bedienen(
-        Arc::clone(&aufbau.bedienwelt),
-        adresse,
-        Arc::clone(&weiterlaufen),
-    );
-
-    let fehler = ergebnis.expect_err("eine belegte Adresse ist ein Fehler");
+    let fehler = ha_api::adresse_belegen(adresse).expect_err("eine belegte Adresse ist ein Fehler");
     assert!(
         fehler.contains(&adresse.to_string()),
         "die Meldung muss die Adresse nennen: {fehler}"
     );
-    assert!(
-        !weiterlaufen.load(Ordering::Relaxed),
-        "der Buszyklus laeuft weiter, obwohl es keine Bedienung gibt"
-    );
 
     drop(besetzer);
+
+    // Und danach geht es wieder — der Fehler haengt an der Belegung, nicht an
+    // der Adresse selbst.
+    assert!(ha_api::adresse_belegen(adresse).is_ok());
 }
 
 /// Die Falle, die ein geordnetes Schliessen der Verbindungen stellen wuerde:

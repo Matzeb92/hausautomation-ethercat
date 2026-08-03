@@ -11,6 +11,26 @@
       fuerAlle = f: nixpkgs.lib.genAttrs systeme (system: f nixpkgs.legacyPackages.${system});
     in
     {
+      packages = fuerAlle (pkgs:
+        let hausautomation = pkgs.callPackage ./nix/paket.nix { }; in
+        {
+          inherit hausautomation;
+          default = hausautomation;
+        });
+
+      # Der Dienst fuers Haus. Das Modul liegt in `nix/modul.nix`; hier wird
+      # ihm nur das Paket aus derselben Flake vorgegeben, damit ein
+      # `services.hausautomation.enable = true` genuegt.
+      #
+      # `mkDefault`, damit ein anderes Paket gesetzt werden kann — etwa ein
+      # aelterer Stand zum Zurueckgehen, ohne die Flake zu wechseln.
+      nixosModules.hausautomation = { pkgs, lib, ... }: {
+        imports = [ ./nix/modul.nix ];
+        services.hausautomation.paket =
+          lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.hausautomation;
+      };
+      nixosModules.default = self.nixosModules.hausautomation;
+
       devShells = fuerAlle (pkgs: {
         default = pkgs.mkShell {
           nativeBuildInputs = [
