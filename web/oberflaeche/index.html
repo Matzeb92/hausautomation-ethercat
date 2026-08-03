@@ -20,6 +20,7 @@
     })();
   </script>
 
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/gestaltung.css">
   <link rel="stylesheet" href="/oberflaeche.css">
   <script type="module" src="/js/haupt.js"></script>
@@ -62,6 +63,19 @@
       Keine Verbindung zur Anlage. Die angezeigten Werte sind der letzte bekannte
       Stand und können veraltet sein.
     </p>
+
+    <!--
+      Zwei verschiedene Stoerungen, zwei verschiedene Baender — und das ist
+      keine Feinheit, sondern der Unterschied zwischen "mein Browser kommt
+      nicht durch" und "im Schaltschrank stimmt etwas nicht". Oben: dieser
+      Browser erreicht den Server nicht, die Seite weiss gar nichts. Hier: der
+      Server erreicht die Klemmen nicht, die Seite weiss genau, was los ist,
+      und sagt es.
+
+      Ebenfalls ein Zustand und keine Meldung: kein Kreuz. Er geht, wenn der
+      Bus zurueck ist.
+    -->
+    <p id="busband" class="band band-gestoert" role="status" hidden></p>
 
     <!-- Meldungen stapeln sich hier, die neueste oben. Siehe js/meldung.js. -->
     <div id="meldungen" class="meldungen" aria-live="polite"></div>

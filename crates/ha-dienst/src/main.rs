@@ -32,12 +32,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ha_api::{Bedienwelt, Bus};
 use ha_kern::befehl::befehlsqueue;
-use ha_kern::quelle::{Quelle, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Quelle, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler};
 use ha_kern::zuordnung::zuordnungspost;
 use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::{Abgleich, Befund, Konfiguration};
-use ha_laufzeit::{Ausstattung, LaufzeitFehler, Zyklus};
+use ha_laufzeit::{Ausstattung, Busregeln, LaufzeitFehler, Zyklus};
 use ha_quellen::ethercat::EtherCatQuelle;
 use ha_quellen::mock::{Bestueckung, MockQuelle};
 use ha_sicherheit::Sicherheitsschicht;
@@ -182,6 +182,10 @@ fn starten() -> Result<(), Box<dyn Error>> {
     let (verteiler, veroeffentlicher) = verteilung_starten();
     let zaehler = Arc::new(Betriebszaehler::default());
     let scanauftrag = Scanauftrag::neu();
+    // Der geteilte Blick auf die Gesundheit des Busses: der Zyklus schreibt,
+    // die Bedien-Welt liest. Ohne ihn wuesste die Oberflaeche nicht, warum
+    // gerade nichts schaltet.
+    let aufsicht = Busaufsicht::neu();
     // Damit ein spaeter angeforderter Scan an einem Stand ansetzt, der schon
     // einmal gemeldet wurde.
     scanauftrag.ergebnis_melden(funde.clone(), None);
@@ -196,6 +200,8 @@ fn starten() -> Result<(), Box<dyn Error>> {
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
         scanauftrag: Arc::clone(&scanauftrag),
+        aufsicht: Arc::clone(&aufsicht),
+        regeln: Busregeln::default(),
     });
 
     let bedienwelt = Bedienwelt::neu(
@@ -205,6 +211,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         absender,
         zuordnungsgeber,
         scanauftrag,
+        aufsicht,
         Bus {
             id: bus_id,
             quellen_id: kennung.text().to_owned(),

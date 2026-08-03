@@ -85,8 +85,15 @@ Fehlercode.** Begruendung und Umsetzung in `docs/architektur.md`, Abschnitt
 "Die beiden Welten sterben gemeinsam".
 
 Fuer die Unit heisst das: `Restart=always` tut, was es soll. Der Preis ist, dass
-ein dauerhaft belegter Port oder ein dauerhaft gestoerter Bus zu einem
-Start-Absturz-Zyklus fuehrt — sichtbar im Journal, siehe naechster Punkt.
+ein dauerhaft belegter Port zu einem Start-Absturz-Zyklus fuehrt — sichtbar im
+Journal, siehe naechster Punkt.
+
+Ein **gestoerter Bus** gehoert ausdruecklich nicht mehr dazu. Er beendet den
+Prozess nicht: der Takt laeuft weiter, die Oberflaeche bleibt erreichbar und
+sagt, was los ist, und der Adapter holt sich den Bus selbst zurueck. Siehe
+`docs/architektur.md`, Abschnitt "Was bei einem Busausfall passiert". Ein
+Neustart haette hier auch nichts geholfen — er haette nur zusaetzlich die
+Bedienung weggenommen und den Sollzustand verworfen.
 
 ### Was noch zu entscheiden ist
 
@@ -276,6 +283,10 @@ Stufenweise, von einfach nach aufwendig:
 3. **Aktive Meldung im Haus**: ein Warnbanner im Panel, das nicht wegklickbar
    ist, solange die Stoerung anliegt. Optional eine Leuchte im Verteiler.
 
+Stufe 3 gibt es fuer den Bus bereits: ein eigenes Band, das steht, solange die
+Steuerung ihre Klemmen nicht erreicht, und das sagt, seit wann und woran es
+liegt. Es ist kein wegklickbarer Hinweis, sondern ein Zustand der Seite.
+
 Keine Cloud, keine Push-Dienste — das ist ein ausdrueckliches Nicht-Ziel.
 Meldungen bleiben im lokalen Netz.
 
@@ -341,11 +352,11 @@ Jahr ohne Kontakt** wieder hineinfindet:
 
 ## Bekannte Luecken
 
-Siehe `docs/phasen.md`, Abschnitt "Bekannte Luecken". Fachlich verwandt und
-ebenfalls vor der ersten Inbetriebnahme zu schliessen:
+Siehe `docs/phasen.md`, Abschnitt "Bekannte Luecken".
 
-- Rahmenverlust fuehrt heute zum Abbruch der Schleife und damit zum Abfallen
-  aller Relais.
+Geschlossen: **Rahmenverlust** fuehrte zum Abbruch der Schleife und damit zum
+Abfallen aller Relais. Der Bus wird jetzt toleriert, ueberwacht und
+selbsttaetig zurueckgeholt.
 
 ---
 

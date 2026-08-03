@@ -34,6 +34,7 @@ struct Datei {
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml; charset=utf-8";
 
 /// Alles, was ausgeliefert wird. Eine neue Datei gehoert hier hinein.
 const DATEIEN: &[Datei] = &[
@@ -41,6 +42,15 @@ const DATEIEN: &[Datei] = &[
         weg: "/index.html",
         typ: HTML,
         inhalt: include_str!("../../../web/oberflaeche/index.html"),
+    },
+    // Ohne diesen Eintrag fragt jeder Browser nach dem Sinnbild fuers Tab und
+    // bekommt eine 404. Verwiesen wird darauf in jeder Seite; wer nur
+    // /favicon.ico kennt, geht weiterhin leer aus — das betrifft keinen
+    // Browser, der dieses Panel bedient.
+    Datei {
+        weg: "/favicon.svg",
+        typ: SVG,
+        inhalt: include_str!("../../../web/oberflaeche/favicon.svg"),
     },
     Datei {
         weg: "/gestaltung.css",

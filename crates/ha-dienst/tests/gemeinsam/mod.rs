@@ -11,13 +11,13 @@
 use std::sync::Arc;
 
 use ha_kern::befehl::{befehlsqueue, Absender};
-use ha_kern::quelle::{Kanalfund, Quelle, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{zuordnungspost, Zuordnung, Zuordnungsgeber};
 use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::Konfiguration;
-use ha_laufzeit::{Ausstattung, Zyklus};
-use ha_quellen::mock::{Bestueckung, Eingangsgeber, MockQuelle};
+use ha_laufzeit::{Ausstattung, Busregeln, Zyklus};
+use ha_quellen::mock::{Bestueckung, Busschalter, Eingangsgeber, MockQuelle};
 use ha_sicherheit::Sicherheitsschicht;
 
 /// Erster Eingang und erster Ausgang der Beispielbestueckung: Klemme 1 ist die
@@ -29,6 +29,9 @@ pub struct Anlage {
     pub zyklus: Zyklus,
     pub absender: Absender,
     pub geber: Eingangsgeber,
+    pub busschalter: Busschalter,
+    pub aufsicht: Arc<Busaufsicht>,
+    pub scanauftrag: Arc<Scanauftrag>,
     pub verteiler: Arc<Zustandsverteiler>,
     pub zuordnungsgeber: Zuordnungsgeber,
     pub zaehler: Arc<Betriebszaehler>,
@@ -39,8 +42,15 @@ pub struct Anlage {
 }
 
 pub fn aufbauen() -> Anlage {
+    aufbauen_mit(Busregeln::default())
+}
+
+/// Wie `aufbauen`, aber mit eigenen Busregeln — fuer Tests, die eine Stoerung
+/// nicht in echter Zeit abwarten wollen.
+pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let geber = quelle.eingangsgeber();
+    let busschalter = quelle.busschalter();
     let kennung = quelle.kennung();
     let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
 
@@ -60,6 +70,8 @@ pub fn aufbauen() -> Anlage {
     let (zuordnungsgeber, zuordnungspost) = zuordnungspost();
     let (verteiler, veroeffentlicher) = verteilung_starten();
     let zaehler = Arc::new(Betriebszaehler::default());
+    let aufsicht = Busaufsicht::neu();
+    let scanauftrag = Scanauftrag::neu();
 
     let zyklus = Zyklus::neu(Ausstattung {
         quelle: Box::new(quelle),
@@ -70,13 +82,18 @@ pub fn aufbauen() -> Anlage {
         zuordnungspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
-        scanauftrag: Scanauftrag::neu(),
+        scanauftrag: Arc::clone(&scanauftrag),
+        aufsicht: Arc::clone(&aufsicht),
+        regeln,
     });
 
     Anlage {
         zyklus,
         absender,
         geber,
+        busschalter,
+        aufsicht,
+        scanauftrag,
         verteiler,
         zuordnungsgeber,
         zaehler,

@@ -16,7 +16,7 @@
 ┌───────────────▼─────────────────────────────┐
 │ Fachlogik (Geraete)                          │
 │   Licht, Rollladen, Markise, Tor, Sensor,    │
-│   Gruppen, Szenen, Zeitplaene                │
+│   Gruppen, Szenen, Zeitplaene, Pumpe         │
 └───────────────┬─────────────────────────────┘
 ┌───────────────▼─────────────────────────────┐
 │ SICHERHEITSSCHICHT   nichts kommt vorbei     │
@@ -324,15 +324,79 @@ gehalten. Bei einer Abweichung gilt:
   das ganze Haus dunkel machen, und die Oberflaeche wird gerade dann gebraucht,
   wenn etwas nicht stimmt.
 - **In der Zuordnung steht ausschliesslich, was am Bus gefunden wurde.** Sonst
-  liefe der Zyklus in jedem Takt in einen `UnbekannterKanal`, und weil die
-  Schleife beim ersten Fehler abbricht, legte die eine fehlende Klemme alle
-  anderen mit still.
+  liefe der Zyklus in jedem Takt in einen `UnbekannterKanal` — heute
+  uebersprungen und gezaehlt statt toedlich, aber immer noch ein Ausgang, den
+  die Konfiguration erwartet und den es nicht gibt.
 - **Die Konfiguration bleibt vollstaendig erhalten.** Es wird nie etwas
   geloescht, nur ergaenzt und aktualisiert.
 - **Ein Datenpunkt ohne Kanal hat keinen Wert** — `None`, nicht "aus". Die
   Oberflaeche zeigt "nicht verfuegbar".
 - **Gemeldet wird zweifach:** beim Start auf der Konsole und dauerhaft ueber
   `GET /api/bus/abgleich` fuer die Diagnoseansicht.
+
+## Was bei einem Busausfall passiert
+
+Ein verlorener EtherCAT-Rahmen ist auf einem realen Bus ein normales Ereignis.
+Frueher beendete er die Echtzeit-Schleife und damit den Prozess — im Haus fiel
+jedes Relais, nicht wegen der Stoerung, sondern weil danach niemand mehr die
+Klemmen bediente. Heute gilt:
+
+**Toleranz.** Fuenf fehlgeschlagene Takte **in Folge** (rund 25 ms) werden
+hingenommen, erst danach gilt der Bus als gestoert. Ein gelungener Takt setzt
+die Serie zurueck. Gezaehlt wird trotzdem jeder: steigt `fehlschlaege_gesamt`
+im Betrieb stetig, ist die Verkabelung zu pruefen, lange bevor daraus eine
+Stoerung wird.
+
+**Der Prozess laeuft weiter.** Der Takt laeuft, Befehle werden angenommen, der
+Webserver bleibt erreichbar. Nur der Buskontakt ruht: jeder Versuch liefe in
+die Zeitgrenze des Adapters und fraesse den Takt auf.
+
+**Zwei Fehlerarten, die nicht zusammengehoeren.** Buskontakt hat im Takt allein
+`Quelle::zyklus`. Ein Fehler aus `Quelle::schreiben` betrifft nur den lokalen
+Puffer und heisst "diesen Kanal kennt die Quelle nicht" — ein Zuordnungs-, kein
+Busfehler. Er ueberspringt den Kanal, wird gezaehlt und darf weder die
+Stoerungszaehlung anstossen noch die uebrigen Ausgaenge mitreissen.
+
+**Istwerte werden unbekannt**, sobald die Stoerung erklaert ist — `None`, nicht
+"aus". Eingefrorene Werte, die aussehen wie echte, sind der gefaehrlichere
+Fehler, weil ihn niemand bemerkt.
+
+**Die Wiederherstellung ist eine Leiter**, zwischen zwei Takten wie der Scan:
+
+1. Nach 200 ms ein **einzelner Buszyklus**. Gelingt er, ist der Bus zurueck —
+   ohne INIT, ohne OP-Uebergang, ohne dass irgendwo das Licht ausgeht. Das ist
+   der haeufige Fall. Zugleich ist er die Pruefung auf die Bestueckung: ein
+   Zyklus gelingt nur, wenn der Arbeitszaehler stimmt, also nur, wenn dieselben
+   Geraete an denselben Positionen antworten.
+2. Danach in wachsenden Abstaenden (verdoppelnd bis 30 s) der **volle Scan**.
+   Seine Funde gehen ueber den Scanauftrag an die Bedien-Welt, die sie gegen
+   die Konfiguration haelt — derselbe Abgleich wie beim Start. Uebernommen wird
+   nichts stillschweigend.
+
+Der erste Versuch kommt so frueh, weil waehrend der Stoerung der Buskontakt
+ruht: war der Aussetzer nur ein Schluckauf, sorgt genau dieses Ruhen dafuer,
+dass die Watchdogs zuschlagen. Ein zu frueher Versuch kostet ein paar
+fehlgeschlagene Rahmen, ein zu spaeter das Licht im ganzen Haus.
+
+**Wiederaufnahme des Sollzustands.** Schaltausgaenge nehmen wieder an, was
+zuletzt befohlen war. **Fahrbefehle nie** — ein Rollladen, der nach einer
+Stoerung von selbst losfaehrt, faehrt in eine Lage, die niemand befohlen hat
+und niemand beobachtet. Die Unterscheidung traegt `ha_sicherheit::Wiederaufnahme`
+und wird beim Anwenden des Befehls vergeben; ein neuer Befehlstyp loest dort
+einen Uebersetzungsfehler aus. Verworfen werden Fahr-Sollwerte **bei der
+Stoerung**, nicht erst bei der Rueckkehr: was schon fort ist, kann auch kein
+Weg zurueck versehentlich wieder anwenden.
+
+Das alles gilt **im laufenden Prozess**. Nach einem Neustart des Rechners ist
+der Sollzustand fort und alles startet aus — Sicherheitsregel 4.
+
+**Nur der Busausfall wird ueberlebt.** Endet eine der beiden Welten aus einem
+anderen Grund, gilt weiter: beide gehen gemeinsam.
+
+Sichtbar ist der Zustand ueber `GET /api/bus` (Feld `stoerung`) und live ueber
+den WebSocket. Die Oberflaeche zeigt ihn als eigenes Band, getrennt vom Verlust
+der Verbindung zwischen Browser und Server — das sind zwei verschiedene
+Stoerungen.
 
 ## Ein erneuter Scan haelt den Bus an
 
@@ -361,13 +425,18 @@ der Sicherheitsregeln.
   brennt
 - erlaubt gesteuertes Ausloesen von Eingaengen ueber den `Eingangsgeber`, auch
   waehrend der Zyklus laeuft
+- laesst den Bus ueber den `Busschalter` ausfallen und zurueckkehren, auch mit
+  anderer Bestueckung. Nachgebildet ist dabei auch der **Arbeitszaehler**: nach
+  einem Umbau scheitert der Zyklus, bis einmal gescannt wurde. Ein Mock, der
+  hier grosszuegiger waere als die Wirklichkeit, machte die Tests wertlos, die
+  auf ihm aufsetzen
 
 **Noch nicht gebaut,** kommt mit der Phase, die es braucht:
 
 - simulierte Fahrzeiten von Rollladen — Phase 2, zusammen mit der
   Rollladenlogik, die sie auswertet
-- nachgestellte Fehlerfaelle (Kabelbruch, Klemme fehlt, Watchdog schlaegt zu) —
-  mit dem Bus-Scan und der Diagnoseansicht, die sie sichtbar machen
+- einzelne ausgefallene Klemmen statt eines ganzen Strangs, und ein Watchdog,
+  der zuschlaegt — mit der Diagnoseansicht, die sie sichtbar macht
 
 Diese Trennung ist nicht Buchhaltung: auf dem Mock stehen die Tests der
 Sicherheitsregeln. Ein Mock, der mehr verspricht als er kann, macht jeden Test

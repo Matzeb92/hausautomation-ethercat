@@ -165,6 +165,25 @@ meldet nur, und darf das auch nicht behaupten.
 steht als Band über dem Stapel, solange er gilt, und lässt sich nicht
 wegklicken; wegklickbar wäre nur die Anzeige, nicht der Abriss.
 
+### Zwei Störungen, zwei Bänder
+
+Sie dürfen nicht wie dieselbe aussehen, denn sie führen zu verschiedenen
+Handlungen:
+
+| Band | Was fehlt | Was die Seite noch weiß |
+|---|---|---|
+| **Keine Verbindung zur Anlage** | Browser ↔ Server | nichts; alle Werte sind der letzte Stand |
+| **Die Anlage erreicht ihre Klemmen nicht** | Server ↔ Bus | genau, was los ist — seit wann, welcher Versuch, welcher Grund |
+
+Beim Verbindungsabriss sind die Bedienelemente **gedämpft und gesperrt**: kein
+Befehl käme an. Bei einer Busstörung bleiben sie **bedienbar** — die Anlage
+nimmt jeden Befehl an und führt ihn aus, sobald der Bus antwortet. Das gehört
+im Text dazugesagt, sonst drückt man ratlos ein zweites Mal.
+
+Die Gerätezustände sind während einer Busstörung **unbekannt** (Schraffur),
+nicht „aus“. Was die Klemmen zuletzt gemeldet haben, ist eine Aussage über die
+Vergangenheit.
+
 ### Licht
 
 Antippen schaltet um. Mehr nicht.

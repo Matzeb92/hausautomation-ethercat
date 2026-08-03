@@ -7,6 +7,7 @@
 //! nicht und kann kein `Schreibrecht` herstellen.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,9 +21,10 @@ use serde_json::{json, Value};
 
 use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
-use ha_konfiguration::{richtung_als_text, Befund, KonfigFehler, Sicherung};
+use ha_kern::quelle::Scanergebnis;
+use ha_konfiguration::{richtung_als_text, Abgleich, Befund, KonfigFehler, Sicherung};
 
-use crate::{jetzt, sperren, ws, Bedienwelt, SCAN_ZEITGRENZE};
+use crate::{jetzt, sperren, ws, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
 
 pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
     Router::new()
@@ -93,7 +95,28 @@ async fn bus(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler>
             "stand": stand.stand(),
             "datenpunkte": stand.anzahl(),
         },
+        "stoerung": busstand_als_json(&welt.aufsicht.stand()),
     })))
+}
+
+/// Der Zustand des Busses als JSON.
+///
+/// Auch fuer die WebSocket-Nachricht: die Oberflaeche soll den Wortlaut nicht
+/// an zwei Stellen deuten muessen.
+pub(crate) fn busstand_als_json(stand: &ha_kern::quelle::Busstand) -> Value {
+    json!({
+        "gestoert": stand.gestoert,
+        "seit": stand.gestoert_seit,
+        "versuche": stand.versuche,
+        "fehlschlaege_in_folge": stand.fehlschlaege_in_folge,
+        "fehlschlaege_gesamt": stand.fehlschlaege_gesamt,
+        "letzter_grund": stand.letzter_grund.as_ref().map(ToString::to_string),
+        "zuordnungsfehler": stand.zuordnungsfehler,
+        "erster_zuordnungsfehler": stand
+            .erster_zuordnungsfehler
+            .as_ref()
+            .map(ToString::to_string),
+    })
 }
 
 /// Scannt den Bus neu.
@@ -129,6 +152,30 @@ async fn scannen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
         return Err(Fehler::Zyklus(fehler.to_string()));
     }
 
+    Ok(Json(abgleich_als_json(&scanergebnis_uebernehmen(
+        &welt, &ergebnis,
+    )?)))
+}
+
+/// Traegt ein Scanergebnis in Datenbank, Abgleich und Zuordnung ein.
+///
+/// **Genau einmal je Ergebnis.** Es gibt zwei Wege hierher: den Handler oben,
+/// der auf einen angeforderten Scan wartet, und den Wachposten, der
+/// unaufgeforderte Ergebnisse aufnimmt. Nach einer Busstoerung scannt der
+/// Zyklus von sich aus, um zurueckzukommen — dieses Ergebnis fordert niemand
+/// an, und trotzdem muss es abgeglichen werden. Wer zuerst kommt, macht die
+/// Arbeit; der andere bekommt den fertigen Abgleich.
+pub(crate) fn scanergebnis_uebernehmen(
+    welt: &Bedienwelt,
+    ergebnis: &Scanergebnis,
+) -> Result<Abgleich, Fehler> {
+    // Die aeusserste Sperre: sie ordnet die beiden Wege, und niemand sonst
+    // nimmt sie.
+    let mut verarbeitet = sperren(&welt.verarbeiteter_scan);
+    if *verarbeitet == ergebnis.stand {
+        return Ok(sperren(&welt.letzter_abgleich).clone());
+    }
+
     // Erst vergleichen, dann sichern: danach waere die Konfiguration
     // angeglichen und der Abgleich faende naturgemaess keine Abweichung mehr.
     let neuer_abgleich = {
@@ -141,8 +188,64 @@ async fn scannen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
     *sperren(&welt.letzter_scan) = ergebnis.funde.clone();
     *sperren(&welt.letzter_abgleich) = neuer_abgleich.clone();
     welt.zuordnung_erneuern()?;
+    *verarbeitet = ergebnis.stand;
 
-    Ok(Json(abgleich_als_json(&neuer_abgleich)))
+    Ok(neuer_abgleich)
+}
+
+/// Nimmt Scanergebnisse auf, die niemand angefordert hat.
+///
+/// Nach einer Busstoerung holt der Zyklus den Bus selbsttaetig zurueck und
+/// scannt dabei. Kommt der Strang dabei anders bestueckt wieder — eine Klemme
+/// ausgefallen, eine getauscht, eine dazugesteckt —, darf das nicht
+/// stillschweigend uebernommen werden. Hier faellt es auf, und zwar ueber
+/// denselben Abgleich wie beim Start: gemeldet wird es, geloescht wird nichts.
+///
+/// Laeuft in der Bedien-Welt, nicht im Takt. Der Zyklus legt sein Ergebnis hin
+/// und geht weiter — er wartet auf nichts davon.
+pub(crate) async fn scans_beobachten(welt: Arc<Bedienwelt>) {
+    let mut takt = tokio::time::interval(SCAN_WACHTAKT);
+    takt.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        takt.tick().await;
+        scanergebnis_aufnehmen(&welt);
+    }
+}
+
+/// Ein Durchgang des Wachpostens: liegt ein unverarbeitetes Scanergebnis da,
+/// wird es aufgenommen. Liefert, ob das geschehen ist.
+///
+/// Oeffentlich, damit sich der Weg ohne laufenden Server pruefen laesst — es
+/// ist derselbe Griff, den der Wachposten im Takt tut.
+pub fn scanergebnis_aufnehmen(welt: &Bedienwelt) -> bool {
+    // In einem ruhigen Haus passiert hier nichts als dieser Vergleich.
+    if welt.scanauftrag.stand() == *sperren(&welt.verarbeiteter_scan) {
+        return false;
+    }
+
+    let Some(ergebnis) = welt.scanauftrag.ergebnis() else {
+        return false;
+    };
+
+    // Ein gescheiterter Scan hat nichts gefunden. Ihn abzugleichen hiesse,
+    // einen leeren Bus in die Konfiguration zu schreiben — und damit jeden
+    // benannten Kanal als "nicht am Bus" zu fuehren.
+    if ergebnis.fehler.is_some() {
+        *sperren(&welt.verarbeiteter_scan) = ergebnis.stand;
+        return false;
+    }
+
+    match scanergebnis_uebernehmen(welt, &ergebnis) {
+        Ok(_) => true,
+        Err(fehler) => {
+            // Den Stand bewusst **nicht** vermerken: beim naechsten Durchgang
+            // noch einmal versuchen. Eine gesperrte Datenbank ist meist
+            // voruebergehend, ein verlorener Abgleich nicht.
+            eprintln!("Scanergebnis nach Busstörung nicht übernommen: {fehler}");
+            false
+        }
+    }
 }
 
 async fn abgleich(State(welt): State<Arc<Bedienwelt>>) -> Json<Value> {
@@ -803,9 +906,11 @@ impl From<Geraetefehler> for Fehler {
     }
 }
 
-impl IntoResponse for Fehler {
-    fn into_response(self) -> Response {
-        let (kode, text) = match &self {
+impl Fehler {
+    /// Kode und Klartext. Beides an einer Stelle, damit die Antwort an den
+    /// Browser und die Zeile im Journal denselben Wortlaut haben.
+    fn deuten(&self) -> (StatusCode, String) {
+        match self {
             Self::Konfiguration(fehler) => (konfig_kode(fehler), fehler.to_string()),
             Self::Geraet(fehler) => (StatusCode::BAD_REQUEST, fehler.to_string()),
             Self::NichtGefunden(text) => (StatusCode::NOT_FOUND, text.clone()),
@@ -813,7 +918,19 @@ impl IntoResponse for Fehler {
             Self::NichtVerfuegbar(text) => (StatusCode::CONFLICT, text.clone()),
             Self::Zeitgrenze(text) => (StatusCode::GATEWAY_TIMEOUT, text.clone()),
             Self::Zyklus(text) => (StatusCode::SERVICE_UNAVAILABLE, text.clone()),
-        };
+        }
+    }
+}
+
+impl fmt::Display for Fehler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.deuten().1)
+    }
+}
+
+impl IntoResponse for Fehler {
+    fn into_response(self) -> Response {
+        let (kode, text) = self.deuten();
         (kode, Json(json!({ "fehler": text }))).into_response()
     }
 }

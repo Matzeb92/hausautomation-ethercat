@@ -17,7 +17,7 @@ use axum::Router;
 use ha_api::{Bedienwelt, Bus};
 use ha_kern::befehl::{befehlsqueue, Befehl, Empfaenger};
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
-use ha_kern::quelle::{Kanalfund, Klemmenangabe, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Kanalfund, Klemmenangabe, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::zuordnungspost;
 use ha_kern::zustandsabbild::{kern_starten, Schreibrecht, Zustandsabbild};
@@ -53,6 +53,12 @@ pub fn bestueckung() -> Vec<Kanalfund> {
 
 pub struct Aufbau {
     pub bedienwelt: Arc<Bedienwelt>,
+    /// Die Busaufsicht, wie sie sonst der Zyklus fuehrt. Ein Test kann damit
+    /// eine Stoerung erklaeren, ohne einen Bus zu haben.
+    pub aufsicht: Arc<Busaufsicht>,
+    /// Der Scanauftrag, ueber den der Zyklus ein Ergebnis meldet — auch ein
+    /// unaufgefordertes, wie nach einer ueberstandenen Stoerung.
+    pub scanauftrag: Arc<Scanauftrag>,
     befehle: Empfaenger,
     abbild: Zustandsabbild,
     recht: Schreibrecht,
@@ -98,13 +104,16 @@ pub fn aufbauen() -> Aufbau {
     // Der Posteingang wird hier absichtlich fallen gelassen: die API muss auch
     // dann arbeiten, wenn der Zyklus nicht mehr zuhoert. Sie soll dem Nutzer
     // dann immer noch sagen koennen, was los ist.
+    let aufsicht = Busaufsicht::neu();
+    let scanauftrag = Scanauftrag::neu();
     let bedienwelt = Bedienwelt::neu(
         konfiguration,
         verteiler,
         Arc::new(Betriebszaehler::default()),
         absender,
         zuordnungsgeber,
-        Scanauftrag::neu(),
+        Arc::clone(&scanauftrag),
+        Arc::clone(&aufsicht),
         Bus {
             id: bus_id,
             quellen_id: String::from("mock"),
@@ -116,6 +125,8 @@ pub fn aufbauen() -> Aufbau {
 
     Aufbau {
         bedienwelt,
+        aufsicht,
+        scanauftrag,
         befehle: empfaenger,
         abbild,
         recht,

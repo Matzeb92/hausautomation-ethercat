@@ -31,6 +31,7 @@ use axum::response::Response;
 use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 
+use ha_kern::quelle::Busstand;
 use ha_kern::verteilung::Zustandsschnappschuss;
 
 use crate::rest::wert_als_json;
@@ -41,11 +42,28 @@ use crate::{Bedienwelt, ABHOLTAKT};
 /// Laeuft, solange der Webserver laeuft.
 pub async fn verteilen(welt: Arc<Bedienwelt>) {
     let mut letzter = welt.verteiler.lesen();
+    let mut letzter_busstand = welt.aufsicht.stand();
     let mut takt = tokio::time::interval(ABHOLTAKT);
     takt.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         takt.tick().await;
+
+        // Der Buszustand faehrt auf demselben Weg mit wie die Werte: er
+        // aendert sich selten, muss aber sofort am Panel stehen. Ihn erfragen
+        // zu lassen hiesse, dass die Seite waehrend einer Stoerung pollt —
+        // ausgerechnet dann.
+        let busstand = welt.aufsicht.stand();
+        if busstand != letzter_busstand {
+            letzter_busstand = busstand.clone();
+            let _ = welt.live.send(
+                json!({
+                    "art": "bus",
+                    "bus": crate::rest::busstand_als_json(&busstand),
+                })
+                .to_string(),
+            );
+        }
 
         let jetzt = welt.verteiler.lesen();
         // Der Stand steigt mit jeder Veroeffentlichung, und veroeffentlicht
@@ -92,9 +110,10 @@ async fn bedienen(mut verbindung: WebSocket, welt: Arc<Bedienwelt>) {
     // derselbe Wert zweimal schadet nicht.
     let mut zuhoerer = welt.live.subscribe();
     let stand = welt.verteiler.lesen();
+    let busstand = welt.aufsicht.stand();
 
     if verbindung
-        .send(Message::Text(vollbild(&stand).into()))
+        .send(Message::Text(vollbild(&stand, &busstand).into()))
         .await
         .is_err()
     {
@@ -114,8 +133,9 @@ async fn bedienen(mut verbindung: WebSocket, welt: Arc<Bedienwelt>) {
                 // den ganzen Zustand neu.
                 Err(RecvError::Lagged(_)) => {
                     let stand = welt.verteiler.lesen();
+                    let busstand = welt.aufsicht.stand();
                     if verbindung
-                        .send(Message::Text(vollbild(&stand).into()))
+                        .send(Message::Text(vollbild(&stand, &busstand).into()))
                         .await
                         .is_err()
                     {
@@ -136,7 +156,12 @@ async fn bedienen(mut verbindung: WebSocket, welt: Arc<Bedienwelt>) {
     }
 }
 
-fn vollbild(stand: &Zustandsschnappschuss) -> String {
+/// Das Vollbild traegt den Buszustand mit.
+///
+/// Wer gerade verbindet, muss ihn sofort kennen: sonst zeigte ein frisch
+/// geladenes Panel waehrend einer Busstoerung eine Seite ohne jeden Hinweis,
+/// bis sich der Zustand zufaellig das naechste Mal aendert.
+fn vollbild(stand: &Zustandsschnappschuss, busstand: &Busstand) -> String {
     let werte: serde_json::Map<String, Value> = stand
         .alle()
         .map(|(id, wert)| (id.text().to_owned(), wert_als_json(Some(*wert))))
@@ -146,6 +171,7 @@ fn vollbild(stand: &Zustandsschnappschuss) -> String {
         "art": "vollbild",
         "stand": stand.stand(),
         "werte": werte,
+        "bus": crate::rest::busstand_als_json(busstand),
     })
     .to_string()
 }

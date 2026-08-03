@@ -13,11 +13,25 @@
  * werden nicht heimlich verworfen und auch nicht heimlich behalten.
  */
 
+import { melden } from "./meldung.js";
+
 const ERSTE_WARTEZEIT = 1000;
 const LAENGSTE_WARTEZEIT = 10000;
 
 /** Datenpunktname auf `true` | `false`. Fehlt ein Name, ist sein Wert `null`. */
 const werte = new Map();
+
+/**
+ * Was die Anlage ueber ihren Bus sagt. `null`, solange nichts gemeldet wurde.
+ *
+ * Das ist **nicht** dasselbe wie der Verbindungszustand dieses Browsers. Zwei
+ * verschiedene Stoerungen, zwei verschiedene Anzeigen:
+ *
+ * - Browser erreicht den Server nicht → die Seite weiss gar nichts mehr.
+ * - Server erreicht die Klemmen nicht → die Seite weiss genau, was los ist,
+ *   und kann es sagen.
+ */
+let bus = null;
 
 const horcher = new Set();
 
@@ -25,6 +39,7 @@ let steckdose = null;
 let offen = false;
 let wartezeit = ERSTE_WARTEZEIT;
 let nachlauf = null;
+let unlesbaresGemeldet = false;
 
 /**
  * Meldet sich bei jeder Aenderung von Werten oder Verbindungszustand.
@@ -35,8 +50,22 @@ export function beobachten(rueckruf) {
   return () => horcher.delete(rueckruf);
 }
 
-function melden() {
-  for (const rueckruf of horcher) rueckruf();
+/**
+ * Sagt allen Horchern Bescheid — und laesst sich von keinem aufhalten.
+ *
+ * Jeder Rueckruf steht fuer sich: wirft einer beim Zeichnen, bekommen die
+ * uebrigen ihre Nachricht trotzdem. Sonst haette ein Fehler in einer einzigen
+ * Kachel zur Folge, dass die ganze Seite auf altem Stand stehen bleibt — und
+ * zwar ohne dass man es ihr ansieht.
+ */
+function benachrichtigen() {
+  for (const rueckruf of horcher) {
+    try {
+      rueckruf();
+    } catch (fehler) {
+      console.error("Fehler beim Zeichnen nach einer Zustandsänderung:", fehler);
+    }
+  }
 }
 
 /**
@@ -55,10 +84,41 @@ export function verbunden() {
   return offen;
 }
 
+/**
+ * Der zuletzt gemeldete Buszustand, oder `null`.
+ *
+ * Ist die Verbindung zum Server fort, ist auch diese Auskunft veraltet — dann
+ * gilt sie nicht mehr, und die Oberflaeche zeigt sie nicht an.
+ */
+export function buszustand() {
+  return offen ? bus : null;
+}
+
 function uebernehmen(nachricht) {
+  // Der Buszustand faehrt sowohl im Vollbild als auch in einer eigenen
+  // Nachricht mit: beim Verbinden muss er sofort dastehen, spaeter aendert er
+  // sich unabhaengig von den Werten.
+  if (nachricht.bus) {
+    bus = nachricht.bus;
+  }
+
+  if (nachricht.art === "bus") {
+    offen = true;
+    benachrichtigen();
+    return;
+  }
+
   if (nachricht.art === "vollbild") {
     werte.clear();
+    // Ein Vollbild kann nur ueber eine offene Leitung kommen. Es gilt deshalb
+    // als Beweis, dass die Verbindung steht — unabhaengig davon, ob das
+    // "open"-Ereignis vorher durchgekommen ist. Bliebe der Zustand hier auf
+    // "getrennt" stehen, zeigte die Seite das Trennungsband, waehrend sie
+    // gerade frische Werte auspackt.
+    offen = true;
   } else if (nachricht.art !== "aenderung") {
+    // Eine Nachrichtenart, die dieser Stand nicht kennt, ist kein Fehler: der
+    // Server darf neue dazunehmen, ohne alte Browser abzuhaengen.
     return;
   }
 
@@ -69,7 +129,7 @@ function uebernehmen(nachricht) {
       werte.set(name, gemeldet);
     }
   }
-  melden();
+  benachrichtigen();
 }
 
 function verbinden() {
@@ -89,14 +149,32 @@ function verbinden() {
   steckdose.addEventListener("open", () => {
     offen = true;
     wartezeit = ERSTE_WARTEZEIT;
-    melden();
+    unlesbaresGemeldet = false;
+    benachrichtigen();
   });
 
+  // Eine einzelne kaputte Nachricht darf den Empfaenger nicht lahmlegen.
+  //
+  // Faellt er stumm aus, zeigt das Panel die zuletzt empfangenen Werte weiter
+  // — eingefroren, aber aussehend wie echte, und ohne Band, weil die Leitung
+  // ja steht. Das ist der gefaehrlichere Ausgang. Deshalb: verwerfen, melden,
+  // weiterhoeren.
   steckdose.addEventListener("message", (ereignis) => {
     try {
       uebernehmen(JSON.parse(ereignis.data));
     } catch (fehler) {
-      /* Unlesbare Nachricht: lieber verwerfen als einen falschen Wert zeigen. */
+      console.error("Unlesbare Nachricht von der Anlage verworfen:", fehler);
+      // Nur die erste je Verbindung in die Oberflaeche: ein dauerhaft
+      // kaputter Strom wuerde sonst den Meldungsstapel leerdruecken und
+      // gerade die Meldungen verdraengen, die den Grund nennen koennten.
+      if (!unlesbaresGemeldet) {
+        unlesbaresGemeldet = true;
+        melden(
+          "Eine Nachricht der Anlage war unlesbar und wurde verworfen. " +
+            "Die Verbindung läuft weiter; einzelne Werte können veraltet sein.",
+          "fehler"
+        );
+      }
     }
   });
 
@@ -104,7 +182,7 @@ function verbinden() {
   steckdose.addEventListener("close", () => {
     steckdose = null;
     offen = false;
-    melden();
+    benachrichtigen();
     spaeter();
   });
 }

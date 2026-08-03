@@ -122,6 +122,27 @@
   box-sizing: border-box;
 }
 
+/*
+  `hidden` muss verbergen — auch dort, wo eine Klasse `display` setzt.
+
+  Das ist keine Vorsichtsmassnahme, sondern die Behebung eines Fehlers aus dem
+  Betrieb: Das Band "Keine Verbindung zur Anlage" stand dauerhaft da, obwohl
+  der WebSocket lief. Grund war nicht das Aufraeumen im Skript — das setzt
+  `hidden` richtig —, sondern die Kaskade. Die Regel `[hidden] { display: none }`
+  kommt aus dem Browser-Stilblatt, und **jede** Regel aus unserem Stilblatt
+  schlaegt sie, ganz gleich wie spezifisch sie ist. `.band { display: block }`
+  hat das Band also von der ersten Darstellung an sichtbar gemacht, und
+  `hidden = true` blieb wirkungslos.
+
+  Deshalb `!important`: nur so gewinnt die Regel gegen ein `display` aus einer
+  Klasse desselben Stilblatts. Sonst muesste jede Klasse, die je zusammen mit
+  `hidden` auftritt, ihre eigene Ausnahme mitbringen — und die naechste
+  vergessene waere derselbe Fehler noch einmal.
+*/
+[hidden] {
+  display: none !important;
+}
+
 html {
   /* Feste Grundgroesse: die Oberflaeche haengt an einem bekannten Panel. */
   font-size: var(--schrift);

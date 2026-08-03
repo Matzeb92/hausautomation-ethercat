@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img"
+  aria-label="Zuhause">
+  <!--
+    Das Sinnbild im Browsertab. Ohne diese Datei fragt jeder Browser nach
+    /favicon.ico und bekommt eine 404 — sichtbar in jedem Zugriffsprotokoll und
+    in den Entwicklerwerkzeugen.
+
+    Zwei Dinge sind hier anders als bei den Sinnbildern in index.html:
+
+    - Feste Farbwerte statt `currentColor` und keine Variablen: das Sinnbild
+      steht ausserhalb der Seite und erbt von ihr nichts. Die Werte sind die
+      sRGB-Entsprechungen der Palette aus `docs/gestaltung.md` — Flaeche,
+      gedaempfter Text, Licht-Bernstein. Aendert sich die Palette, gehoert
+      diese Datei nachgezogen; sie kann es nicht von selbst.
+    - Bernstein gehoert dem Licht. Das erleuchtete Fenster traegt es: bei
+      16 px ist es das Einzige, was ueberhaupt noch zu erkennen ist, und es
+      sagt genau das Richtige — hier wird Licht geschaltet.
+  -->
+  <rect width="32" height="32" rx="7" fill="#0f141a" />
+  <path d="M16 5.5 4.5 15.2h3V26h17V15.2h3Zm0 3.9 6 5.1V23h-12v-8.5Z"
+    fill="#89949e" />
+  <rect x="13" y="16" width="6" height="7" rx="1" fill="#e89629" />
+</svg>

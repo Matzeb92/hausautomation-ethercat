@@ -7,8 +7,9 @@
 
 use std::error::Error;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwapOption;
 
@@ -151,6 +152,159 @@ impl Scanauftrag {
     pub fn stand(&self) -> u64 {
         self.stand.load(Ordering::SeqCst)
     }
+}
+
+/// Was die Bedien-Welt ueber den Zustand des Busses erfaehrt. Eine Abschrift,
+/// kein Blick in die laufende Aufsicht.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Busstand {
+    pub gestoert: bool,
+    /// Unix-Sekunden, seit wann. `None`, solange der Bus laeuft.
+    pub gestoert_seit: Option<i64>,
+    /// Fehlgeschlagene Takte in ununterbrochener Folge. Geht mit dem ersten
+    /// gelungenen Takt auf null zurueck.
+    pub fehlschlaege_in_folge: u32,
+    /// Alle fehlgeschlagenen Takte seit dem Start — auch die tolerierten.
+    /// Steigt diese Zahl im Betrieb stetig, ist die Verkabelung zu pruefen,
+    /// lange bevor daraus eine Stoerung wird.
+    pub fehlschlaege_gesamt: u64,
+    /// Wiederherstellungsversuche der **laufenden** Stoerung.
+    pub versuche: u32,
+    /// Woran es zuletzt gescheitert ist.
+    pub letzter_grund: Option<QuellenFehler>,
+    /// Schreibversuche auf Kanaele, die die Quelle nicht kennt. Kein Bus-, ein
+    /// Zuordnungsfehler: die Konfiguration passt nicht zu dem, was am Bus
+    /// haengt. Der Takt ueberspringt solche Kanaele — sichtbar bleiben muss es
+    /// trotzdem.
+    pub zuordnungsfehler: u64,
+    pub erster_zuordnungsfehler: Option<QuellenFehler>,
+}
+
+/// Der geteilte Blick auf die Gesundheit des Busses.
+///
+/// # Warum das hier steht und nicht in `ha-laufzeit`
+///
+/// Geschrieben wird aus der Echtzeit-Welt, gelesen aus der Bedien-Welt —
+/// dieselbe Lage wie beim [`Betriebszaehler`](crate::verteilung::Betriebszaehler),
+/// und dieselbe Loesung: Atomare Felder, kein Schloss. Der Zyklus darf beim
+/// Melden einer Stoerung auf niemanden warten. Und `ha-api` braucht den Stand,
+/// darf `ha-laufzeit` nach den Abhaengigkeitsregeln aber nicht kennen.
+///
+/// Das ist etwas anderes als [`Quellenzustand`]: den kennt nur die Quelle
+/// selbst, und die gehoert dem Buszyklus. Die Bedien-Welt kann sie gar nicht
+/// fragen — sie liest hier.
+#[derive(Debug, Default)]
+pub struct Busaufsicht {
+    gestoert: AtomicBool,
+    gestoert_seit: AtomicI64,
+    fehlschlaege_in_folge: AtomicU64,
+    fehlschlaege_gesamt: AtomicU64,
+    versuche: AtomicU64,
+    letzter_grund: ArcSwapOption<QuellenFehler>,
+    zuordnungsfehler: AtomicU64,
+    erster_zuordnungsfehler: ArcSwapOption<QuellenFehler>,
+}
+
+impl Busaufsicht {
+    pub fn neu() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Echtzeit-Welt: der Takt hat den Bus erreicht.
+    pub fn takt_gelungen(&self) {
+        self.fehlschlaege_in_folge.store(0, Ordering::Relaxed);
+    }
+
+    /// Echtzeit-Welt: der Takt hat den Bus nicht erreicht. Liefert die Laenge
+    /// der laufenden Serie.
+    ///
+    /// Zaehlt nur — ob daraus eine Stoerung wird, entscheidet die Laufzeit
+    /// anhand ihrer Toleranz.
+    pub fn takt_misslungen(&self, grund: &QuellenFehler) -> u32 {
+        self.fehlschlaege_gesamt.fetch_add(1, Ordering::Relaxed);
+        self.letzter_grund.store(Some(Arc::new(grund.clone())));
+        let serie = self
+            .fehlschlaege_in_folge
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        u32::try_from(serie).unwrap_or(u32::MAX)
+    }
+
+    /// Echtzeit-Welt: auf einen Kanal, den die Quelle nicht kennt, liess sich
+    /// nicht schreiben.
+    ///
+    /// Zaehlt nur — und merkt sich den Grund allein beim **ersten** Mal. Der
+    /// Fall tritt in jedem Takt erneut auf, solange die Zuordnung nicht zum Bus
+    /// passt; jedes Mal einen Grund abzulegen hiesse, im Takt zu allokieren.
+    pub fn zuordnungsfehler(&self, grund: &QuellenFehler) {
+        if self.zuordnungsfehler.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.erster_zuordnungsfehler
+                .store(Some(Arc::new(grund.clone())));
+        }
+    }
+
+    /// Echtzeit-Welt: die Toleranz ist aufgebraucht, der Bus gilt als gestoert.
+    ///
+    /// Die Uhrzeit wird genau hier gelesen — einmal je Stoerung, nicht im Takt.
+    /// Ohne sie koennte die Oberflaeche nicht sagen, seit wann etwas nicht
+    /// stimmt, und genau das ist die erste Frage vor dem Schaltschrank.
+    pub fn stoerung_erklaert(&self, grund: &QuellenFehler) {
+        self.letzter_grund.store(Some(Arc::new(grund.clone())));
+        self.versuche.store(0, Ordering::Relaxed);
+        self.gestoert_seit.store(unix_sekunden(), Ordering::Relaxed);
+        self.gestoert.store(true, Ordering::SeqCst);
+    }
+
+    /// Echtzeit-Welt: ein Wiederherstellungsversuch ist gescheitert.
+    pub fn versuch_gescheitert(&self, grund: &QuellenFehler) {
+        self.versuche.fetch_add(1, Ordering::Relaxed);
+        self.letzter_grund.store(Some(Arc::new(grund.clone())));
+    }
+
+    /// Echtzeit-Welt: der Bus ist zurueck.
+    ///
+    /// Der letzte Grund bleibt stehen. Nach einer ueberstandenen Stoerung ist
+    /// er die einzige Spur, die davon bleibt — geloescht waere sie genau dann
+    /// fort, wenn jemand nachsieht, warum das Licht kurz aus war.
+    pub fn wiederhergestellt(&self) {
+        self.versuche.fetch_add(1, Ordering::Relaxed);
+        self.fehlschlaege_in_folge.store(0, Ordering::Relaxed);
+        self.gestoert_seit.store(0, Ordering::Relaxed);
+        self.gestoert.store(false, Ordering::SeqCst);
+    }
+
+    /// Gilt der Bus als gestoert? Im Takt gelesen.
+    pub fn gestoert(&self) -> bool {
+        self.gestoert.load(Ordering::SeqCst)
+    }
+
+    /// Abschrift fuer die Bedien-Welt.
+    pub fn stand(&self) -> Busstand {
+        let seit = self.gestoert_seit.load(Ordering::Relaxed);
+        Busstand {
+            gestoert: self.gestoert(),
+            gestoert_seit: (seit != 0).then_some(seit),
+            fehlschlaege_in_folge: u32::try_from(
+                self.fehlschlaege_in_folge.load(Ordering::Relaxed),
+            )
+            .unwrap_or(u32::MAX),
+            fehlschlaege_gesamt: self.fehlschlaege_gesamt.load(Ordering::Relaxed),
+            versuche: u32::try_from(self.versuche.load(Ordering::Relaxed)).unwrap_or(u32::MAX),
+            letzter_grund: self.letzter_grund.load_full().map(|grund| (*grund).clone()),
+            zuordnungsfehler: self.zuordnungsfehler.load(Ordering::Relaxed),
+            erster_zuordnungsfehler: self
+                .erster_zuordnungsfehler
+                .load_full()
+                .map(|grund| (*grund).clone()),
+        }
+    }
+}
+
+fn unix_sekunden() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dauer| i64::try_from(dauer.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -135,6 +135,22 @@
   border-bottom: var(--rand) solid var(--stoerung);
 }
 
+/*
+  Der Bus antwortet nicht. Absichtlich anders als das Verbindungsband darueber:
+  die beiden Stoerungen duerfen nicht wie dieselbe aussehen. Das
+  Verbindungsband traegt seinen Strich unten, dieses eine Kante links — so wie
+  die Warnung auf der Konfigurationsseite, mit der es fachlich verwandt ist.
+
+  Kein Rot: das bleibt nach `docs/gestaltung.md` der Diagnoseansicht
+  vorbehalten.
+*/
+.band-gestoert {
+  background: var(--aus-grund);
+  color: var(--text);
+  border-left: 4px solid var(--stoerung);
+  border-bottom: 1px solid var(--flaeche-rand);
+}
+
 .band-fehler {
   border-bottom: var(--rand) solid var(--stoerung);
   color: var(--text);

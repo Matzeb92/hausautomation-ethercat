@@ -10,7 +10,7 @@ import * as befehle from "./befehle.js";
 import * as konfiguration from "./konfiguration.js";
 import { melden } from "./meldung.js";
 import * as thema from "./thema.js";
-import { beobachten, starten, verbunden } from "./verbindung.js";
+import { beobachten, buszustand, starten, verbunden } from "./verbindung.js";
 
 const ANSICHTEN = ["bedienung", "konfiguration"];
 
@@ -72,8 +72,53 @@ function verbindungAnzeigen() {
   document.getElementById("verbindungsband").hidden = offen || imAnlauf;
 }
 
+const UHRZEIT = new Intl.DateTimeFormat("de-DE", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/**
+ * Zeigt an, dass die Steuerung ihre Klemmen nicht erreicht.
+ *
+ * Ein eigener Zustand, klar getrennt vom Verbindungsband darueber: dort geht
+ * es um diesen Browser, hier um die Anlage. Der Text sagt drei Dinge, weil
+ * genau die drei vor dem Schaltschrank gefragt werden — seit wann, was
+ * versucht wird, woran es liegt.
+ *
+ * Die Bedienelemente bleiben **bedienbar**. Anders als bei einem
+ * Verbindungsabriss weiss die Anlage hier von jedem Befehl: er steht im
+ * Sollzustand und wird ausgefuehrt, sobald der Bus antwortet. Das gehoert
+ * dazugesagt, sonst drueckt man ratlos ein zweites Mal.
+ */
+function busAnzeigen() {
+  const band = document.getElementById("busband");
+  const zustand = buszustand();
+
+  if (!zustand || !zustand.gestoert) {
+    band.hidden = true;
+    return;
+  }
+
+  const seit = zustand.seit
+    ? ` seit ${UHRZEIT.format(new Date(zustand.seit * 1000))}`
+    : "";
+  const versuche =
+    zustand.versuche > 0
+      ? ` ${zustand.versuche} Versuche, die Verbindung wiederherzustellen.`
+      : " Die Wiederherstellung läuft.";
+  const grund = zustand.letzter_grund ? ` Zuletzt: ${zustand.letzter_grund}.` : "";
+
+  band.textContent =
+    `Die Anlage erreicht ihre Klemmen nicht${seit}.${versuche}${grund}` +
+    " Die Gerätezustände sind unbekannt. Schaltbefehle werden angenommen und" +
+    " ausgeführt, sobald der Bus wieder antwortet.";
+  band.hidden = false;
+}
+
 function zeichnen() {
   verbindungAnzeigen();
+  busAnzeigen();
   bedienung.zeichnen();
   konfiguration.zeichnen();
 }

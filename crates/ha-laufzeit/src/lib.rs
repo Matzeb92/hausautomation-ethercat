@@ -17,11 +17,47 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ha_kern::befehl::Empfaenger;
-use ha_kern::quelle::{Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::{Zuordnung, Zuordnungsposteingang};
 use ha_kern::zustandsabbild::Zustandsabbild;
 use ha_sicherheit::{Sicherheitsfehler, Sicherheitsschicht};
+
+/// Wann ein Bus als gestoert gilt und wie oft versucht wird, ihn zurueckzuholen.
+///
+/// # Warum die Toleranz so niedrig ist
+///
+/// Fuenf Takte sind bei 5 ms Takt rund 25 Millisekunden. Der Klemmen-Watchdog
+/// greift nach etwa 100 ms — die Stoerung ist also erklaert, lange bevor im
+/// Haus die Relais abfallen. Ein einzelner verlorener Rahmen ist auf einem
+/// realen Bus normal und laeuft durch, gezaehlt wird er trotzdem.
+///
+/// # Warum der erste Versuch so frueh kommt
+///
+/// Waehrend der Stoerung ruht der Buskontakt vollstaendig. War der Aussetzer
+/// nur ein Schluckauf und der Bus eigentlich in Ordnung, sorgt genau dieses
+/// Ruhen dafuer, dass die Watchdogs zuschlagen und im ganzen Haus die
+/// Ausgaenge abfallen. Ein zu frueher Versuch kostet ein paar fehlgeschlagene
+/// Rahmen, ein zu spaeter das Licht im ganzen Haus. Deshalb 200 ms, und erst
+/// danach wachsende Abstaende bis 30 Sekunden — fuer den Fall, dass jemand
+/// ueber Stunden am Schaltschrank arbeitet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busregeln {
+    /// Fehlgeschlagene Takte in Folge, die hingenommen werden.
+    pub toleranz: u32,
+    pub erste_wartezeit: Duration,
+    pub laengste_wartezeit: Duration,
+}
+
+impl Default for Busregeln {
+    fn default() -> Self {
+        Self {
+            toleranz: 5,
+            erste_wartezeit: Duration::from_millis(200),
+            laengste_wartezeit: Duration::from_secs(30),
+        }
+    }
+}
 
 /// Ein Buszyklus mit allem, was er dafuer besitzt.
 ///
@@ -38,11 +74,17 @@ pub struct Zyklus {
     veroeffentlicher: Veroeffentlicher,
     zaehler: Arc<Betriebszaehler>,
     scanauftrag: Arc<Scanauftrag>,
+    aufsicht: Arc<Busaufsicht>,
+    regeln: Busregeln,
+    /// Wann der naechste Wiederherstellungsversuch faellig ist. `None` heisst:
+    /// keiner geplant, weil der Bus laeuft.
+    naechster_versuch: Option<Instant>,
+    wartezeit: Duration,
 }
 
 /// Alles, was der Zyklus zum Laufen braucht.
 ///
-/// Als eigener Typ, weil `Zyklus::neu` sonst acht Stellungen haette und beim
+/// Als eigener Typ, weil `Zyklus::neu` sonst zehn Stellungen haette und beim
 /// Verdrahten niemand mehr saehe, was wohin geht.
 pub struct Ausstattung {
     pub quelle: Box<dyn Quelle>,
@@ -54,6 +96,8 @@ pub struct Ausstattung {
     pub veroeffentlicher: Veroeffentlicher,
     pub zaehler: Arc<Betriebszaehler>,
     pub scanauftrag: Arc<Scanauftrag>,
+    pub aufsicht: Arc<Busaufsicht>,
+    pub regeln: Busregeln,
 }
 
 impl Zyklus {
@@ -68,6 +112,10 @@ impl Zyklus {
             veroeffentlicher: ausstattung.veroeffentlicher,
             zaehler: ausstattung.zaehler,
             scanauftrag: ausstattung.scanauftrag,
+            aufsicht: ausstattung.aufsicht,
+            wartezeit: ausstattung.regeln.erste_wartezeit,
+            regeln: ausstattung.regeln,
+            naechster_versuch: None,
         }
     }
 
@@ -93,6 +141,15 @@ impl Zyklus {
     /// Schritt 6 ist der einzige Griff nach aussen, und er ist ein atomarer
     /// Zeigertausch. Wie lange die Bedien-Welt mit dem Stand danach beschaeftigt
     /// ist, geht den Zyklus nichts an — siehe `ha_kern::verteilung`.
+    ///
+    /// # Was ein Busfehler **nicht** mehr tut
+    ///
+    /// Er beendet die Schleife nicht. Ein verlorener Rahmen ist auf einem
+    /// realen Bus ein normales Ereignis; frueher endete daran der ganze
+    /// Prozess, und mit ihm fiel im Haus jedes Relais. Fehlgeschlagene Takte
+    /// werden gezaehlt, und erst eine Serie erklaert den Bus fuer gestoert
+    /// (siehe [`Busregeln`]). Hochgereicht wird nur noch, was kein Busfehler
+    /// ist — dafuer gilt weiter: beide Welten gehen gemeinsam.
     pub fn schritt(&mut self) -> Result<(), LaufzeitFehler> {
         if let Some(neue) = self.zuordnungspost.abholen() {
             // Die Sicherheitsschicht wirft weg, was es nicht mehr gibt:
@@ -105,26 +162,127 @@ impl Zyklus {
             self.zuordnung = neue;
         }
 
+        // Befehle werden auch bei gestoertem Bus angenommen. Sie stehen dann im
+        // Sollzustand und gelten, sobald der Bus wieder antwortet — wer im
+        // Dunkeln auf den Lichtschalter drueckt, hat das gemeint und soll es
+        // nicht ein zweites Mal tun muessen.
         while let Some(befehl) = self.befehle.abholen() {
             self.sicherheit.anwenden(befehl)?;
         }
 
-        for (id, eintrag) in self.zuordnung.ausgaenge() {
-            self.quelle
-                .schreiben(&eintrag.adresse, self.sicherheit.sollwert(id))?;
+        if self.aufsicht.gestoert() {
+            // Kein Buskontakt, solange die Stoerung anliegt: jeder Versuch
+            // liefe in die Zeitgrenze des Adapters und fraesse den Takt auf.
+            // Die Rueckkehr wird ueber `wiederherstellung_erledigen` bemerkt,
+            // nicht ueber einen weiterhin scheiternden Takt. Der Takt selbst
+            // laeuft vollstaendig weiter — Befehle oben, Zaehler hier.
+            self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
+            self.zaehler.takt_gezaehlt();
+            return Ok(());
         }
 
-        self.quelle.zyklus()?;
+        for (id, eintrag) in self.zuordnung.ausgaenge() {
+            // Ein Kanal, den die Quelle nicht kennt, ist ein Zuordnungsfehler
+            // und kein Busfehler: `schreiben` fasst nur den lokalen Puffer an.
+            // Er darf deshalb weder die Stoerungszaehlung anstossen noch die
+            // uebrigen Ausgaenge mitreissen — sonst legte eine einzige falsche
+            // Adresse das ganze Haus stumm.
+            if let Err(fehler) = self
+                .quelle
+                .schreiben(&eintrag.adresse, self.sicherheit.sollwert(id))
+            {
+                self.aufsicht.zuordnungsfehler(&fehler);
+            }
+        }
 
-        for (id, eintrag) in self.zuordnung.alle() {
-            if let Some(wert) = self.quelle.lesen(&eintrag.adresse) {
-                self.sicherheit.rueckmeldung(&mut self.abbild, id, wert);
+        match self.quelle.zyklus() {
+            Ok(()) => {
+                self.aufsicht.takt_gelungen();
+                for (id, eintrag) in self.zuordnung.alle() {
+                    if let Some(wert) = self.quelle.lesen(&eintrag.adresse) {
+                        self.sicherheit.rueckmeldung(&mut self.abbild, id, wert);
+                    }
+                }
+            }
+            Err(fehler) => {
+                // Nichts einlesen: was im Abbild der Quelle steht, ist der
+                // Stand von vor dem Fehlschlag. Ihn zu uebernehmen hiesse,
+                // einen alten Wert als frischen auszugeben.
+                if self.aufsicht.takt_misslungen(&fehler) >= self.regeln.toleranz {
+                    self.aufsicht.stoerung_erklaert(&fehler);
+                    self.sicherheit.bus_gestoert(&mut self.abbild);
+                }
             }
         }
 
         self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
         self.zaehler.takt_gezaehlt();
         Ok(())
+    }
+
+    /// Holt den Bus zurueck, wenn die Wartezeit abgelaufen ist.
+    ///
+    /// Laeuft **zwischen** zwei Takten, aus demselben Grund wie der Scan. Die
+    /// Gegenwart kommt als Argument herein und wird nicht hier gemessen: so
+    /// laesst sich der wachsende Abstand pruefen, ohne ihn abzuwarten.
+    ///
+    /// # Die Leiter
+    ///
+    /// **Der erste Versuch ist ein einzelner Buszyklus, kein Scan.** Gelingt
+    /// er, ist der Bus zurueck — ohne INIT, ohne OP-Uebergang, ohne dass
+    /// irgendwo das Licht ausgeht. Das ist der haeufige Fall: ein Schluckauf
+    /// auf der Leitung, die Klemmen stehen unveraendert da.
+    ///
+    /// Er traegt zugleich die Pruefung aus dem Auftrag mit: ein Zyklus gelingt
+    /// nur, wenn der Arbeitszaehler stimmt, also nur, wenn dieselben Geraete an
+    /// denselben Positionen antworten. Ist umgebaut worden, scheitert er, und
+    /// der Weg fuehrt zwangslaeufig ueber den vollen Scan.
+    ///
+    /// **Ab dem zweiten Versuch der volle Scan.** Er fuehrt den Strang durch
+    /// INIT zurueck nach OP und liefert, was jetzt wirklich am Bus haengt. Die
+    /// Funde gehen ueber den Scanauftrag an die Bedien-Welt, die sie gegen die
+    /// Konfiguration haelt — derselbe Abgleich wie beim Start. Uebernommen wird
+    /// nichts stillschweigend.
+    fn wiederherstellung_erledigen(&mut self, jetzt: Instant) {
+        if !self.aufsicht.gestoert() {
+            self.naechster_versuch = None;
+            self.wartezeit = self.regeln.erste_wartezeit;
+            return;
+        }
+
+        let faellig = *self
+            .naechster_versuch
+            .get_or_insert(jetzt + self.regeln.erste_wartezeit);
+        if jetzt < faellig {
+            return;
+        }
+
+        let erster = self.aufsicht.stand().versuche == 0;
+        let ergebnis = if erster {
+            self.quelle.zyklus().map(|()| None)
+        } else {
+            self.quelle.scannen().map(Some)
+        };
+
+        match ergebnis {
+            Ok(funde) => {
+                if let Some(funde) = funde {
+                    // Die Bedien-Welt gleicht ab und schickt die Zuordnung
+                    // zurueck. Der Zyklus entscheidet nicht, was eine
+                    // veraenderte Bestueckung bedeutet — er meldet sie.
+                    self.scanauftrag.ergebnis_melden(funde, None);
+                    self.zaehler.scan_gezaehlt();
+                }
+                self.aufsicht.wiederhergestellt();
+                self.naechster_versuch = None;
+                self.wartezeit = self.regeln.erste_wartezeit;
+            }
+            Err(fehler) => {
+                self.aufsicht.versuch_gescheitert(&fehler);
+                self.naechster_versuch = Some(jetzt + self.wartezeit);
+                self.wartezeit = (self.wartezeit * 2).min(self.regeln.laengste_wartezeit);
+            }
+        }
     }
 
     /// Fuehrt einen angeforderten Bus-Scan aus, falls einer ansteht.
@@ -158,17 +316,11 @@ impl Zyklus {
     /// verlorene Takt gezaehlt und auf die Gegenwart aufgesetzt, statt
     /// aufzuholen — nachgeholte Takte im Eiltempo helfen niemandem.
     ///
-    /// Bricht beim ersten Fehler ab — der Aufrufer entscheidet, ob das Haus in
-    /// den Watchdog laufen soll oder ob neu verbunden wird.
-    ///
-    /// # Bekannte Luecke: Rahmenverlust
-    ///
-    /// Dass **jeder** Fehler sofort abbricht, ist fuer den Dauerbetrieb zu
-    /// scharf. Ein einzelner verlorener EtherCAT-Rahmen ist auf einem realen
-    /// Bus ein normales Ereignis und darf nicht das ganze Haus dunkel machen.
-    /// Was fehlt — Toleranz, definiertes Verhalten beim Aufgeben, Tests —
-    /// steht in `docs/phasen.md`, Abschnitt "Bekannte Luecken". Eigener
-    /// Auftrag, faellig vor der ersten echten Inbetriebnahme.
+    /// **Ein Busfehler beendet die Schleife nicht.** Ein verlorener Rahmen ist
+    /// auf einem realen Bus normal; er wird toleriert, gezaehlt und fuehrt
+    /// nach einer Serie zur Stoerung mit selbsttaetiger Wiederherstellung.
+    /// Abgebrochen wird nur bei einem Fehler, der kein Busfehler ist — dann
+    /// gilt weiter, dass beide Welten gemeinsam enden.
     pub fn laufen(
         &mut self,
         takt: Duration,
@@ -185,15 +337,25 @@ impl Zyklus {
             self.scan_erledigen();
 
             let beginn = Instant::now();
+
+            // Ebenfalls zwischen zwei Takten: ein Wiederherstellungsversuch
+            // dauert. Der erste ist ein einzelner Zyklus und damit kurz, ab dem
+            // zweiten steht ein Scan an — beide haben im Takt nichts zu suchen.
+            let vorher_gestoert = self.aufsicht.gestoert();
+            self.wiederherstellung_erledigen(beginn);
+            if vorher_gestoert {
+                // Waehrend einer Stoerung ist der gemessene Abstand
+                // zwangslaeufig gross. Er gehoert nicht in die Taktluecke —
+                // sonst mischte die Diagnosezahl zwei ganz verschiedene Dinge.
+                vorheriger_beginn = None;
+            }
+
             if let Some(vorher) = vorheriger_beginn {
                 self.zaehler
                     .taktluecke_gemeldet(beginn.duration_since(vorher));
             }
             vorheriger_beginn = Some(beginn);
 
-            // Hier bricht die Schleife beim ersten Fehler ab. Fuer einen
-            // verlorenen Rahmen ist das die falsche Antwort — siehe die
-            // bekannte Luecke oben und in docs/phasen.md.
             self.schritt()?;
 
             naechster += takt;
@@ -223,6 +385,11 @@ impl Zyklus {
     /// Lesender Blick auf die Zuordnung.
     pub fn zuordnung(&self) -> &Zuordnung {
         &self.zuordnung
+    }
+
+    /// Gilt der Bus gerade als gestoert?
+    pub fn bus_gestoert(&self) -> bool {
+        self.aufsicht.gestoert()
     }
 
     /// Gelaufene Takte seit dem Start.
@@ -289,19 +456,58 @@ mod tests {
     use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
     use ha_kern::zuordnung::{zuordnungspost, Eintrag, Zuordnung, Zuordnungsgeber};
     use ha_kern::zustandsabbild::kern_starten;
+    use std::sync::atomic::AtomicU32;
 
     const AUSGANG: &str = "test.a1";
     const ANDERER_AUSGANG: &str = "test.a2";
     const EINGANG: &str = "test.e1";
+
+    /// Der Bus, wie ihn der Test von aussen bedient.
+    ///
+    /// Geteilt mit der Attrappe, die im Zyklus steckt: der Test kann den
+    /// Stecker ziehen, waehrend der Zyklus laeuft.
+    #[derive(Debug, Default, Clone)]
+    struct Busmodell {
+        ausgefallen: Arc<AtomicBool>,
+        /// Umgebaut: der Zyklus scheitert, bis einmal gescannt wurde — so
+        /// verhaelt sich ein Strang, dessen Arbeitszaehler nicht mehr stimmt.
+        umgebaut: Arc<AtomicBool>,
+        scans: Arc<AtomicU32>,
+    }
+
+    impl Busmodell {
+        fn ausfallen(&self) {
+            self.ausgefallen.store(true, Ordering::SeqCst);
+        }
+
+        fn zurueckkehren(&self) {
+            self.ausgefallen.store(false, Ordering::SeqCst);
+        }
+
+        fn zurueckkehren_umgebaut(&self) {
+            self.umgebaut.store(true, Ordering::SeqCst);
+            self.ausgefallen.store(false, Ordering::SeqCst);
+        }
+
+        fn scans(&self) -> u32 {
+            self.scans.load(Ordering::SeqCst)
+        }
+    }
 
     /// Attrappe an der Stelle des Busses — zeigt, dass der Zyklus ohne
     /// Hardware und ohne `ha-quellen` testbar ist. Sie merkt sich, was
     /// geschrieben wurde, und meldet es zurueck.
     #[derive(Default)]
     struct AttrappenQuelle {
-        zyklen: u64,
+        bus: Busmodell,
         geschrieben: BTreeMap<Kanaladresse, Wert>,
         eingaenge: BTreeMap<Kanaladresse, Wert>,
+    }
+
+    impl AttrappenQuelle {
+        fn ausgefallen(&self) -> bool {
+            self.bus.ausgefallen.load(Ordering::SeqCst)
+        }
     }
 
     impl Quelle for AttrappenQuelle {
@@ -314,6 +520,12 @@ mod tests {
         }
 
         fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler> {
+            self.bus.scans.fetch_add(1, Ordering::SeqCst);
+            if self.ausgefallen() {
+                return Err(QuellenFehler::Zyklus(String::from("kein Gerät antwortet")));
+            }
+            self.bus.umgebaut.store(false, Ordering::SeqCst);
+
             Ok(vec![Kanalfund {
                 adresse: Kanaladresse::neu(AUSGANG),
                 richtung: Leserichtung::Ausgang,
@@ -340,7 +552,14 @@ mod tests {
         }
 
         fn zyklus(&mut self) -> Result<(), QuellenFehler> {
-            self.zyklen = self.zyklen.saturating_add(1);
+            if self.ausgefallen() {
+                return Err(QuellenFehler::Zyklus(String::from("kein Gerät antwortet")));
+            }
+            if self.bus.umgebaut.load(Ordering::SeqCst) {
+                return Err(QuellenFehler::Zyklus(String::from(
+                    "Arbeitszähler stimmt nicht",
+                )));
+            }
             Ok(())
         }
     }
@@ -373,10 +592,31 @@ mod tests {
         quelle: AttrappenQuelle,
         zuordnung: Zuordnung,
     ) -> (Zyklus, Absender, Arc<Zustandsverteiler>, Zuordnungsgeber) {
+        let (zyklus, absender, verteiler, geber, _aufsicht, _scan) =
+            zyklus_bauen_ausfuehrlich(quelle, zuordnung, Busregeln::default());
+        (zyklus, absender, verteiler, geber)
+    }
+
+    /// Wie oben, aber mit Zugriff auf Busaufsicht und Scanauftrag — beides
+    /// braucht nur, wer Stoerungen prueft.
+    fn zyklus_bauen_ausfuehrlich(
+        quelle: AttrappenQuelle,
+        zuordnung: Zuordnung,
+        regeln: Busregeln,
+    ) -> (
+        Zyklus,
+        Absender,
+        Arc<Zustandsverteiler>,
+        Zuordnungsgeber,
+        Arc<Busaufsicht>,
+        Arc<Scanauftrag>,
+    ) {
         let (abbild, recht) = kern_starten();
         let (absender, empfaenger) = befehlsqueue();
         let (verteiler, veroeffentlicher) = verteilung_starten();
         let (geber, posteingang) = zuordnungspost();
+        let aufsicht = Busaufsicht::neu();
+        let scanauftrag = Scanauftrag::neu();
 
         let zyklus = Zyklus::neu(Ausstattung {
             quelle: Box::new(quelle),
@@ -387,16 +627,28 @@ mod tests {
             zuordnungspost: posteingang,
             veroeffentlicher,
             zaehler: Arc::new(Betriebszaehler::default()),
-            scanauftrag: Scanauftrag::neu(),
+            scanauftrag: Arc::clone(&scanauftrag),
+            aufsicht: Arc::clone(&aufsicht),
+            regeln,
         });
 
-        (zyklus, absender, verteiler, geber)
+        (zyklus, absender, verteiler, geber, aufsicht, scanauftrag)
     }
 
     fn zyklus_bauen() -> (Zyklus, Absender) {
         let (zyklus, absender, _verteiler, _geber) =
             zyklus_bauen_mit(AttrappenQuelle::default(), zuordnung_bauen());
         (zyklus, absender)
+    }
+
+    /// Regeln fuer Tests: dieselbe Toleranz wie im Betrieb, aber ohne
+    /// Wartezeit. Ein Test soll die Leiter pruefen, nicht sie abwarten.
+    fn regeln_ohne_warten() -> Busregeln {
+        Busregeln {
+            erste_wartezeit: Duration::ZERO,
+            laengste_wartezeit: Duration::ZERO,
+            ..Busregeln::default()
+        }
     }
 
     #[test]
@@ -560,5 +812,238 @@ mod tests {
             zyklus.laufen(Duration::from_millis(5), &weiterlaufen),
             Ok(())
         );
+    }
+
+    /// Der Busausfall und was danach kommt.
+    ///
+    /// Der Fall aus dem Betrieb: die Anlage wurde kurz stromlos gemacht, der
+    /// Zyklus starb, und mit ihm der ganze Prozess. Im Haus fiel damit jedes
+    /// Relais — nicht wegen des Stromausfalls, sondern weil danach niemand
+    /// mehr da war, der die Klemmen bedient.
+    mod busstoerung {
+        use super::*;
+
+        /// Baut einen gestoerten Zyklus: Toleranz aufgebraucht, Bus fort.
+        fn gestoerte_anlage() -> (
+            Zyklus,
+            Absender,
+            Arc<Busaufsicht>,
+            Busmodell,
+            Arc<Scanauftrag>,
+        ) {
+            let quelle = AttrappenQuelle::default();
+            let bus = quelle.bus.clone();
+            let (mut zyklus, absender, _verteiler, _geber, aufsicht, scanauftrag) =
+                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+
+            bus.ausfallen();
+            for _ in 0..Busregeln::default().toleranz {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+            assert!(aufsicht.gestoert(), "die Stoerung wurde nicht erklaert");
+
+            (zyklus, absender, aufsicht, bus, scanauftrag)
+        }
+
+        /// Einzelne verlorene Rahmen sind auf einem realen Bus normal. Sie
+        /// werden gezaehlt und laufen durch — vier von fuenf toleriert.
+        #[test]
+        fn einzelne_fehlschlaege_werden_hingenommen() {
+            let quelle = AttrappenQuelle::default();
+            let bus = quelle.bus.clone();
+            let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+
+            bus.ausfallen();
+            for _ in 0..Busregeln::default().toleranz - 1 {
+                assert_eq!(zyklus.schritt(), Ok(()));
+                assert!(!aufsicht.gestoert());
+            }
+
+            // Ein gelungener Takt setzt die Serie zurueck: die Toleranz gilt
+            // fuer Fehlschlaege **in Folge**, nicht fuer die Gesamtzahl.
+            bus.zurueckkehren();
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(aufsicht.stand().fehlschlaege_in_folge, 0);
+            assert_eq!(aufsicht.stand().fehlschlaege_gesamt, 4);
+            assert!(!aufsicht.gestoert());
+        }
+
+        /// Die Kernzusage: der Zyklus stirbt nicht mehr an einem Busfehler.
+        #[test]
+        fn eine_serie_erklaert_die_stoerung_ohne_die_schleife_zu_beenden() {
+            let (_zyklus, _absender, aufsicht, _bus, _scan) = gestoerte_anlage();
+
+            let stand = aufsicht.stand();
+            assert!(stand.gestoert);
+            assert!(stand.gestoert_seit.is_some(), "seit wann fehlt");
+            assert!(stand.letzter_grund.is_some(), "der Grund fehlt");
+        }
+
+        /// Der Takt laeuft waehrend der Stoerung weiter — sonst waere der
+        /// Webserver zwar erreichbar, die Anlage aber trotzdem tot.
+        #[test]
+        fn der_takt_laeuft_waehrend_der_stoerung_weiter() {
+            let (mut zyklus, absender, _aufsicht, _bus, _scan) = gestoerte_anlage();
+            let vorher = zyklus.takte();
+
+            for _ in 0..50 {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+            assert_eq!(zyklus.takte(), vorher + 50);
+
+            // Und er nimmt weiter Befehle an: wer im Dunkeln auf den Schalter
+            // drueckt, soll das nicht zweimal tun muessen.
+            absender
+                .senden(Befehl::Schalten {
+                    datenpunkt: DatenpunktId::neu(AUSGANG),
+                    wert: Wert::Digital(true),
+                })
+                .expect("Empfaenger lebt");
+            assert_eq!(zyklus.schritt(), Ok(()));
+        }
+
+        /// Was der Bus zuletzt gemeldet hat, ist nach der Stoerung eine Aussage
+        /// ueber die Vergangenheit. Eingefrorene Werte, die aussehen wie echte,
+        /// sind der gefaehrlichere Fehler.
+        #[test]
+        fn istwerte_werden_unbekannt() {
+            let quelle = AttrappenQuelle::default();
+            let bus = quelle.bus.clone();
+            let (mut zyklus, _absender, _verteiler, _geber, _aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+            let id = DatenpunktId::neu(AUSGANG);
+
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&id), Some(Wert::Digital(false)));
+
+            bus.ausfallen();
+            for _ in 0..Busregeln::default().toleranz {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+
+            assert_eq!(
+                zyklus.abbild().lesen(&id),
+                None,
+                "der letzte bekannte Wert steht noch da — er sieht aus wie ein echter"
+            );
+        }
+
+        /// Der erste Versuch ist ein einzelner Zyklus, kein Scan: ein
+        /// Schluckauf auf der Leitung darf nicht den ganzen Strang durch INIT
+        /// schicken und dabei im Haus das Licht auslegen.
+        #[test]
+        fn der_erste_versuch_scannt_nicht() {
+            let (mut zyklus, _absender, aufsicht, bus, scanauftrag) = gestoerte_anlage();
+            let scans_vorher = bus.scans();
+
+            bus.zurueckkehren();
+            zyklus.wiederherstellung_erledigen(Instant::now());
+
+            assert!(!aufsicht.gestoert(), "der Bus ist nicht zurueckgekommen");
+            assert_eq!(bus.scans(), scans_vorher, "es wurde gescannt");
+            assert_eq!(
+                scanauftrag.stand(),
+                0,
+                "ohne Scan gibt es nichts abzugleichen"
+            );
+        }
+
+        /// Nach einem Umbau gelingt der leichte Versuch nicht — der
+        /// Arbeitszaehler stimmt nicht mehr. Erst der volle Scan bringt den Bus
+        /// zurueck, und **nur** er liefert die Funde fuer den Abgleich.
+        #[test]
+        fn nach_einem_umbau_fuehrt_der_weg_ueber_den_scan() {
+            let (mut zyklus, _absender, aufsicht, bus, scanauftrag) = gestoerte_anlage();
+
+            bus.zurueckkehren_umgebaut();
+
+            // Erster Versuch: der leichte Weg, und er scheitert.
+            zyklus.wiederherstellung_erledigen(Instant::now());
+            assert!(aufsicht.gestoert(), "ein Umbau blieb unbemerkt");
+            assert_eq!(aufsicht.stand().versuche, 1);
+
+            // Zweiter Versuch: der volle Scan.
+            zyklus.wiederherstellung_erledigen(Instant::now());
+            assert!(!aufsicht.gestoert(), "der Scan hat den Bus nicht geholt");
+            assert_eq!(bus.scans(), 1);
+            assert_eq!(
+                scanauftrag.stand(),
+                1,
+                "die Funde muessen der Bedien-Welt gemeldet werden — sie gleicht ab"
+            );
+        }
+
+        /// Die Wartezeit waechst, damit ein dauerhaft toter Bus nicht in einer
+        /// Dauerschleife aus Scans steckt. Jeder Scan zieht am echten Strang
+        /// die Ausgaenge ab.
+        #[test]
+        fn die_abstaende_wachsen() {
+            let quelle = AttrappenQuelle::default();
+            let bus = quelle.bus.clone();
+            let regeln = Busregeln {
+                toleranz: 1,
+                erste_wartezeit: Duration::from_millis(200),
+                laengste_wartezeit: Duration::from_millis(800),
+            };
+            let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln);
+
+            bus.ausfallen();
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert!(aufsicht.gestoert());
+
+            let start = Instant::now();
+            // Vor der ersten Wartezeit passiert nichts.
+            zyklus.wiederherstellung_erledigen(start);
+            assert_eq!(aufsicht.stand().versuche, 0);
+
+            // 200 ms, 400 ms, 800 ms, dann bleibt es bei 800 ms.
+            for (nummer, abstand) in [200u64, 600, 1400, 2200].into_iter().enumerate() {
+                zyklus.wiederherstellung_erledigen(start + Duration::from_millis(abstand));
+                assert_eq!(
+                    aufsicht.stand().versuche,
+                    u32::try_from(nummer + 1).unwrap_or(u32::MAX),
+                    "Versuch nach {abstand} ms kam nicht"
+                );
+            }
+        }
+
+        /// Sicherheitsregel 4 und die Wiederaufnahme: ein Schaltausgang nimmt
+        /// wieder an, was zuletzt befohlen war.
+        #[test]
+        fn nach_der_rueckkehr_gilt_der_letzte_befehl_wieder() {
+            let quelle = AttrappenQuelle::default();
+            let bus = quelle.bus.clone();
+            let (mut zyklus, absender, _verteiler, _geber, aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+            let id = DatenpunktId::neu(AUSGANG);
+
+            absender
+                .senden(Befehl::Schalten {
+                    datenpunkt: id.clone(),
+                    wert: Wert::Digital(true),
+                })
+                .expect("Empfaenger lebt");
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&id), Some(Wert::Digital(true)));
+
+            bus.ausfallen();
+            for _ in 0..Busregeln::default().toleranz {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+            assert_eq!(zyklus.abbild().lesen(&id), None);
+
+            bus.zurueckkehren();
+            zyklus.wiederherstellung_erledigen(Instant::now());
+            assert!(!aufsicht.gestoert());
+
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(
+                zyklus.abbild().lesen(&id),
+                Some(Wert::Digital(true)),
+                "das Licht ist nach der Stoerung nicht wieder angegangen"
+            );
+        }
     }
 }

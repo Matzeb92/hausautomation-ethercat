@@ -31,6 +31,12 @@ mod ws;
 /// Crates ist.
 pub use rest::wege;
 
+/// Nimmt ein Scanergebnis auf, das der Zyklus von sich aus gemeldet hat.
+///
+/// Im Betrieb ruft der Wachposten das im eigenen Takt; oeffentlich ist es,
+/// damit der Weg ohne laufenden Server pruefbar bleibt.
+pub use rest::scanergebnis_aufnehmen;
+
 use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,7 +46,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 use ha_kern::befehl::Absender;
-use ha_kern::quelle::{Kanalfund, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Zuordnung, Zuordnungsgeber};
 use ha_konfiguration::{Abgleich, Konfiguration};
@@ -62,6 +68,14 @@ const ABHOLTAKT: Duration = Duration::from_millis(20);
 /// Grosszuegig: ein EtherCAT-Scan fuehrt den Bus durch INIT zurueck nach OP und
 /// braucht dafuer Sekunden.
 const SCAN_ZEITGRENZE: Duration = Duration::from_secs(30);
+
+/// Wie oft die Bedien-Welt nachsieht, ob ein Scanergebnis liegen geblieben ist.
+///
+/// Gemeint sind die **unaufgeforderten**: nach einer Busstoerung scannt der
+/// Zyklus von sich aus. Ein Viertel einer Sekunde reicht dafuer — bis dahin
+/// laeuft der Bus ohnehin erst wieder an, und in einem ruhigen Haus kostet der
+/// Durchgang eine atomare Leseoperation.
+const SCAN_WACHTAKT: Duration = Duration::from_millis(250);
 
 /// Wie viele Nachrichten ein WebSocket-Client zurueckhaengen darf.
 ///
@@ -95,7 +109,16 @@ pub struct Bedienwelt {
     befehle: Absender,
     zuordnungsgeber: Zuordnungsgeber,
     scanauftrag: Arc<Scanauftrag>,
+    aufsicht: Arc<Busaufsicht>,
     bus: Bus,
+    /// Nummer des zuletzt verarbeiteten Scanergebnisses.
+    ///
+    /// Nicht jeder Scan wird angefordert: nach einer Busstoerung scannt der
+    /// Zyklus von sich aus, um zurueckzukommen. Damit ein solches Ergebnis
+    /// **genau einmal** in Datenbank und Zuordnung landet — vom Wachposten
+    /// oder vom wartenden Handler, wer zuerst kommt —, wird hier vermerkt, was
+    /// schon verarbeitet ist.
+    verarbeiteter_scan: Mutex<u64>,
     /// Die Zuordnung, die zuletzt an den Zyklus ging. Die Bedien-Welt baut sie,
     /// also kennt sie sie auch — der Zyklus wird dafuer nie befragt.
     zuordnung: Mutex<Arc<Zuordnung>>,
@@ -122,12 +145,14 @@ impl Bedienwelt {
         befehle: Absender,
         zuordnungsgeber: Zuordnungsgeber,
         scanauftrag: Arc<Scanauftrag>,
+        aufsicht: Arc<Busaufsicht>,
         bus: Bus,
         zuordnung: Zuordnung,
         funde: Vec<Kanalfund>,
         abgleich: Abgleich,
     ) -> Arc<Self> {
         let (live, _) = broadcast::channel(LIVE_PUFFER);
+        let verarbeiteter_scan = scanauftrag.stand();
         Arc::new(Self {
             konfiguration: Mutex::new(konfiguration),
             verteiler,
@@ -135,7 +160,9 @@ impl Bedienwelt {
             befehle,
             zuordnungsgeber,
             scanauftrag,
+            aufsicht,
             bus,
+            verarbeiteter_scan: Mutex::new(verarbeiteter_scan),
             zuordnung: Mutex::new(Arc::new(zuordnung)),
             letzter_scan: Mutex::new(funde),
             letzter_abgleich: Mutex::new(abgleich),
@@ -208,6 +235,9 @@ pub fn bedienen(
     let ergebnis = laufzeit.block_on(async move {
         // Der Abholtakt laeuft, solange der Server laeuft.
         tokio::spawn(ws::verteilen(Arc::clone(&bedienwelt)));
+        // Ebenso der Wachposten fuer Scans, die der Zyklus von sich aus
+        // gemacht hat — nach einer Busstoerung.
+        tokio::spawn(rest::scans_beobachten(Arc::clone(&bedienwelt)));
 
         let horcher = tokio::net::TcpListener::bind(adresse)
             .await

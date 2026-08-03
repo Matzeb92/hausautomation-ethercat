@@ -34,29 +34,6 @@ Bewusst offen gelassen, nicht uebersehen. Jede Zeile hier ist eine Zusage, die
 das System **noch nicht** einhaelt — und der Ort, an dem nachgesehen wird,
 bevor die Anlage in den Dauerbetrieb geht.
 
-### Rahmenverlust bricht die Schleife ab
-
-Geht ein EtherCAT-Rahmen verloren, meldet der Buszyklus einen Fehler, die
-Echtzeit-Schleife bricht ab und der Prozess endet. Damit fallen im ganzen Haus
-die Relais — der Klemmen-Watchdog tut genau das, wofuer er da ist.
-
-Fuer Phase 1 ist das hinnehmbar: entwickelt wird am Schreibtisch, und ein
-Abbruch, den man sieht, ist besser als ein Fehler, den man wegschluckt. Fuer
-den Dauerbetrieb im Haus ist es das nicht. Ein einzelner verlorener Rahmen ist
-auf einem realen Bus ein normales Ereignis und darf nicht das Licht ausmachen.
-
-Was fehlt:
-
-- **Toleranz** — n verlorene Rahmen in Folge werden hingenommen, erst danach
-  gilt der Bus als gestoert. Der Zaehler gehoert in die Diagnose.
-- **Definiertes Verhalten beim Abbruch** — was passiert nach dem Aufgeben:
-  Neuverbinden, geordnetes Abschalten, Neustart des Dienstes? Heute ist es
-  "Prozess endet", und das ist keine Entscheidung, sondern ein Nebeneffekt.
-- **Eigene Tests** — Rahmenverlust und Wiederkehr im Mock nachstellen.
-
-**Eigener Auftrag, faellig vor der ersten echten Inbetriebnahme.** Im Code ist
-die Stelle in `ha-laufzeit` an der Abbruchstelle kommentiert.
-
 ### Geraete ohne Prozessdaten fehlen im Scanergebnis
 
 `scannen()` liefert Kanaele. Geraete, die keine Prozessdaten haben — Koppler

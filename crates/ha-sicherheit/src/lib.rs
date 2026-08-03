@@ -25,13 +25,41 @@ use ha_kern::datenpunkt::{DatenpunktId, Wert};
 use ha_kern::zuordnung::Zuordnung;
 use ha_kern::zustandsabbild::{Schreibrecht, Zustandsabbild};
 
+/// Ob ein Sollwert eine Busstoerung ueberdauern darf.
+///
+/// Ein Schaltausgang nimmt nach einer Stoerung wieder an, was zuletzt befohlen
+/// war: die Lampe im Wohnzimmer war an, sie ist wieder an. Eine **Fahrbewegung**
+/// darf das nie. Ein Rollladen, der nach einem Stromausfall von selbst
+/// losfaehrt, faehrt in eine Lage, die niemand mehr befohlen hat und die
+/// niemand beobachtet — auf ein Hindernis, in den vereisten Rahmen, in den
+/// Sturm, aus dem er gerade eingefahren wurde.
+///
+/// Bewusst **nicht** `non_exhaustive`, und vergeben wird die Kennzeichnung in
+/// einem `match` ueber [`Befehl`]: ein neuer Befehlstyp loest dort einen
+/// Uebersetzungsfehler aus, und es muss entschieden werden, was fuer ihn gilt.
+/// Eine stillschweigende Vorgabe gibt es nicht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wiederaufnahme {
+    /// Gilt nach der Stoerung unveraendert weiter.
+    Erlaubt,
+    /// Wird bei der Stoerung verworfen und nie von selbst wieder aufgenommen.
+    Verboten,
+}
+
+/// Ein Sollwert mit der Frage, ob er eine Stoerung ueberdauert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sollstand {
+    wert: Wert,
+    wiederaufnahme: Wiederaufnahme,
+}
+
 /// Traegerin des Schreibrechts.
 #[derive(Debug)]
 pub struct Sicherheitsschicht {
     recht: Schreibrecht,
     /// Was die Bedien-Welt an den Ausgaengen will — geprueft, aber noch nicht
     /// zur Quelle uebertragen.
-    soll: BTreeMap<DatenpunktId, Wert>,
+    soll: BTreeMap<DatenpunktId, Sollstand>,
 }
 
 impl Sicherheitsschicht {
@@ -56,11 +84,19 @@ impl Sicherheitsschicht {
     /// - Grenzwerte bei Analogausgaengen (Phase 5)
     pub fn anwenden(&mut self, befehl: Befehl) -> Result<(), Sicherheitsfehler> {
         match befehl {
+            // Ein Schaltausgang haelt einen Zustand, er fuehrt keine Bewegung
+            // aus. Ihn nach einer Stoerung wieder auf den befohlenen Wert zu
+            // bringen, stellt her, was der Nutzer zuletzt wollte — mehr
+            // passiert nicht. Siehe [`Wiederaufnahme`].
             Befehl::Schalten { datenpunkt, wert } => {
+                let stand = Sollstand {
+                    wert,
+                    wiederaufnahme: Wiederaufnahme::Erlaubt,
+                };
                 match self.soll.get_mut(&datenpunkt) {
-                    Some(vorhanden) => *vorhanden = wert,
+                    Some(vorhanden) => *vorhanden = stand,
                     None => {
-                        self.soll.insert(datenpunkt, wert);
+                        self.soll.insert(datenpunkt, stand);
                     }
                 }
                 Ok(())
@@ -76,7 +112,10 @@ impl Sicherheitsschicht {
     /// treibt einen Ausgang, den niemand befohlen hat, aktiv nach aus, statt
     /// darauf zu vertrauen, dass die Klemme schon aus sein wird.
     pub fn sollwert(&self, id: &DatenpunktId) -> Wert {
-        self.soll.get(id).copied().unwrap_or(Wert::Digital(false))
+        self.soll
+            .get(id)
+            .map(|stand| stand.wert)
+            .unwrap_or(Wert::Digital(false))
     }
 
     /// Nimmt entgegen, was die Quelle meldet, und legt es ins Zustandsabbild.
@@ -119,6 +158,29 @@ impl Sicherheitsschicht {
     pub fn zuordnung_gewechselt(&mut self, abbild: &mut Zustandsabbild, neu: &Zuordnung) {
         self.soll.retain(|id, _| neu.eintrag(id).is_some());
         abbild.behalten(&mut self.recht, |id| neu.eintrag(id).is_some());
+    }
+
+    /// Der Bus antwortet nicht mehr. Raeumt auf, was jetzt nicht mehr gilt.
+    ///
+    /// Zwei Dinge geschehen, und beide sind Sicherheitsregel 4 auf einen Bus
+    /// angewandt, der schweigt:
+    ///
+    /// **Fahrbefehle verlieren ihren Sollwert.** Sofort bei der Stoerung, nicht
+    /// erst bei der Rueckkehr — was schon verworfen ist, kann auch nicht mehr
+    /// versehentlich wieder angewandt werden, egal ueber welchen Weg der Bus
+    /// zurueckkommt. Ohne Sollwert gilt aus: beide Richtungen stromlos, der
+    /// Antrieb steht. Schaltausgaenge behalten ihren Sollwert und nehmen ihn
+    /// wieder an, sobald der Bus antwortet.
+    ///
+    /// **Alle Istwerte werden unbekannt.** Was die Klemmen zuletzt gemeldet
+    /// haben, ist eine Aussage ueber die Vergangenheit. Stehen zu lassen hiesse,
+    /// eingefrorene Werte zu zeigen, die aussehen wie echte — der gefaehrlichere
+    /// Fehler, weil ihn niemand bemerkt. `None` heisst "unbekannt" und ist
+    /// **nicht** "aus"; die Oberflaeche zeigt dafuer die Schraffur.
+    pub fn bus_gestoert(&mut self, abbild: &mut Zustandsabbild) {
+        self.soll
+            .retain(|_, stand| stand.wiederaufnahme == Wiederaufnahme::Erlaubt);
+        abbild.behalten(&mut self.recht, |_| false);
     }
 }
 
@@ -239,5 +301,73 @@ mod tests {
         assert_eq!(sicherheit.sollwert(&alt), Wert::Digital(false));
         assert_eq!(sicherheit.sollwert(&neu), Wert::Digital(false));
         assert_eq!(abbild.lesen(&alt), None);
+    }
+
+    /// Was ein Befehl fuer die Wiederaufnahme bedeutet, wird beim Anwenden
+    /// entschieden — nicht spaeter geraten.
+    #[test]
+    fn ein_schaltbefehl_darf_wieder_aufgenommen_werden() {
+        let (_abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let id = DatenpunktId::neu("licht.kueche");
+
+        sicherheit
+            .anwenden(Befehl::Schalten {
+                datenpunkt: id.clone(),
+                wert: Wert::Digital(true),
+            })
+            .expect("Phase 1 lehnt nichts ab");
+
+        assert_eq!(
+            sicherheit.soll.get(&id).map(|stand| stand.wiederaufnahme),
+            Some(Wiederaufnahme::Erlaubt)
+        );
+    }
+
+    /// Der Kern von Punkt 5 des Auftrags: nach einer Busstoerung nimmt ein
+    /// Schaltausgang seinen Sollwert wieder an — eine Fahrbewegung **nie**.
+    ///
+    /// Fahrbefehle gibt es in Phase 1 noch nicht; die Unterscheidung steht
+    /// trotzdem schon, und hier wird sie gepruegt. Der Sollstand wird dafuer
+    /// von Hand gesetzt, weil kein Befehl ihn heute erzeugen kann. Sobald es
+    /// `Befehl::Fahren` gibt, erzwingt der `match` in `anwenden` die
+    /// Entscheidung — vergessen kann man sie nicht.
+    #[test]
+    fn eine_fahrbewegung_wird_nach_einer_stoerung_nicht_wieder_aufgenommen() {
+        let (mut abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let licht = DatenpunktId::neu("licht.kueche");
+        let rollladen = DatenpunktId::neu("rollladen.sued.ab");
+
+        sicherheit
+            .anwenden(Befehl::Schalten {
+                datenpunkt: licht.clone(),
+                wert: Wert::Digital(true),
+            })
+            .expect("Phase 1 lehnt nichts ab");
+        sicherheit.soll.insert(
+            rollladen.clone(),
+            Sollstand {
+                wert: Wert::Digital(true),
+                wiederaufnahme: Wiederaufnahme::Verboten,
+            },
+        );
+        sicherheit.rueckmeldung(&mut abbild, &licht, Wert::Digital(true));
+
+        sicherheit.bus_gestoert(&mut abbild);
+
+        assert_eq!(
+            sicherheit.sollwert(&licht),
+            Wert::Digital(true),
+            "das Licht soll wieder angehen, wenn der Bus zurueckkommt"
+        );
+        assert_eq!(
+            sicherheit.sollwert(&rollladen),
+            Wert::Digital(false),
+            "der Rollladen faehrt nach der Stoerung von selbst weiter"
+        );
+        // Und die Istwerte sind fort: was der Bus zuletzt meldete, gilt nicht
+        // mehr.
+        assert_eq!(abbild.lesen(&licht), None);
     }
 }
