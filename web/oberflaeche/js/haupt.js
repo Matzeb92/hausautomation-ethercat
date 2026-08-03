@@ -8,7 +8,7 @@
 import * as bedienung from "./bedienung.js";
 import * as befehle from "./befehle.js";
 import * as konfiguration from "./konfiguration.js";
-import { melden, meldungLoeschen } from "./meldung.js";
+import { melden } from "./meldung.js";
 import * as thema from "./thema.js";
 import { beobachten, starten, verbunden } from "./verbindung.js";
 
@@ -82,8 +82,6 @@ function aufsetzen() {
   document.getElementById("knopf-ansicht").addEventListener("click", () => {
     location.hash = aktiv === "konfiguration" ? "#bedienung" : "#konfiguration";
   });
-
-  document.getElementById("meldung").addEventListener("click", meldungLoeschen);
 
   document.getElementById("knopf-thema").addEventListener("click", () => {
     thema.umschalten();

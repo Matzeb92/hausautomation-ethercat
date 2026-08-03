@@ -73,10 +73,60 @@
   border-radius: 0;
 }
 
-/* Das Meldungsband ist antippbar, um es sofort loszuwerden. */
-button.band {
+/*
+  Meldungen stehen untereinander, die neueste oben. Jede traegt ihren Zeitpunkt
+  und ihr eigenes Kreuz — das Verbindungsband darueber hat beides nicht, weil es
+  keine Meldung ist, sondern ein Zustand.
+*/
+.meldungen {
+  /* Der Kopf bleibt stehen: der Stapel darf die Bedienung nicht verdraengen. */
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.meldung {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand);
   min-height: var(--treffer);
+}
+
+.meldungszeit {
+  color: var(--text-leise);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.meldungstext {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+/*
+  Das Kreuz muss am Panel mit dem Daumen zu treffen sein, ohne dass es neben
+  dem Text wie ein Fremdkoerper wirkt: volle Trefferflaeche, keine Fuellung.
+*/
+.meldung-schliessen {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--treffer);
+  min-height: var(--treffer);
+  margin: calc(-1 * var(--abstand)) 0;
+  padding: 0;
+  font-size: var(--schrift-gross);
+  line-height: 1;
+  background: none;
+  color: var(--text-leise);
+  border: none;
+  border-radius: var(--rundung);
   cursor: pointer;
+}
+
+.meldung-schliessen:active {
+  background: var(--aus-grund);
+  color: var(--text);
 }
 
 .band-getrennt {

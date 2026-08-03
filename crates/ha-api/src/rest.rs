@@ -303,17 +303,31 @@ async fn zuordnung_setzen(
     Path(adresse): Path<String>,
     Json(wunsch): Json<ZuordnungWunsch>,
 ) -> Result<Json<Value>, Fehler> {
-    sperren(&welt.konfiguration).zuordnung_setzen(
-        &adresse,
-        &wunsch.datenpunkt,
-        wunsch.bezeichnung.as_deref(),
-    )?;
+    let datenpunkt = wunsch.datenpunkt.trim().to_owned();
+
+    let richtung = {
+        let mut konfiguration = sperren(&welt.konfiguration);
+        konfiguration.zuordnung_setzen(&adresse, &datenpunkt, wunsch.bezeichnung.as_deref())?;
+        konfiguration.datenpunkt_richtung(&datenpunkt)?
+    };
     welt.zuordnung_erneuern()?;
+
+    // Ein Ausgang wird beim Umbenennen zurueckgesetzt — das gehoert gesagt,
+    // weil dabei ein Licht ausgeht. Ein Eingang wird nicht geschaltet, er
+    // meldet nur; ihm "startet aus" nachzusagen, waere schlicht falsch.
+    let hinweis = match richtung {
+        Some(Leserichtung::Ausgang) => "Der Ausgang startet unter dem neuen Namen aus.",
+        Some(Leserichtung::Eingang) => "Der Eingang meldet ab sofort unter dem neuen Namen.",
+        // Unmittelbar nach dem Setzen gibt es die Zuordnung; ein leeres
+        // Ergebnis waere ein Fehler anderswo. Dann lieber nichts behaupten,
+        // was die Richtung angeht.
+        None => "Der Kanal trägt ab sofort den neuen Namen.",
+    };
 
     Ok(Json(json!({
         "adresse": adresse,
-        "datenpunkt": wunsch.datenpunkt.trim(),
-        "hinweis": "Der Ausgang startet unter dem neuen Namen aus.",
+        "datenpunkt": datenpunkt,
+        "hinweis": hinweis,
     })))
 }
 

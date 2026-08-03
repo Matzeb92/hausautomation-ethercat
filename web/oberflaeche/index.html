@@ -53,14 +53,18 @@
       einzelnen Kachel: die fuenf Geraetezustaende sagen etwas ueber den
       Datenpunkt aus, nicht ueber die Leitung. Sichtbar wird er zweifach — als
       Band und dadurch, dass alle Bedienelemente gedaempft und gesperrt sind.
+
+      Deshalb ist das Band auch keine Meldung: es steht ueber dem Stapel, es
+      bleibt, solange der Zustand gilt, und es hat kein Kreuz. Wegklicken
+      koennte man nur die Anzeige, nicht den Abriss.
     -->
     <p id="verbindungsband" class="band band-getrennt" role="status" hidden>
       Keine Verbindung zur Anlage. Die angezeigten Werte sind der letzte bekannte
       Stand und können veraltet sein.
     </p>
 
-    <!-- Antippen blendet die Meldung sofort aus. -->
-    <button id="meldung" class="band" type="button" aria-live="polite" hidden></button>
+    <!-- Meldungen stapeln sich hier, die neueste oben. Siehe js/meldung.js. -->
+    <div id="meldungen" class="meldungen" aria-live="polite"></div>
   </div>
 
   <main>

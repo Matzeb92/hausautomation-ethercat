@@ -246,7 +246,15 @@ function kanalzeile(kanal) {
       "alles"
     );
     if (ok) {
-      melden(`${kanal.adresse} heißt jetzt ${name}. Der Ausgang startet unter dem neuen Namen aus.`);
+      // Ein Ausgang wird beim Umbenennen zurueckgesetzt — das muss der Nutzer
+      // wissen, weil ein Licht dabei ausgeht. Ein Eingang wird nicht
+      // geschaltet, er meldet nur; ihm "startet aus" nachzusagen, waere
+      // schlicht falsch.
+      const folge =
+        kanal.richtung === "ausgang"
+          ? "Der Ausgang startet unter dem neuen Namen aus."
+          : "Der Eingang meldet ab sofort unter dem neuen Namen.";
+      melden(`${kanal.adresse} heißt jetzt ${name}. ${folge}`);
     }
   });
 

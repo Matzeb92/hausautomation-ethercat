@@ -8,39 +8,92 @@
 /** Wie lange eine bestaetigende Meldung stehen bleibt. */
 const MELDEDAUER = 6000;
 
-let verbergen = null;
+/**
+ * Wie viele Meldungen gleichzeitig stehen.
+ *
+ * Der Kopfbereich bleibt beim Rollen stehen; ein unbegrenzter Stapel schoebe
+ * die Bedienung irgendwann ganz vom Schirm. Ist der Stapel voll, faellt die
+ * **aelteste** heraus — nie die neueste.
+ */
+const HOECHSTZAHL = 5;
 
-function band() {
-  return document.getElementById("meldung");
+const ZEITFORMAT = new Intl.DateTimeFormat("de-DE", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/** Laufende Frist je Meldung, damit sie beim Wegklicken mit stirbt. */
+const fristen = new WeakMap();
+
+function stapel() {
+  return document.getElementById("meldungen");
+}
+
+function entfernen(eintrag) {
+  if (!eintrag) return;
+  clearTimeout(fristen.get(eintrag));
+  fristen.delete(eintrag);
+  eintrag.remove();
 }
 
 /**
- * Zeigt eine Meldung im Band unter dem Kopf.
+ * Zeigt eine Meldung im Stapel unter dem Kopf.
  *
  * **Ein Fehler verschwindet nicht von selbst.** Er bleibt stehen, bis ihn
- * jemand antippt oder die naechste Meldung ihn ersetzt. Eine Begruendung, die
- * sich nach ein paar Sekunden wegstiehlt, ist so gut wie keine — besonders,
- * wenn man beim Tippen gerade woanders hinsieht. Bestaetigungen duerfen gehen.
+ * jemand wegklickt. Eine Begruendung, die sich nach ein paar Sekunden
+ * wegstiehlt, ist so gut wie keine — besonders, wenn man beim Tippen gerade
+ * woanders hinsieht. Bestaetigungen duerfen gehen.
+ *
+ * **Eine neue Meldung ersetzt keine alte.** Wer drei Kanaele hintereinander
+ * benennt, hat drei Vorgaenge gemacht und soll drei Antworten sehen; und ein
+ * Fehler darf nicht von der naechsten Bestaetigung ueberschrieben werden.
+ * Deshalb ein Stapel, neueste oben, jede mit Zeitpunkt und eigenem Kreuz.
  */
 export function melden(text, art = "hinweis") {
-  const feld = band();
-  feld.textContent = text;
-  feld.classList.toggle("band-fehler", art === "fehler");
-  feld.hidden = false;
+  const zeitpunkt = new Date();
 
-  clearTimeout(verbergen);
-  verbergen = null;
+  const eintrag = document.createElement("div");
+  eintrag.className = "band meldung";
+  eintrag.classList.toggle("band-fehler", art === "fehler");
+
+  // Der Zeitpunkt beantwortet die Frage, die bei einem Stapel als erste kommt:
+  // gehoert diese Meldung zu dem, was ich gerade getan habe, oder steht sie
+  // seit heute Morgen da? Datum, weil das Panel tagelang unberuehrt laeuft.
+  const zeit = document.createElement("time");
+  zeit.className = "meldungszeit";
+  zeit.dateTime = zeitpunkt.toISOString();
+  zeit.textContent = ZEITFORMAT.format(zeitpunkt);
+
+  const inhalt = document.createElement("span");
+  inhalt.className = "meldungstext";
+  inhalt.textContent = text;
+
+  const schliessen = document.createElement("button");
+  schliessen.type = "button";
+  schliessen.className = "meldung-schliessen";
+  schliessen.setAttribute("aria-label", "Meldung schließen");
+  schliessen.textContent = "×";
+  schliessen.addEventListener("click", () => entfernen(eintrag));
+
+  eintrag.append(zeit, inhalt, schliessen);
+
+  const liste = stapel();
+  liste.prepend(eintrag);
+
   if (art !== "fehler") {
-    verbergen = setTimeout(() => {
-      feld.hidden = true;
-    }, MELDEDAUER);
+    fristen.set(
+      eintrag,
+      setTimeout(() => entfernen(eintrag), MELDEDAUER)
+    );
   }
-}
 
-export function meldungLoeschen() {
-  clearTimeout(verbergen);
-  verbergen = null;
-  band().hidden = true;
+  while (liste.children.length > HOECHSTZAHL) {
+    entfernen(liste.lastElementChild);
+  }
 }
 
 /**

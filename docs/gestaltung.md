@@ -145,6 +145,26 @@ Rand oder einen kurzen Impuls.
 Die Anzeige zeigt das **Ist**, nie den Wunsch. Nach dem Antippen erscheint der
 Wartezustand, nicht der Zielzustand.
 
+### Meldungen
+
+Meldungen stehen unter dem Kopf, **die neueste oben**, und jede trägt Datum und
+Uhrzeit. Eine neue Meldung ersetzt keine alte: wer drei Kanäle hintereinander
+benennt, hat drei Vorgänge gemacht und soll drei Antworten sehen. Ein Fehler
+darf nicht von der nächsten Bestätigung überschrieben werden.
+
+- **Bestätigungen** verschwinden nach ein paar Sekunden von selbst.
+- **Fehler** bleiben stehen, bis jemand sie wegklickt — jede Meldung hat dafür
+  ihr eigenes Kreuz rechts.
+- Der Stapel ist begrenzt; ist er voll, fällt die **älteste** Meldung heraus.
+
+Der Text sagt, was tatsächlich geschieht. Ein Ausgang, der beim Umbenennen
+zurückgesetzt wird, „startet aus“ — ein Eingang wird nicht geschaltet, er
+meldet nur, und darf das auch nicht behaupten.
+
+**Ein Verbindungsabriss ist keine Meldung, sondern ein Zustand der Seite.** Er
+steht als Band über dem Stapel, solange er gilt, und lässt sich nicht
+wegklicken; wegklickbar wäre nur die Anzeige, nicht der Abriss.
+
 ### Licht
 
 Antippen schaltet um. Mehr nicht.

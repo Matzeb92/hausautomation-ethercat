@@ -198,6 +198,42 @@ async fn benennen_verschiebt_den_datenpunkt_auf_den_neuen_namen() {
     assert!(!ids.contains(&AUSGANG));
 }
 
+/// Der Hinweis nach dem Benennen sagt, was der Kanal *tut* — und Eingaenge
+/// starten nicht, sie melden. Ein Ausgang faellt beim Umbenennen aus, das muss
+/// dabeistehen; einem Taster dasselbe nachzusagen, waere schlicht falsch.
+#[tokio::test]
+async fn der_hinweis_nach_dem_benennen_haengt_an_der_richtung() {
+    let aufbau = aufbauen();
+    let router = aufbau.router();
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+    let hinweis = inhalt["hinweis"].as_str().unwrap_or_default();
+    assert!(hinweis.contains("Ausgang"), "Hinweis war: {hinweis}");
+    assert!(hinweis.contains("aus"), "Hinweis war: {hinweis}");
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "PUT",
+        &format!("/api/kanaele/{EINGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "taster.flur" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+    let hinweis = inhalt["hinweis"].as_str().unwrap_or_default();
+    assert!(hinweis.contains("Eingang"), "Hinweis war: {hinweis}");
+    assert!(
+        !hinweis.contains("startet"),
+        "ein Eingang startet nicht: {hinweis}"
+    );
+}
+
 #[tokio::test]
 async fn ein_name_darf_nicht_die_adresse_eines_anderen_kanals_sein() {
     let aufbau = aufbauen();
