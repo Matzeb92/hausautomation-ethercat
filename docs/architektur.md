@@ -318,7 +318,8 @@ er wuerde diesen anderen Kanal lautlos unbedienbar machen.
 ## Abgleich beim Start
 
 Beim Start wird gescannt und das Ergebnis gegen die gespeicherte Konfiguration
-gehalten. Bei einer Abweichung gilt:
+gehalten — **falls** der Bus antwortet; tut er es nicht, siehe "Wenn der Bus
+beim Start fehlt" weiter unten. Bei einer Abweichung gilt:
 
 - **Das System startet.** Immer. Eine ausgefallene Klemme im Keller darf nicht
   das ganze Haus dunkel machen, und die Oberflaeche wird gerade dann gebraucht,
@@ -397,6 +398,54 @@ Sichtbar ist der Zustand ueber `GET /api/bus` (Feld `stoerung`) und live ueber
 den WebSocket. Die Oberflaeche zeigt ihn als eigenes Band, getrennt vom Verlust
 der Verbindung zwischen Browser und Server — das sind zwei verschiedene
 Stoerungen.
+
+## Wenn der Bus beim Start fehlt
+
+Derselbe Weg, dieselbe Leiter. Frueher war das anders herum, und der Startfall
+war der schlimmere: fiel der Bus im Betrieb aus, ueberlebte der Prozess; fehlte
+er beim Start, starb er. Nach einem Stromausfall kommt aber genau das vor — der
+Rechner ist schneller oben als die Klemmen —, und dann steht der Bediener vor
+einer toten Adresse, obwohl er die Oberflaeche gerade am dringendsten braucht.
+
+**Der Adapter oeffnet sich verzoegert.** `EtherCatQuelle::neu` fasst keine
+Hardware mehr an; Socket und TX/RX-Thread entstehen beim ersten `scannen`. Damit
+ist das Herstellen der Quelle **dieselbe Handlung** wie die zweite Sprosse der
+Leiter oben — `ha-laufzeit` musste dafuer nicht angefasst werden und weiss
+nicht, ob es einen Socket neu herstellt oder einen Strang zurueckholt.
+
+**Die Zuordnung kommt aus dem zuletzt gespeicherten Scan.** Ohne Funde haette
+die Oberflaeche null Datenpunkte, und ein leeres Haus ist kaum besser als eine
+tote Adresse. Die Datenbank weiss aber schon alles, was ein `Kanalfund`
+enthaelt. Der Anblick ist damit derselbe wie bei einer Stoerung im Betrieb: alle
+Geraete da, alle Istwerte unbekannt, der Grund im Band.
+
+Das ist ausdruecklich eine **Erinnerung, keine Messung**. Deshalb wird nichts
+gesichert und nichts abgeglichen, solange kein Scan gelungen ist: `scan_sichern`
+wuerde einen Scan behaupten, den es nicht gab, und ein Abgleich gegen nichts
+faende jede benannte Klemme als "fehlt" — eine Wand aus Befunden, die nur etwas
+ueber die Netzwerkkarte aussagt.
+
+**Ein Sollwert kann aelter sein als der Bus.** Wer davorsteht und einschaltet,
+erzeugt einen Sollwert, bevor der Bus je geantwortet hat. Ist inzwischen am
+Schaltschrank gearbeitet worden, traefe er womoeglich einen anderen physischen
+Ausgang. `Sicherheitsschicht::bus_neu_gescannt` verwirft deshalb beim ersten
+gelungenen Scan jeden Sollwert, dessen Kanal nicht mehr da ist oder in die
+andere Richtung zeigt — dieselbe Entscheidung wie bei den Fahrbefehlen: im
+Zweifel verwerfen, ohne Sollwert gilt aus.
+
+Das geschieht **synchron zwischen Scan und naechstem Takt**, nicht ueber die
+Bedien-Welt. Die gleicht dasselbe ab und baut daraus die neue Zuordnung, aber
+ihr Wachposten schaut nur alle 250 ms nach — bei 5 ms Takt liegen dazwischen
+rund fuenfzig Takte, in denen der Zyklus die alten Sollwerte auf den neuen
+Strang schriebe. Nicht gefangen wird eine Klemme, die an derselben Position
+durch eine andere mit gleicher Kanalrichtung ersetzt wurde; dafuer braeuchte es
+den Vergleich der Klemmentypen, den die Bedien-Welt gegen die Datenbank fuehrt
+und als Befund meldet.
+
+**Wo die Grenze liegt**, welcher Fehler den Start ueberlebt und welcher nicht,
+steht in `docs/betrieb.md`, Abschnitt "Was den Dienst beendet und was nicht".
+Kurz: was von selbst zurueckkommt, beendet den Prozess nicht — und Weiterlaufen
+lohnt sich nur, solange Wiederherstellung ueberhaupt moeglich ist.
 
 ## Ein erneuter Scan haelt den Bus an
 

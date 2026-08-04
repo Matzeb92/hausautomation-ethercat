@@ -322,6 +322,13 @@ pub enum QuellenFehler {
     /// Die angegebene Schnittstelle gibt es nicht. Der Text nennt die
     /// vorhandenen.
     SchnittstelleFehlt(String),
+    /// Die Schnittstelle gibt es, sie ist aber ausgeschaltet.
+    ///
+    /// Eigene Variante, weil sich das voellig anders anfuehlt als eine fehlende
+    /// Karte: sie steht in `ip link show` da, sie hat ihren Namen, und trotzdem
+    /// geht kein einziger Rahmen ueber sie. Ohne eigene Meldung sucht man den
+    /// Fehler am Bus statt an der Karte.
+    SchnittstelleAus(String),
     /// Dem Prozess fehlen Rechte. Der Text sagt, welche und wie man sie gibt.
     ///
     /// Eigene Variante, weil fehlende Rechte sich auf der untersten Ebene als
@@ -329,6 +336,45 @@ pub enum QuellenFehler {
     /// Diese Verwechslung kostet Stunden, und genau davor soll der Typ hier
     /// schuetzen.
     RechteFehlen(String),
+    /// Diese Quelle laesst sich in diesem Prozess nicht mehr herstellen.
+    ///
+    /// Kein Betriebszustand, aus dem eine Wiederherstellung zurueckfuehrt —
+    /// weiter zu versuchen waere Beschaeftigung ohne Aussicht. Der Buszyklus
+    /// beendet daraufhin den Prozess, damit systemd ihn neu startet; siehe
+    /// [`QuellenFehler::endgueltig`].
+    Endgueltig(String),
+}
+
+impl QuellenFehler {
+    /// Ist dieser Fehler aussichtslos, also durch keinen Versuch behebbar?
+    ///
+    /// # Warum es diese Frage gibt
+    ///
+    /// Seit die Anlage einen Busausfall ueberlebt, ist Weiterlaufen die Regel:
+    /// ein Bus, der schweigt, kommt meist von selbst zurueck, und bis dahin
+    /// bleibt die Oberflaeche bedienbar. Das gilt aber nur, **solange
+    /// Wiederherstellung ueberhaupt moeglich ist**.
+    ///
+    /// Gibt es keinen Weg zurueck, ist Weiterlaufen kein Dienst mehr, sondern
+    /// eine Taeuschung: die Leiter liefe ewig, und ein aussichtsloser Zustand
+    /// saehe im Busband aus wie einer, der sich gleich erholt. Dann ist ein
+    /// Neustart die einzige Erholung — und der ist billig geworden, seit der
+    /// Dienst auch ohne Bus hochkommt.
+    pub fn endgueltig(&self) -> bool {
+        match self {
+            Self::Endgueltig(_) => true,
+            // Alle uebrigen koennen von selbst zurueckkommen — auch die
+            // fehlenden Rechte, denn eine geaenderte Unit braucht keinen
+            // Neustart dieses Prozesses, um zu wirken.
+            Self::NichtVerbunden
+            | Self::Zyklus(_)
+            | Self::NichtUnterstuetzt(_)
+            | Self::UnbekannterKanal(_)
+            | Self::SchnittstelleFehlt(_)
+            | Self::SchnittstelleAus(_)
+            | Self::RechteFehlen(_) => false,
+        }
+    }
 }
 
 impl fmt::Display for QuellenFehler {
@@ -339,7 +385,9 @@ impl fmt::Display for QuellenFehler {
             Self::NichtUnterstuetzt(was) => write!(f, "nicht unterstützt: {was}"),
             Self::UnbekannterKanal(adresse) => write!(f, "unbekannter Kanal: {adresse}"),
             Self::SchnittstelleFehlt(text) => write!(f, "{text}"),
+            Self::SchnittstelleAus(text) => write!(f, "{text}"),
             Self::RechteFehlen(text) => write!(f, "{text}"),
+            Self::Endgueltig(text) => write!(f, "{text}"),
         }
     }
 }

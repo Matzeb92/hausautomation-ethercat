@@ -111,6 +111,80 @@ sagt, was los ist, und der Adapter holt sich den Bus selbst zurueck. Siehe
 Neustart haette hier auch nichts geholfen — er haette nur zusaetzlich die
 Bedienung weggenommen und den Sollzustand verworfen.
 
+### Was den Dienst beendet und was nicht
+
+Dieselbe Regel gilt seither auch **beim Start**. Frueher war das anders herum,
+und der Startfall war der schlimmere: fiel der Bus im Betrieb aus, ueberlebte
+der Prozess; fehlte er beim Start, starb er. Nach einem Stromausfall kommt aber
+genau das vor — der Rechner ist schneller oben als die Klemmen —, und der
+Bediener stand dann vor einer toten Adresse ohne jeden Hinweis.
+
+| Fall | Der Prozess … | Warum |
+| --- | --- | --- |
+| Adresse belegt | **endet** | Der Riegel gegen zwei Master an einem Strang. Wer zuerst da ist, hat die Adresse; der zweite darf den Bus nicht anfassen. |
+| Datenbank nicht zu oeffnen | **endet** | Ohne Konfiguration waere die Oberflaeche eine Attrappe, in der jede Seite scheitert. |
+| Rahmenspeicher verbraucht | **endet** | Aus diesem Zustand fuehrt kein Weg zurueck (siehe unten). |
+| Schnittstelle fehlt | laeuft weiter | Der USB-Adapter kommt nach dem Umstecken wieder. |
+| Karte ausgeschaltet | laeuft weiter | Ein `ip link set up` genuegt, und der Dienst merkt es beim naechsten Versuch. |
+| `CAP_NET_RAW` fehlt | laeuft weiter | Kommt nicht von selbst zurueck — aber die Meldung im Busband ist vor Ort mehr wert als eine im Journal. |
+| Bus antwortet nicht | laeuft weiter | Der Normalfall nach einem Stromausfall. |
+
+Das Kriterium ist zweiteilig: **kommt es von selbst zurueck**, und **ist die
+Oberflaeche ohne dieses Ding noch etwas wert?** Ein fehlender Bus kommt zurueck,
+und die Oberflaeche ist ohne ihn genau das, was der Bediener dann braucht.
+
+Kommt der Bus beim Start nicht, geschieht dies:
+
+- Der Dienst laeuft, die Oberflaeche ist erreichbar.
+- Das **Busband** steht mit dem Grund im Klartext — derselbe Anblick wie bei
+  einer Stoerung im Betrieb.
+- Die **Zuordnung kommt aus dem zuletzt gespeicherten Scan.** Das Haus steht
+  also vollstaendig da, mit unbekannten Istwerten. Ohne das haette die
+  Oberflaeche null Datenpunkte, und ein leeres Haus ist kaum besser als eine
+  tote Adresse.
+- Der Scan wird **nicht** gesichert und **nicht** abgeglichen. Beides braeuchte
+  einen Bus, den niemand gesehen hat.
+- Die Leiter aus dem Busausfall-Auftrag holt den Bus: 200 ms, dann wachsende
+  Abstaende bis 30 Sekunden.
+
+Sobald der erste Scan gelingt, laeuft alles wie nach einer Stoerung im Betrieb:
+Abgleich gegen die Datenbank, neue Zuordnung, gemeldet statt stillschweigend
+uebernommen.
+
+**Ein Sollwert kann dabei aelter sein als der Bus.** Wer nach einem Stromausfall
+vor dem Panel steht und das Licht einschaltet, erzeugt einen Sollwert, bevor der
+Bus je geantwortet hat. Ist in der Zwischenzeit am Schaltschrank gearbeitet
+worden, traefe er womoeglich einen anderen physischen Ausgang. Deshalb verwirft
+die Sicherheitsschicht beim ersten gelungenen Scan jeden Sollwert, dessen Kanal
+nicht mehr da ist oder in die andere Richtung zeigt — synchron zwischen Scan und
+naechstem Takt, nicht erst, wenn die Bedien-Welt ihre neue Zuordnung geschickt
+hat. Dazwischen laegen bis zu 250 ms, in denen der Zyklus weiterschreibt.
+
+### Der verbrauchte Rahmenspeicher
+
+Der eine Fall, in dem der Prozess trotz allem endet — und er ist nicht
+theoretisch, der USB-Adapter hat sich im Betrieb schon einmal verabschiedet.
+
+`ethercrab` teilt seinen Rahmenspeicher **einmal je Prozess** auf, und der
+Startvorgang des TX/RX-Threads verschluckt die beiden Haelften, wenn das Oeffnen
+des Sockets scheitert. Danach laesst sich der Adapter in diesem Prozess nicht
+mehr herstellen, gleich wie oft man es versucht.
+
+Der Adapter prueft deshalb **alles, was ohne den Bus zu beantworten ist, vor dem
+Aufteilen**: Schnittstelle vorhanden, Karte eingeschaltet, `CAP_NET_RAW` da.
+Damit bleibt als Restfall nur ein Rennen gegen einen im selben Augenblick
+gezogenen Stecker.
+
+Tritt er ein, endet der Prozess — und das ist keine Ausnahme von der Regel oben,
+sondern ihre Folge: **Weiterlaufen lohnt sich nur, solange Wiederherstellung
+moeglich ist.** Sonst liefe die Leiter ewig ins Leere, und ein aussichtsloser
+Zustand saehe im Busband aus wie einer, der sich gleich erholt. Der Neustart ist
+zudem billig geworden, seit der Dienst auch ohne Bus hochkommt: nach fuenf
+Sekunden ist die Oberflaeche wieder da.
+
+Vor dem Ende bekommt der Grund noch eine halbe Sekunde im Busband, damit ihn der
+Bediener lesen kann, statt vor einer wortlos verschwindenden Seite zu stehen.
+
 ### Entschieden: endlos neu starten
 
 `Restart=always`, `RestartSec=5s`, **`StartLimitIntervalSec=0`**. Letzteres

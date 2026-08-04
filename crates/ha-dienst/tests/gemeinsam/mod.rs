@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use ha_kern::befehl::{befehlsqueue, Absender};
-use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{zuordnungspost, Zuordnung, Zuordnungsgeber};
 use ha_kern::zustandsabbild::kern_starten;
@@ -49,8 +49,6 @@ pub fn aufbauen() -> Anlage {
 /// nicht in echter Zeit abwarten wollen.
 pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
-    let geber = quelle.eingangsgeber();
-    let busschalter = quelle.busschalter();
     let kennung = quelle.kennung();
     let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
 
@@ -65,6 +63,81 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
         .zuordnung_aufbauen(&kennung, &funde)
         .expect("Zuordnung aufbauen");
 
+    verdrahten(
+        quelle,
+        konfiguration,
+        bus_id,
+        funde,
+        zuordnung,
+        regeln,
+        None,
+    )
+}
+
+/// Eine Anlage, deren Bus von der ersten Sekunde an nicht antwortet.
+///
+/// Bildet den Anlauf aus `ha-dienst/src/anlauf.rs` nach — der wohnt im
+/// Binaerprogramm und ist von hier aus nicht erreichbar, deshalb dieselben
+/// Griffe in derselben Reihenfolge:
+///
+/// 1. kein Scan, weil keiner gelingt — der Fehler wird zum Grund der Stoerung
+/// 2. die Zuordnung kommt aus dem zuletzt gespeicherten Scan
+/// 3. die Stoerung steht, bevor der erste Takt gelaufen ist
+pub fn aufbauen_ohne_bus(regeln: Busregeln) -> Anlage {
+    // Ein frueherer Betriebstag: einmal gescannt, einmal benannt. Genau das
+    // findet ein Rechner nach dem Stromausfall in seiner Datenbank vor.
+    let mut vorlauf = MockQuelle::neu("mock", &Bestueckung::beispiel());
+    let kennung = vorlauf.kennung();
+    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let bus_id = konfiguration
+        .bus_sichern("mock", "Hausbus", "mock", None)
+        .expect("Bus anlegen");
+    konfiguration
+        .scan_sichern(
+            bus_id,
+            &vorlauf.scannen().expect("Mock scannt immer erfolgreich"),
+            0,
+        )
+        .expect("Scan sichern");
+
+    let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
+    quelle.busschalter().ausfallen();
+
+    let grund = quelle
+        .scannen()
+        .expect_err("der Bus ist aus — der Scan darf nicht gelingen");
+    let funde = konfiguration
+        .letzter_scan(bus_id)
+        .expect("letzten Scan lesen");
+    let zuordnung = konfiguration
+        .zuordnung_aufbauen(&kennung, &funde)
+        .expect("Zuordnung aufbauen");
+
+    verdrahten(
+        quelle,
+        konfiguration,
+        bus_id,
+        funde,
+        zuordnung,
+        regeln,
+        Some(grund),
+    )
+}
+
+/// Verdrahtet die Teile so, wie `main.rs` es tut.
+#[allow(clippy::too_many_arguments)]
+fn verdrahten(
+    quelle: MockQuelle,
+    konfiguration: Konfiguration,
+    bus_id: i64,
+    funde: Vec<Kanalfund>,
+    zuordnung: Zuordnung,
+    regeln: Busregeln,
+    anlauffehler: Option<QuellenFehler>,
+) -> Anlage {
+    let geber = quelle.eingangsgeber();
+    let busschalter = quelle.busschalter();
+
     let (abbild, schreibrecht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
     let (zuordnungsgeber, zuordnungspost) = zuordnungspost();
@@ -72,6 +145,12 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
     let zaehler = Arc::new(Betriebszaehler::default());
     let aufsicht = Busaufsicht::neu();
     let scanauftrag = Scanauftrag::neu();
+
+    // Gestoert, bevor der erste Takt gelaufen ist: das Band steht damit, bevor
+    // der erste Browser fragt.
+    if let Some(grund) = &anlauffehler {
+        aufsicht.stoerung_erklaert(grund);
+    }
 
     let zyklus = Zyklus::neu(Ausstattung {
         quelle: Box::new(quelle),

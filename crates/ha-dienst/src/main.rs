@@ -30,6 +30,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod anlauf;
+
 use ha_api::{Bedienwelt, Bus};
 use ha_kern::befehl::befehlsqueue;
 use ha_kern::quelle::{Busaufsicht, Quelle, Scanauftrag};
@@ -146,6 +148,11 @@ fn starten() -> Result<(), Box<dyn Error>> {
     );
 
     // Quellenauswahl: die einzige Stelle im Programm, die beide Adapter kennt.
+    //
+    // **Beide Konstruktoren fassen keine Hardware an.** Der EtherCAT-Adapter
+    // oeffnet sich verzoegert beim ersten Scan; ob die Karte da, eingeschaltet
+    // und erreichbar ist, entscheidet sich also erst unten — und dort ist es
+    // kein Grund mehr, den Dienst nicht zu starten.
     let (mut quelle, art): (Box<dyn Quelle>, &str) = if argumente.mock {
         println!("Starte im Mock-Modus.");
         (
@@ -154,44 +161,19 @@ fn starten() -> Result<(), Box<dyn Error>> {
         )
     } else {
         println!("Starte auf EtherCAT über {}.", argumente.schnittstelle);
-        // Prueft Schnittstelle und Rechte und startet den TX/RX-Thread.
-        // Schlaegt das fehl, sagt die Meldung warum — insbesondere bei
-        // fehlendem CAP_NET_RAW, das sich sonst als "kein Interface
-        // gefunden" tarnt.
         (
-            Box::new(EtherCatQuelle::neu("ethercat", &argumente.schnittstelle)?),
+            Box::new(EtherCatQuelle::neu("ethercat", &argumente.schnittstelle)),
             "ethercat",
         )
     };
 
-    // Bus-Scan vor dem ersten Takt — er darf allokieren und dauern, der Zyklus
-    // laeuft noch nicht.
     let kennung = quelle.kennung();
-    let funde = quelle.scannen()?;
-
     let bus_id = konfiguration.bus_sichern(
         kennung.text(),
         "Hausbus",
         art,
         (!argumente.mock).then_some(argumente.schnittstelle.as_str()),
     )?;
-
-    // Erst vergleichen, dann sichern: danach waere die Konfiguration
-    // angeglichen und der Abgleich faende naturgemaess keine Abweichung mehr.
-    let abgleich = konfiguration.abgleichen(bus_id, &funde)?;
-    konfiguration.scan_sichern(bus_id, &funde, jetzt())?;
-    abgleich_melden(&abgleich);
-
-    // Die Zuordnung kommt aus der Datenbank, nicht mehr eins zu eins aus dem
-    // Scan: benannte Kanaele unter ihrem Namen, alle uebrigen unter ihrer
-    // Adresse. Was der Scan nicht gefunden hat, steht nicht darin.
-    let zuordnung = konfiguration.zuordnung_aufbauen(&kennung, &funde)?;
-    println!("{} Datenpunkte im Betrieb.", zuordnung.anzahl());
-
-    // Das Schreibrecht entsteht hier genau einmal und wandert sofort in die
-    // Sicherheitsschicht. Danach besitzt es niemand sonst.
-    let (abbild, schreibrecht) = kern_starten();
-    let sicherheit = Sicherheitsschicht::neu(schreibrecht);
 
     let (absender, empfaenger) = befehlsqueue();
     let (zuordnungsgeber, zuordnungspost) = zuordnungspost();
@@ -202,9 +184,32 @@ fn starten() -> Result<(), Box<dyn Error>> {
     // die Bedien-Welt liest. Ohne ihn wuesste die Oberflaeche nicht, warum
     // gerade nichts schaltet.
     let aufsicht = Busaufsicht::neu();
-    // Damit ein spaeter angeforderter Scan an einem Stand ansetzt, der schon
-    // einmal gemeldet wurde.
-    scanauftrag.ergebnis_melden(funde.clone(), None);
+
+    // Bus-Scan vor dem ersten Takt — er darf allokieren und dauern, der Zyklus
+    // laeuft noch nicht. Scheitert er, geht die Anlage trotzdem in Betrieb:
+    // gestoert, mit dem Grund im Band und der Leiter, die den Bus holt.
+    let anlauf = anlauf::anlaufen(
+        quelle.as_mut(),
+        &mut konfiguration,
+        &aufsicht,
+        &scanauftrag,
+        bus_id,
+        &kennung,
+        jetzt(),
+    )?;
+    anlauf_melden(&anlauf);
+
+    // Das Schreibrecht entsteht hier genau einmal und wandert sofort in die
+    // Sicherheitsschicht. Danach besitzt es niemand sonst.
+    let (abbild, schreibrecht) = kern_starten();
+    let sicherheit = Sicherheitsschicht::neu(schreibrecht);
+
+    let anlauf::Anlauf {
+        funde,
+        abgleich,
+        zuordnung,
+        fehler: _,
+    } = anlauf;
 
     let mut zyklus = Zyklus::neu(Ausstattung {
         quelle,
@@ -335,6 +340,30 @@ fn ende_beschreiben(
     }
 
     gruende.join("; ")
+}
+
+/// Schreibt ins Journal, womit die Anlage in den Betrieb geht.
+///
+/// Der Grund fuer einen fehlenden Bus steht hier im Klartext und nicht nur im
+/// Busband: wer spaeter nachsieht, warum die Anlage nach dem Stromausfall
+/// zwanzig Sekunden brauchte, findet ihn nur hier.
+fn anlauf_melden(anlauf: &anlauf::Anlauf) {
+    if let Some(fehler) = &anlauf.fehler {
+        eprintln!("Der Bus antwortet beim Start nicht: {fehler}");
+        eprintln!(
+            "Die Anlage startet trotzdem. Die Oberfläche läuft, das Busband nennt den Grund, \
+             und der Bus wird selbsttätig geholt."
+        );
+        println!(
+            "Bus-Abgleich: entfällt — der Bus wurde beim Start nicht erreicht. \
+             {} Kanäle aus dem zuletzt gespeicherten Scan.",
+            anlauf.funde.len()
+        );
+    } else {
+        abgleich_melden(&anlauf.abgleich);
+    }
+
+    println!("{} Datenpunkte im Betrieb.", anlauf.zuordnung.anzahl());
 }
 
 /// Meldet Abweichungen zwischen Konfiguration und Bus.

@@ -32,7 +32,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
-use ha_kern::quelle::Kanalfund;
+use ha_kern::quelle::{Kanalfund, Klemmenangabe};
 use ha_kern::zuordnung::{Eintrag, Zuordnung};
 
 pub use abgleich::{Abgleich, Befund};
@@ -292,6 +292,53 @@ impl Konfiguration {
         )?;
         transaktion.commit()?;
         Ok(())
+    }
+
+    /// Der zuletzt gespeicherte Scan, in derselben Form, in der ihn eine Quelle
+    /// liefern wuerde.
+    ///
+    /// # Wofuer das da ist
+    ///
+    /// Der Dienst kommt hoch, auch wenn der Bus beim Start nicht antwortet —
+    /// nach einem Stromausfall ist genau das der Normalfall, denn die Klemmen
+    /// brauchen laenger als der Rechner. Ohne Funde haette die Oberflaeche dann
+    /// **null Datenpunkte**: ein leeres Haus mit einem Band darueber, kaum
+    /// besser als eine tote Adresse.
+    ///
+    /// Die Datenbank weiss aber bereits alles, was ein [`Kanalfund`] enthaelt —
+    /// sie hat es beim letzten [`Konfiguration::scan_sichern`] bekommen. Damit
+    /// steht das Haus vollstaendig da, mit unbekannten Istwerten und dem Grund
+    /// im Busband: **derselbe Anblick wie bei einer Stoerung im Betrieb**.
+    ///
+    /// Das ist ausdruecklich eine Erinnerung, keine Messung. Was hier
+    /// herauskommt, sagt "so war es beim letzten Scan", nicht "so ist es". Die
+    /// Sicherheitsschicht behandelt es entsprechend: sobald der Bus wieder
+    /// antwortet, verwirft
+    /// [`bus_neu_gescannt`](ha_sicherheit::Sicherheitsschicht::bus_neu_gescannt)
+    /// jeden Sollwert, dessen Kanal die Erinnerung nicht bestaetigt hat.
+    pub fn letzter_scan(&self, bus_id: i64) -> Result<Vec<Kanalfund>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT k.adresse, k.nummer, k.richtung,
+                    kl.position, kl.hersteller, kl.typ, kl.revision
+             FROM kanal k
+             JOIN klemme kl ON kl.id = k.klemme_id
+             WHERE k.bus_id = ?1
+             ORDER BY kl.position, k.nummer",
+        )?;
+        let zeilen = abfrage.query_map(params![bus_id], |zeile| {
+            Ok(Kanalfund {
+                adresse: Kanaladresse::neu(zeile.get::<_, String>(0)?),
+                kanal: zeile.get::<_, i64>(1)? as u16,
+                richtung: richtung_aus_text(&zeile.get::<_, String>(2)?),
+                klemme: Klemmenangabe {
+                    position: zeile.get::<_, i64>(3)? as u16,
+                    hersteller: zeile.get(4)?,
+                    typ: zeile.get(5)?,
+                    revision: zeile.get::<_, i64>(6)? as u32,
+                },
+            })
+        })?;
+        Ok(zeilen.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Alle gespeicherten Klemmen eines Busses mit ihren Kanaelen.

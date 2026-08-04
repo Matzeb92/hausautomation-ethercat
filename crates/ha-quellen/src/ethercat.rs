@@ -5,7 +5,9 @@
 //! Drei Dinge laufen hier nebeneinander:
 //!
 //! - ein **TX/RX-Thread**, der die Rahmen ueber den Raw-Socket schiebt. Er
-//!   gehoert `ethercrab` und wird in [`EtherCatQuelle::neu`] gestartet.
+//!   gehoert `ethercrab` und wird beim ersten [`Quelle::scannen`] gestartet —
+//!   nicht schon im Konstruktor, damit ein fehlender Bus den Dienst nicht am
+//!   Starten hindert. Siehe [`Verbindung`].
 //! - das **lokale Prozessabbild**: zwei flache Bytepuffer, die dieser Quelle
 //!   allein gehoeren. `lesen` und `schreiben` arbeiten nur darauf.
 //! - der **Buszyklus**, der die Puffer mit dem Prozessdatenabbild von
@@ -36,7 +38,9 @@ use std::time::Duration;
 
 use ethercrab::std::{ethercat_now, tx_rx_task};
 use ethercrab::subdevice_group::Op;
-use ethercrab::{DefaultLock, MainDevice, MainDeviceConfig, PduStorage, SubDeviceGroup, Timeouts};
+use ethercrab::{
+    DefaultLock, MainDevice, MainDeviceConfig, PduLoop, PduStorage, SubDeviceGroup, Timeouts,
+};
 
 use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand};
@@ -72,11 +76,52 @@ const START_ZEITGRENZE: Duration = Duration::from_secs(2);
 /// es je Prozess nur **eine** EtherCAT-Quelle geben — passend zu "ein Segment,
 /// ein Master-Port" aus `docs/hardware.md`. Ein zweiter Versuch liefert einen
 /// Fehler statt einer Panik.
+///
+/// # Warum das die Reihenfolge in [`EtherCatQuelle::verbinden`] bestimmt
+///
+/// `try_split` gelingt genau **einmal je Prozess**, und `tx_rx_task`
+/// verschluckt die beiden Haelften, wenn das Oeffnen des Sockets scheitert:
+/// sie wandern in die Funktion hinein und werden auf dem Fehlerweg
+/// weggeworfen. Zurueckholen laesst sich sichtbar nichts — `PduStorage` merkt
+/// sich nur, dass aufgeteilt wurde, nicht an wen.
+///
+/// Ein einziger Fehlversuch wuerde den Adapter also fuer die Lebensdauer des
+/// Prozesses lahmlegen. Deshalb steht **jede** Pruefung, die ohne den Bus
+/// auskommt, vor dem Aufteilen: Schnittstelle vorhanden, Karte eingeschaltet,
+/// Rechte da. Was danach noch schiefgehen kann, ist ein Rennen gegen einen im
+/// selben Augenblick gezogenen Stecker — und fuehrt zu
+/// [`Verbindung::Verbraucht`].
 static RAHMENSPEICHER: PduStorage<MAX_RAHMEN, MAX_RAHMEN_DATEN> = PduStorage::new();
 
 /// Die Gruppe, nachdem sie in OP ist. `DefaultLock` und `NoDc` sind die
 /// Vorgaben von `ethercrab`; verteilte Uhren braucht digitales Schalten nicht.
 type Busgruppe = SubDeviceGroup<MAX_SUBGERAETE, PDI_BYTES, DefaultLock, Op>;
+
+/// Der Weg zum Bus — und ob es ihn ueberhaupt noch geben kann.
+///
+/// # Warum die Verbindung nicht mehr im Konstruktor entsteht
+///
+/// Frueher oeffnete [`EtherCatQuelle::neu`] den Socket, und ein Fehlschlag
+/// beendete den ganzen Dienst. Nach einem Stromausfall hiess das: der Rechner
+/// kommt hoch, die Klemmen brauchen laenger, und der Bediener steht vor einer
+/// toten Adresse — genau dann, wenn er die Oberflaeche am dringendsten braucht.
+///
+/// Jetzt merkt sich `neu` nur den Namen. Geoeffnet wird beim ersten
+/// [`Quelle::scannen`], und das ist zugleich die zweite Sprosse der Leiter aus
+/// dem Busausfall-Auftrag. Ein fehlender Bus beim Start und ein fehlender Bus
+/// im Betrieb laufen dadurch ueber denselben Weg — ohne eine einzige Zeile in
+/// `ha-laufzeit`.
+enum Verbindung {
+    /// Noch nie geoeffnet. Der Rahmenspeicher ist unberuehrt, ein Versuch ist
+    /// jederzeit moeglich.
+    Getrennt,
+    /// Der Socket steht und der TX/RX-Thread laeuft.
+    Offen(MainDevice<'static>),
+    /// Der Rahmenspeicher ist aufgeteilt, der Socket dabei aber verloren
+    /// gegangen. Aus diesem Zustand fuehrt kein Weg zurueck — siehe
+    /// [`RAHMENSPEICHER`].
+    Verbraucht(String),
+}
 
 /// Wo ein Kanal im lokalen Prozessabbild liegt. Im Takt nachgeschlagen.
 #[derive(Debug, Clone, Copy)]
@@ -99,7 +144,7 @@ struct Lage {
 pub struct EtherCatQuelle {
     kennung: QuellenId,
     schnittstelle: String,
-    maindevice: MainDevice<'static>,
+    verbindung: Verbindung,
     gruppe: Option<Busgruppe>,
     /// Nach Position geordnet, gleiche Reihenfolge wie `gruppe.iter()`.
     lagen: Vec<Lage>,
@@ -110,87 +155,149 @@ pub struct EtherCatQuelle {
 }
 
 impl EtherCatQuelle {
-    /// Prueft die Voraussetzungen, oeffnet den Socket und startet den
-    /// TX/RX-Thread.
+    /// Merkt sich, welche Schnittstelle bedient werden soll. **Fasst keine
+    /// Hardware an.**
     ///
     /// `schnittstelle` ist der Name des Netzwerk-Interfaces, z. B. `eth0`.
-    pub fn neu(
-        kennung: impl Into<String>,
-        schnittstelle: impl Into<String>,
-    ) -> Result<Self, QuellenFehler> {
-        let kennung = QuellenId::neu(kennung);
-        let schnittstelle = schnittstelle.into();
-
-        // Erst die beiden Fragen beantworten, die sonst als irrefuehrender
-        // Socket-Fehler zurueckkommen. Siehe `docs/hardware.md`, "Rechte".
-        schnittstelle_pruefen(&schnittstelle)?;
-        rechte_pruefen()?;
-
-        let (sender, empfaenger, rahmenschleife) = RAHMENSPEICHER.try_split().map_err(|_| {
-            QuellenFehler::NichtUnterstuetzt(
-                "mehr als eine EtherCAT-Quelle je Prozess — der Rahmenspeicher \
-                 laesst sich nur einmal aufteilen",
-            )
-        })?;
-
-        // Der Socket wird im Thread geoeffnet und sein Ergebnis
-        // zurueckgemeldet, damit ein Fehler beim Oeffnen hier ankommt und
-        // nicht still in einem Thread verschwindet.
-        let (rueckmeldung, antwort) = mpsc::channel();
-        let name = schnittstelle.clone();
-        thread::Builder::new()
-            .name(String::from("ethercat-tx-rx"))
-            .spawn(move || match tx_rx_task(&name, sender, empfaenger) {
-                Ok(aufgabe) => {
-                    let _ = rueckmeldung.send(Ok(()));
-                    let _ = async_io::block_on(aufgabe);
-                }
-                Err(fehler) => {
-                    let _ = rueckmeldung.send(Err(fehler.to_string()));
-                }
-            })
-            .map_err(|fehler| {
-                QuellenFehler::Zyklus(format!("TX/RX-Thread nicht startbar: {fehler}"))
-            })?;
-
-        match antwort.recv_timeout(START_ZEITGRENZE) {
-            Ok(Ok(())) => {}
-            Ok(Err(grund)) => return Err(socket_fehler_deuten(&schnittstelle, &grund)),
-            Err(_) => {
-                return Err(QuellenFehler::Zyklus(format!(
-                    "TX/RX-Thread hat sich nach {} s nicht gemeldet",
-                    START_ZEITGRENZE.as_secs()
-                )))
-            }
-        }
-
-        let maindevice = MainDevice::new(
-            rahmenschleife,
-            Timeouts {
-                pdu: RAHMEN_ZEITGRENZE,
-                wait_loop_delay: Duration::from_millis(2),
-                mailbox_response: Duration::from_millis(1000),
-                ..Default::default()
-            },
-            MainDeviceConfig::default(),
-        );
-
-        Ok(Self {
-            kennung,
-            schnittstelle,
-            maindevice,
+    ///
+    /// Dass hier nichts scheitern kann, ist Absicht und keine Nachlaessigkeit:
+    /// der Dienst muss hochkommen, auch wenn die Karte fehlt, ausgeschaltet ist
+    /// oder der Bus schweigt. Geoeffnet wird beim ersten [`Quelle::scannen`] —
+    /// siehe [`Verbindung`].
+    pub fn neu(kennung: impl Into<String>, schnittstelle: impl Into<String>) -> Self {
+        Self {
+            kennung: QuellenId::neu(kennung),
+            schnittstelle: schnittstelle.into(),
+            verbindung: Verbindung::Getrennt,
             gruppe: None,
             lagen: Vec::new(),
             belegungen: BTreeMap::new(),
             eingangsbild: Vec::new(),
             ausgangsbild: Vec::new(),
             zustand: Quellenzustand::Unbekannt,
-        })
+        }
     }
 
     pub fn schnittstelle(&self) -> &str {
         &self.schnittstelle
     }
+
+    /// Oeffnet den Socket und startet den TX/RX-Thread, falls noetig.
+    ///
+    /// Laeuft **ausserhalb** des Takts, gerufen aus [`Quelle::scannen`]. Ist
+    /// die Verbindung schon offen, kehrt sie sofort zurueck.
+    ///
+    /// Die Reihenfolge der Pruefungen ist keine Geschmacksfrage, sondern von
+    /// [`RAHMENSPEICHER`] erzwungen: erst alles, was ohne den Bus zu
+    /// beantworten ist, dann das Aufteilen, das sich nicht ruecknehmen laesst.
+    fn verbinden(&mut self) -> Result<(), QuellenFehler> {
+        match &self.verbindung {
+            Verbindung::Offen(_) => return Ok(()),
+            Verbindung::Verbraucht(grund) => return Err(verbraucht_melden(grund)),
+            Verbindung::Getrennt => {}
+        }
+
+        // Die drei Fragen, die sonst als irrefuehrender Socket-Fehler
+        // zurueckkommen. Siehe `docs/hardware.md`, "Rechte".
+        schnittstelle_pruefen(&self.schnittstelle)?;
+        schnittstelle_eingeschaltet_pruefen(&self.schnittstelle)?;
+        rechte_pruefen()?;
+
+        match socket_oeffnen(&self.schnittstelle) {
+            Ok(rahmenschleife) => {
+                self.verbindung = Verbindung::Offen(MainDevice::new(
+                    rahmenschleife,
+                    Timeouts {
+                        pdu: RAHMEN_ZEITGRENZE,
+                        wait_loop_delay: Duration::from_millis(2),
+                        mailbox_response: Duration::from_millis(1000),
+                        ..Default::default()
+                    },
+                    MainDeviceConfig::default(),
+                ));
+                Ok(())
+            }
+            Err(Oeffnungsfehler::VorDemAufteilen(fehler)) => Err(fehler),
+            Err(Oeffnungsfehler::SpeicherVerbraucht(grund)) => {
+                let fehler = verbraucht_melden(&grund);
+                self.verbindung = Verbindung::Verbraucht(grund);
+                Err(fehler)
+            }
+        }
+    }
+}
+
+/// Woran das Oeffnen gescheitert ist — und ob es dabei den Rahmenspeicher
+/// gekostet hat. Genau diese Unterscheidung entscheidet ueber das Leben des
+/// Prozesses, deshalb steht sie im Typ und nicht in einem Kommentar.
+enum Oeffnungsfehler {
+    /// Der Rahmenspeicher ist noch unberuehrt, ein spaeterer Versuch kann
+    /// gelingen.
+    VorDemAufteilen(QuellenFehler),
+    /// Aufgeteilt und trotzdem gescheitert. Kein Weg zurueck.
+    SpeicherVerbraucht(String),
+}
+
+/// Teilt den Rahmenspeicher auf, oeffnet den Socket und startet den
+/// TX/RX-Thread.
+fn socket_oeffnen(schnittstelle: &str) -> Result<PduLoop<'static>, Oeffnungsfehler> {
+    let (sender, empfaenger, rahmenschleife) = RAHMENSPEICHER.try_split().map_err(|()| {
+        Oeffnungsfehler::VorDemAufteilen(QuellenFehler::NichtUnterstuetzt(
+            "mehr als eine EtherCAT-Quelle je Prozess — der Rahmenspeicher \
+             laesst sich nur einmal aufteilen",
+        ))
+    })?;
+
+    // Ab hier ist der Rahmenspeicher vergeben. Jeder Fehlerweg von hier bis
+    // zum Ende der Funktion kostet ihn.
+
+    // Der Socket wird im Thread geoeffnet und sein Ergebnis zurueckgemeldet,
+    // damit ein Fehler beim Oeffnen hier ankommt und nicht still in einem
+    // Thread verschwindet.
+    let (rueckmeldung, antwort) = mpsc::channel();
+    let name = String::from(schnittstelle);
+    thread::Builder::new()
+        .name(String::from("ethercat-tx-rx"))
+        .spawn(move || match tx_rx_task(&name, sender, empfaenger) {
+            Ok(aufgabe) => {
+                let _ = rueckmeldung.send(Ok(()));
+                let _ = async_io::block_on(aufgabe);
+            }
+            Err(fehler) => {
+                let _ = rueckmeldung.send(Err(fehler.to_string()));
+            }
+        })
+        .map_err(|fehler| {
+            Oeffnungsfehler::SpeicherVerbraucht(format!("TX/RX-Thread nicht startbar: {fehler}"))
+        })?;
+
+    match antwort.recv_timeout(START_ZEITGRENZE) {
+        Ok(Ok(())) => Ok(rahmenschleife),
+        Ok(Err(grund)) => Err(Oeffnungsfehler::SpeicherVerbraucht(
+            socket_fehler_deuten(schnittstelle, &grund).to_string(),
+        )),
+        // Der Thread lebt vielleicht noch und meldet sich spaeter — die
+        // Haelften sind damit weder zurueck noch verlaesslich in Benutzung.
+        // Auch das ist ein verbrauchter Rahmenspeicher.
+        Err(_) => Err(Oeffnungsfehler::SpeicherVerbraucht(format!(
+            "TX/RX-Thread hat sich nach {} s nicht gemeldet",
+            START_ZEITGRENZE.as_secs()
+        ))),
+    }
+}
+
+/// Die Meldung zum verbrauchten Rahmenspeicher.
+///
+/// Sie sagt drei Dinge, weil genau die drei jetzt zaehlen: was passiert ist,
+/// warum kein Versuch mehr hilft, und dass der Neustart schon laeuft.
+fn verbraucht_melden(grund: &str) -> QuellenFehler {
+    QuellenFehler::Endgueltig(format!(
+        "Der EtherCAT-Adapter lässt sich in diesem Prozess nicht mehr öffnen: {grund}\n  \
+         Der Rahmenspeicher von ethercrab ist vergeben und lässt sich nicht zurückholen. \
+         Weitere Versuche wären aussichtslos.\n  \
+         Der Dienst beendet sich deshalb. systemd startet ihn neu, und weil er auch ohne \
+         Bus hochkommt, ist die Oberfläche in wenigen Sekunden wieder da."
+    ))
 }
 
 impl Quelle for EtherCatQuelle {
@@ -202,21 +309,32 @@ impl Quelle for EtherCatQuelle {
         self.zustand.clone()
     }
 
-    /// Bus scannen, nach OP schalten und je Kanal einen Fund liefern.
+    /// Verbindung herstellen, Bus scannen, nach OP schalten und je Kanal einen
+    /// Fund liefern.
     ///
-    /// Laeuft vor dem ersten Takt und darf allokieren und dauern.
+    /// Laeuft **ausserhalb** des Takts und darf allokieren und dauern.
+    ///
+    /// **Hier wird auch geoeffnet.** Das ist die Stelle, an der ein fehlender
+    /// Bus beim Start und ein fehlender Bus im Betrieb zusammenlaufen: die
+    /// Leiter in `ha-laufzeit` ruft ab dem zweiten Versuch genau diese
+    /// Funktion, und ob dabei ein Socket neu entsteht oder nur ein Strang neu
+    /// gescannt wird, braucht sie nicht zu wissen.
     ///
     /// Geraete ohne Prozessdaten — Koppler, Abzweige, unbekannte Typen —
     /// liefern keinen Fund, zaehlen aber bei der Position mit. Nur so bleiben
     /// die Adressen der Klemmen dahinter ueber Umbauten hinweg stabil.
     fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler> {
+        self.verbinden()?;
+        let Verbindung::Offen(maindevice) = &self.verbindung else {
+            return Err(QuellenFehler::NichtVerbunden);
+        };
+
         let gruppe = async_io::block_on(
-            self.maindevice
-                .init_single_group::<MAX_SUBGERAETE, PDI_BYTES>(ethercat_now),
+            maindevice.init_single_group::<MAX_SUBGERAETE, PDI_BYTES>(ethercat_now),
         )
         .map_err(|fehler| QuellenFehler::Zyklus(format!("Bus-Scan fehlgeschlagen: {fehler}")))?;
 
-        let gruppe = async_io::block_on(gruppe.into_op(&self.maindevice)).map_err(|fehler| {
+        let gruppe = async_io::block_on(gruppe.into_op(maindevice)).map_err(|fehler| {
             QuellenFehler::Zyklus(format!("Übergang nach OP fehlgeschlagen: {fehler}"))
         })?;
 
@@ -226,7 +344,7 @@ impl Quelle for EtherCatQuelle {
         let mut eingang_gesamt = 0usize;
         let mut ausgang_gesamt = 0usize;
 
-        for (index, subgeraet) in gruppe.iter(&self.maindevice).enumerate() {
+        for (index, subgeraet) in gruppe.iter(maindevice).enumerate() {
             // Position wie im Schaltschrank abgezaehlt, Koppler eingerechnet.
             let position = u16::try_from(index + 1).unwrap_or(u16::MAX);
             let identitaet = subgeraet.identity();
@@ -346,12 +464,15 @@ impl Quelle for EtherCatQuelle {
         let Some(gruppe) = self.gruppe.as_ref() else {
             return Err(QuellenFehler::NichtVerbunden);
         };
+        let Verbindung::Offen(maindevice) = &self.verbindung else {
+            return Err(QuellenFehler::NichtVerbunden);
+        };
 
         // Die Sperren um das Prozessdatenabbild gehoeren `ethercrab` und sind
         // unbestritten: sie werden je Subgeraet genommen und sofort wieder
         // abgegeben. Ueber `tx_rx` hinweg darf keine gehalten werden — das
         // waere eine Verklemmung, denn `tx_rx` nimmt dieselbe Sperre.
-        for (index, subgeraet) in gruppe.iter(&self.maindevice).enumerate() {
+        for (index, subgeraet) in gruppe.iter(maindevice).enumerate() {
             let lage = self.lagen[index];
             if lage.ausgang_bytes == 0 {
                 continue;
@@ -362,13 +483,13 @@ impl Quelle for EtherCatQuelle {
             );
         }
 
-        if let Err(fehler) = async_io::block_on(gruppe.tx_rx(&self.maindevice)) {
+        if let Err(fehler) = async_io::block_on(gruppe.tx_rx(maindevice)) {
             let fehler = QuellenFehler::Zyklus(fehler.to_string());
             self.zustand = Quellenzustand::Gestoert(fehler.clone());
             return Err(fehler);
         }
 
-        for (index, subgeraet) in gruppe.iter(&self.maindevice).enumerate() {
+        for (index, subgeraet) in gruppe.iter(maindevice).enumerate() {
             let lage = self.lagen[index];
             if lage.eingang_bytes == 0 {
                 continue;
@@ -438,6 +559,78 @@ fn schnittstelle_pruefen(name: &str) -> Result<(), QuellenFehler> {
         "Netzwerk-Schnittstelle \"{name}\" gibt es nicht. Vorhanden: {}",
         schnittstellen_auflisten().join(", ")
     )))
+}
+
+/// Bitnummer von `IFF_UP` aus `<linux/if.h>`: das unterste Bit der Flags.
+const IFF_UP: u32 = 0x1;
+
+/// Ist die Karte eingeschaltet?
+///
+/// # Warum das eine eigene Pruefung ist
+///
+/// Eine ausgeschaltete Karte verhaelt sich tueckisch: sie steht in
+/// `ip link show`, sie hat ihren Namen, der Socket laesst sich oeffnen, das
+/// Binden gelingt — und trotzdem verlaesst kein einziger Rahmen den Rechner.
+/// Der Fehler aeussert sich erst weit spaeter als "kein Geraet antwortet", und
+/// dann sucht man ihn am Bus statt an der Karte.
+///
+/// # Geprueft wird `IFF_UP`, nicht der `operstate`
+///
+/// `ip link show` schreibt "state DOWN" fuer **zwei verschiedene Dinge**, und
+/// sie zu verwechseln kostet Zeit:
+///
+/// - **administrativ aus** — `IFF_UP` fehlt. Niemand hat die Karte
+///   eingeschaltet. Nur das ist hier gemeint, und nur das behebt
+///   `ip link set … up`.
+/// - **kein Traeger** — `NO-CARRIER` bei gesetztem `IFF_UP`. Die Karte ist an,
+///   am anderen Ende haengt nur nichts: Kabel ab, Koppler stromlos.
+///
+/// Der zweite Fall darf das Oeffnen **nicht** aufhalten. Rahmen lassen sich
+/// dann zwar hinausschicken, ohne dass jemand antwortet — aber genau daraus
+/// wird eine gewoehnliche Busstoerung, aus der die Leiter zurueckfindet, sobald
+/// der Schaltschrank Strom hat. Das Oeffnen zu verweigern hiesse, den Adapter
+/// nie herzustellen, obwohl an ihm nichts fehlt.
+///
+/// Die Pruefung steht **vor** dem Aufteilen des [`RAHMENSPEICHER`]s und
+/// bewahrt ihn damit zugleich: eine ausgeschaltete Karte kostet so keinen
+/// Versuch, sondern nur eine klare Meldung.
+///
+/// Die Quelle schaltet die Karte **nicht selbst** ein, obwohl der Dienst
+/// `CAP_NET_ADMIN` besitzt. Wer eine Netzwerkkarte einschaltet, aendert den
+/// Zustand des Systems; das ist Sache der Unit, nicht des Adapters. Wie es
+/// dauerhaft geschieht, steht in `docs/betrieb.md`.
+fn schnittstelle_eingeschaltet_pruefen(name: &str) -> Result<(), QuellenFehler> {
+    // Laesst sich die Datei nicht lesen oder nicht deuten, gilt die Pruefung
+    // als bestanden — dann spricht eben der Socket. Eine Diagnose darf keine
+    // neue Fehlerquelle werden.
+    let Ok(inhalt) = fs::read_to_string(format!("/sys/class/net/{name}/flags")) else {
+        return Ok(());
+    };
+
+    if ist_eingeschaltet(&inhalt) != Some(false) {
+        return Ok(());
+    }
+
+    Err(QuellenFehler::SchnittstelleAus(format!(
+        "Die Netzwerk-Schnittstelle \"{name}\" ist ausgeschaltet (IFF_UP fehlt). Über eine \
+         abgeschaltete Karte geht kein einziger EtherCAT-Rahmen.\n  \
+         Sofort:     sudo ip link set dev {name} up\n  \
+         Dauerhaft:  services.hausautomation schaltet sie selbst ein — siehe docs/betrieb.md, \
+         Abschnitt \"Die Karte muss eingeschaltet sein\"."
+    )))
+}
+
+/// Deutet den Inhalt von `/sys/class/net/<name>/flags` — eine Hexzahl mit
+/// `0x`-Vorsatz, etwa `0x1003`.
+///
+/// Als eigene Funktion, damit sich die Deutung ohne ausgeschaltete Karte
+/// pruefen laesst. `None` heisst: nicht deutbar.
+fn ist_eingeschaltet(flags: &str) -> Option<bool> {
+    let text = flags.trim();
+    let ziffern = text.strip_prefix("0x").unwrap_or(text);
+    u32::from_str_radix(ziffern, 16)
+        .ok()
+        .map(|flags| flags & IFF_UP != 0)
 }
 
 fn schnittstellen_auflisten() -> Vec<String> {
@@ -676,6 +869,37 @@ mod tests {
         #[test]
         fn vorhandene_schnittstelle_geht_durch() {
             assert_eq!(schnittstelle_pruefen("lo"), Ok(()));
+        }
+
+        /// Die Deutung der Flags, ohne dass eine Karte ausgeschaltet werden
+        /// muss. `0x1003` ist der Alltagsfall: UP, BROADCAST, MULTICAST.
+        #[test]
+        fn flags_sagen_ob_die_karte_laeuft() {
+            assert_eq!(ist_eingeschaltet("0x1003\n"), Some(true));
+            assert_eq!(ist_eingeschaltet("0x1002\n"), Some(false));
+            // Ohne Vorsatz und ohne Zeilenende — beides soll durchgehen.
+            assert_eq!(ist_eingeschaltet("1003"), Some(true));
+        }
+
+        /// Was sich nicht deuten laesst, haelt die Anlage nicht auf: dann
+        /// spricht der Socket. Eine Diagnose darf keine neue Fehlerquelle sein.
+        #[test]
+        fn undeutbare_flags_halten_nicht_auf() {
+            assert_eq!(ist_eingeschaltet("keine Zahl"), None);
+            assert_eq!(ist_eingeschaltet(""), None);
+        }
+
+        /// `lo` ist auf jedem Linux eingeschaltet.
+        #[test]
+        fn eingeschaltete_schnittstelle_geht_durch() {
+            assert_eq!(schnittstelle_eingeschaltet_pruefen("lo"), Ok(()));
+        }
+
+        /// Gibt es die Datei nicht, gilt die Pruefung als bestanden — die
+        /// fehlende Schnittstelle hat ihre eigene Meldung.
+        #[test]
+        fn fehlende_schnittstelle_faellt_hier_nicht_durch() {
+            assert_eq!(schnittstelle_eingeschaltet_pruefen("gibtesnicht0"), Ok(()));
         }
 
         #[test]

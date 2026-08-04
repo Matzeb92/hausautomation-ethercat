@@ -21,7 +21,8 @@ use std::error::Error;
 use std::fmt;
 
 use ha_kern::befehl::Befehl;
-use ha_kern::datenpunkt::{DatenpunktId, Wert};
+use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, Wert};
+use ha_kern::quelle::Kanalfund;
 use ha_kern::zuordnung::Zuordnung;
 use ha_kern::zustandsabbild::{Schreibrecht, Zustandsabbild};
 
@@ -181,6 +182,72 @@ impl Sicherheitsschicht {
         self.soll
             .retain(|_, stand| stand.wiederaufnahme == Wiederaufnahme::Erlaubt);
         abbild.behalten(&mut self.recht, |_| false);
+    }
+
+    /// Der Bus wurde neu gescannt. Verwirft jeden Sollwert, dessen Kanal nicht
+    /// mehr da ist oder in die andere Richtung zeigt.
+    ///
+    /// # Warum das sein muss
+    ///
+    /// Ein Sollwert kann den Bus ueberdauern — das ist gewollt: das Licht, das
+    /// vor der Stoerung an war, geht danach wieder an. Er kann sogar entstehen,
+    /// **bevor** der Bus je geantwortet hat, seit die Zuordnung beim Start aus
+    /// dem zuletzt gespeicherten Scan kommt. Wer nach einem Stromausfall vor
+    /// dem Panel steht und das Licht einschaltet, erzeugt genau das: einen
+    /// Sollwert, der auf den Bus wartet.
+    ///
+    /// Wartet er, waehrend jemand am Schaltschrank arbeitet, dann trifft er bei
+    /// der Rueckkehr womoeglich einen anderen physischen Ausgang als den
+    /// gemeinten — die Klemme getauscht, umgesteckt, eine Position
+    /// verschoben. Ein Befehl, den niemand mehr so gemeint hat, landet auf
+    /// einem Geraet, das niemand beobachtet.
+    ///
+    /// Deshalb dieselbe Entscheidung wie bei den Fahrbefehlen in
+    /// [`Sicherheitsschicht::bus_gestoert`]: im Zweifel verwerfen. Ohne
+    /// Sollwert gilt **aus**, und wer das Licht wieder haben will, drueckt
+    /// erneut — an einem Panel, das dann zeigt, was wirklich am Bus haengt.
+    ///
+    /// # Warum synchron im Zyklus und nicht in der Bedien-Welt
+    ///
+    /// Die Bedien-Welt gleicht dasselbe ab und baut daraus die neue Zuordnung,
+    /// aber sie tut es **spaeter**: ihr Wachposten schaut alle 250 ms nach
+    /// einem Scanergebnis. Bei 5 ms Takt liegen dazwischen rund fuenfzig Takte,
+    /// in denen der Zyklus die alten Sollwerte auf den neuen Strang schreibt.
+    /// Diese Luecke schliesst nur eine Pruefung, die zwischen dem Scan und dem
+    /// naechsten Takt liegt — hier.
+    ///
+    /// Die Istwerte fallen mit derselben Pruefung weg, und zwar auch bei
+    /// Eingaengen: was ein Kanal gemeldet hat, den es nicht mehr gibt, ist eine
+    /// Aussage ueber eine Anlage, die es nicht mehr gibt.
+    ///
+    /// # Was sie **nicht** faengt
+    ///
+    /// Eine Klemme, die an derselben Position durch eine andere desselben Typs
+    /// oder mit gleicher Kanalrichtung ersetzt wurde, behaelt ihre Adressen und
+    /// damit ihre Sollwerte. Dafuer braeuchte es den Vergleich der
+    /// Klemmentypen, den die Bedien-Welt gegen die Datenbank fuehrt und als
+    /// Befund meldet — der Zyklus kennt keine Klemmentypen.
+    pub fn bus_neu_gescannt(
+        &mut self,
+        abbild: &mut Zustandsabbild,
+        zuordnung: &Zuordnung,
+        funde: &[Kanalfund],
+    ) {
+        // Einmal aufgebaut statt je Sollwert durch die Funde gesucht: das laeuft
+        // zwischen zwei Takten, aber ein Haus hat leicht hundert Kanaele.
+        let am_bus: BTreeMap<&Kanaladresse, Leserichtung> = funde
+            .iter()
+            .map(|fund| (&fund.adresse, fund.richtung))
+            .collect();
+
+        let traegt_noch = |id: &DatenpunktId| {
+            zuordnung
+                .eintrag(id)
+                .is_some_and(|eintrag| am_bus.get(&eintrag.adresse) == Some(&eintrag.richtung))
+        };
+
+        self.soll.retain(|id, _| traegt_noch(id));
+        abbild.behalten(&mut self.recht, traegt_noch);
     }
 }
 
@@ -369,5 +436,132 @@ mod tests {
         // Und die Istwerte sind fort: was der Bus zuletzt meldete, gilt nicht
         // mehr.
         assert_eq!(abbild.lesen(&licht), None);
+    }
+
+    /// Was nach einem Scan mit den wartenden Sollwerten geschieht.
+    ///
+    /// Der Fall aus dem Betrieb: der Rechner kommt nach einem Stromausfall
+    /// hoch, bevor die Klemmen da sind. Die Zuordnung stammt aus dem zuletzt
+    /// gespeicherten Scan, der Bediener schaltet das Licht ein — und der
+    /// Sollwert wartet auf einen Bus, den noch niemand gesehen hat.
+    mod nach_einem_scan {
+        use super::*;
+
+        use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId};
+        use ha_kern::quelle::{Kanalfund, Klemmenangabe};
+        use ha_kern::zuordnung::Eintrag;
+
+        const LICHT: &str = "licht.kueche";
+        const KANAL: &str = "ethercat.p2.k1";
+
+        fn zuordnung_mit(richtung: Leserichtung) -> Zuordnung {
+            let mut zuordnung = Zuordnung::leer();
+            zuordnung.aufnehmen(
+                DatenpunktId::neu(LICHT),
+                Eintrag {
+                    quelle: QuellenId::neu("ethercat"),
+                    adresse: Kanaladresse::neu(KANAL),
+                    richtung,
+                },
+            );
+            zuordnung
+        }
+
+        fn fund(adresse: &str, richtung: Leserichtung) -> Kanalfund {
+            Kanalfund {
+                adresse: Kanaladresse::neu(adresse),
+                richtung,
+                klemme: Klemmenangabe {
+                    position: 2,
+                    hersteller: String::from("Beckhoff"),
+                    typ: String::from("EL2008"),
+                    revision: 0,
+                },
+                kanal: 1,
+            }
+        }
+
+        /// Baut eine Anlage mit einem wartenden Sollwert und einem bereits
+        /// gemeldeten Istwert.
+        fn wartendes_licht() -> (Sicherheitsschicht, Zustandsabbild, DatenpunktId) {
+            let (mut abbild, recht) = kern_starten();
+            let mut sicherheit = Sicherheitsschicht::neu(recht);
+            let licht = DatenpunktId::neu(LICHT);
+
+            sicherheit
+                .anwenden(Befehl::Schalten {
+                    datenpunkt: licht.clone(),
+                    wert: Wert::Digital(true),
+                })
+                .expect("Phase 1 lehnt nichts ab");
+            sicherheit.rueckmeldung(&mut abbild, &licht, Wert::Digital(true));
+
+            (sicherheit, abbild, licht)
+        }
+
+        /// Der gute Fall: es steht noch dieselbe Klemme da. Der Sollwert gilt.
+        #[test]
+        fn ein_bestaetigter_kanal_behaelt_seinen_sollwert() {
+            let (mut sicherheit, mut abbild, licht) = wartendes_licht();
+
+            sicherheit.bus_neu_gescannt(
+                &mut abbild,
+                &zuordnung_mit(Leserichtung::Ausgang),
+                &[fund(KANAL, Leserichtung::Ausgang)],
+            );
+
+            assert_eq!(
+                sicherheit.sollwert(&licht),
+                Wert::Digital(true),
+                "das Licht muss angehen, sobald der Bus antwortet"
+            );
+        }
+
+        /// Der Kanal ist nicht mehr am Bus — umgesteckt, ausgebaut, die Klemme
+        /// an eine andere Position gewandert. Der Sollwert traefe irgendetwas.
+        #[test]
+        fn ein_verschwundener_kanal_verliert_seinen_sollwert() {
+            let (mut sicherheit, mut abbild, licht) = wartendes_licht();
+
+            sicherheit.bus_neu_gescannt(
+                &mut abbild,
+                &zuordnung_mit(Leserichtung::Ausgang),
+                &[fund("ethercat.p3.k1", Leserichtung::Ausgang)],
+            );
+
+            assert_eq!(
+                sicherheit.sollwert(&licht),
+                Wert::Digital(false),
+                "der Sollwert wartet weiter — auf einen Ausgang, den es nicht mehr gibt"
+            );
+            assert_eq!(abbild.lesen(&licht), None);
+        }
+
+        /// An derselben Adresse sitzt jetzt ein **Eingang**. Dort hinein zu
+        /// schalten ergibt keinen Sinn, und der alte Ausgang ist fort.
+        #[test]
+        fn eine_andere_richtung_verliert_den_sollwert() {
+            let (mut sicherheit, mut abbild, licht) = wartendes_licht();
+
+            sicherheit.bus_neu_gescannt(
+                &mut abbild,
+                &zuordnung_mit(Leserichtung::Ausgang),
+                &[fund(KANAL, Leserichtung::Eingang)],
+            );
+
+            assert_eq!(sicherheit.sollwert(&licht), Wert::Digital(false));
+            assert_eq!(abbild.lesen(&licht), None);
+        }
+
+        /// Ein leerer Scan ist kein Grund, Sollwerte zu behalten: dann haengt
+        /// gar nichts mehr am Strang, was der Datenpunkt meinen koennte.
+        #[test]
+        fn ein_leerer_scan_verwirft_alles() {
+            let (mut sicherheit, mut abbild, licht) = wartendes_licht();
+
+            sicherheit.bus_neu_gescannt(&mut abbild, &zuordnung_mit(Leserichtung::Ausgang), &[]);
+
+            assert_eq!(sicherheit.sollwert(&licht), Wert::Digital(false));
+        }
     }
 }

@@ -409,3 +409,41 @@ fn wiederholter_scan_bleibt_stabil() {
     let busse = konfiguration.busse().expect("Busse");
     assert_eq!(busse[0].zuletzt_gescannt, Some(JETZT + 3600));
 }
+
+/// Der zuletzt gespeicherte Scan muss sich vollstaendig zurueckholen lassen.
+///
+/// Darauf ruht der Anlauf ohne Bus: kommt der Rechner nach einem Stromausfall
+/// hoch, bevor die Klemmen da sind, baut der Dienst seine Zuordnung aus dieser
+/// Erinnerung. Faellt hier etwas heraus, stuende die Oberflaeche mit einem
+/// halben Haus da — und niemand saehe, dass etwas fehlt.
+#[test]
+fn der_letzte_scan_kommt_unveraendert_zurueck() {
+    let (konfiguration, bus_id) = frisch_gescannt();
+
+    let erinnert = konfiguration
+        .letzter_scan(bus_id)
+        .expect("letzten Scan lesen");
+
+    assert_eq!(
+        erinnert,
+        bestueckung(),
+        "die Erinnerung weicht vom gespeicherten Scan ab"
+    );
+}
+
+/// Ein Bus, der noch nie gescannt wurde, erinnert sich an nichts — und das ist
+/// kein Fehler, sondern der Zustand einer frisch eingerichteten Anlage.
+#[test]
+fn ein_bus_ohne_scan_erinnert_sich_an_nichts() {
+    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let bus_id = konfiguration
+        .bus_sichern("mock", "Schaltschrank", "mock", None)
+        .expect("Bus anlegen");
+
+    assert_eq!(
+        konfiguration
+            .letzter_scan(bus_id)
+            .expect("letzten Scan lesen"),
+        Vec::new()
+    );
+}
