@@ -3,13 +3,21 @@
 # Umsetzung von `docs/betrieb.md`. Die Begruendungen stehen dort ausfuehrlich;
 # hier steht bei jeder Einstellung, warum sie so ist — damit niemand sie in zwei
 # Jahren "aufraeumt", ohne den Grund zu kennen.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, utils, ... }:
 
 let
   cfg = config.services.hausautomation;
 
   benutzer = "hausautomation";
   zustandsverzeichnis = "/var/lib/hausautomation";
+
+  # Die Geraete-Unit, die systemd zu der Karte fuehrt. `escapeSystemdPath`
+  # macht daraus den Namen, den systemd wirklich vergibt — bei `ethercat0`
+  # aendert sich nichts, bei einem Namen mit Sonderzeichen sehr wohl.
+  kartengeraet =
+    "sys-subsystem-net-devices-${utils.escapeSystemdPath cfg.schnittstelle}.device";
+
+  einschalten = "hausautomation-schnittstelle";
 
   sicherungsskript = pkgs.writeShellApplication {
     name = "hausautomation-sicherung";
@@ -200,13 +208,95 @@ in
       };
     };
 
+    # **Niemand ausser dem Dienst fasst diese Karte an.**
+    #
+    # Der NetworkManager wuerde sie sonst als gewoehnliche Ethernet-Karte
+    # behandeln: DHCP anfragen, eine Adresse setzen, sie bei Leerlauf wieder
+    # abschalten. Auf einem EtherCAT-Strang hat nichts davon etwas zu suchen —
+    # jeder IP-Rahmen dort ist Stoerung, und die Klemmen antworten ohnehin nicht.
+    #
+    # Die Angabe schadet nicht, wenn der NetworkManager gar nicht laeuft: dann
+    # wird die Liste nirgends gelesen.
+    networking.networkmanager.unmanaged =
+      lib.mkIf (!cfg.mock) [ "interface-name:${cfg.schnittstelle}" ];
+
+    # **Und jemand muss sie einschalten.**
+    #
+    # Genau hier lag der Fehler, der zu dieser Unit gefuehrt hat: solange der
+    # NetworkManager die Karte verwaltete, schaltete er sie nebenbei ein. Seit
+    # sie `unmanaged` ist, tut das niemand mehr — sie steht auf `state DOWN`,
+    # und ueber eine abgeschaltete Karte geht kein einziger Rahmen. Sichtbar
+    # wird das erst als "kein Geraet antwortet", also scheinbar als Busfehler.
+    #
+    # Warum eine eigene Unit und nicht:
+    #
+    # - **`systemd-networkd` mit `ActivationPolicy=always-up`.** Das schaltet
+    #   networkd auf dem ganzen Rechner scharf und legt sich mit dem
+    #   NetworkManager an, von dem die uebrigen Adressen kommen. Ein
+    #   Nebeneffekt, der weit groesser waere als das Problem.
+    # - **Die `.link`-Datei von oben.** Sie kennt kein "einschalten": sie
+    #   benennt, setzt MTU und MAC. Die Stellschraube gibt es dort nicht.
+    # - **Eine udev-Regel mit `RUN+=`.** Ginge, laeuft aber in einer
+    #   beschnittenen Umgebung und blockiert die udev-Warteschlange.
+    # - **`ExecStartPre` im Dienst selbst.** Der haette sogar `CAP_NET_ADMIN`
+    #   — aber der Dienst startet nicht mehr neu, wenn der Bus fehlt. Ein
+    #   einmaliges Einschalten beim ersten Start hilft nicht, wenn die Karte
+    #   spaeter umgesteckt wird.
+    #
+    # **Die Bindung an das Geraet ist der eigentliche Gewinn.** Die Unit laeuft
+    # jedes Mal, wenn die Karte auftaucht: nach dem Boot, nach dem Umstecken des
+    # USB-Adapters, nach dem Tausch. Ohne sie waere das Einschalten eine
+    # einmalige Handlung, und der erste gezogene Stecker haette sie erledigt.
+    systemd.services.${einschalten} = lib.mkIf (!cfg.mock) {
+      description = "EtherCAT-Karte ${cfg.schnittstelle} einschalten";
+      bindsTo = [ kartengeraet ];
+      after = [ kartengeraet ];
+      wantedBy = [ kartengeraet ];
+
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+
+        # Reihenfolge: **erst IPv6 aus, dann einschalten.**
+        #
+        # Andersherum bildet der Kernel im Augenblick des Einschaltens eine
+        # Link-Local-Adresse und schickt Router Solicitations und
+        # MLD-Meldungen auf den Strang — auf einen Bus, auf dem nur EtherCAT
+        # etwas zu suchen hat. Vorher gesetzt, entsteht sie gar nicht erst.
+        #
+        # Als Einstellung der Unit und nicht als `boot.kernel.sysctl`: die
+        # gaelte nur beim Systemstart und waere nach dem Umstecken des
+        # Adapters wieder fort.
+        # Der Bindestrich vor dem `sysctl` ist wichtig: laeuft der Kernel ohne
+        # IPv6, gibt es den Schalter nicht, und ohne ihn scheiterte die ganze
+        # Unit — die Karte bliebe aus. Das Abschalten von IPv6 ist eine
+        # Verbesserung, das Einschalten der Karte ist der Zweck.
+        ExecStart = [
+          "-${pkgs.procps}/bin/sysctl -w net.ipv6.conf.${cfg.schnittstelle}.disable_ipv6=1"
+          "${pkgs.iproute2}/bin/ip link set dev ${cfg.schnittstelle} up"
+        ];
+
+        # Mehr als das Netz braucht sie nicht anzufassen.
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+        ProtectHome = true;
+        PrivateTmp = true;
+      };
+    };
+
     systemd.tmpfiles.rules = lib.mkIf cfg.sicherung.enable [
       "d ${cfg.sicherung.verzeichnis} 0750 ${benutzer} ${benutzer} -"
     ];
 
     systemd.services.hausautomation = {
       description = "Hausautomatisierung";
-      after = [ "network.target" ];
+      after = [ "network.target" ] ++ lib.optional (!cfg.mock) "${einschalten}.service";
+
+      # **`wants`, nicht `requires`.** Die Karte soll eingeschaltet sein, bevor
+      # der erste Scan laeuft — aber wenn sie gar nicht da ist, startet der
+      # Dienst trotzdem. Er kommt seit dem Anlauf-Auftrag auch ohne Bus hoch,
+      # zeigt den Grund im Busband und holt ihn sich selbst. `requires` machte
+      # daraus wieder eine Abhaengigkeit von der Hardware.
+      wants = lib.optional (!cfg.mock) "${einschalten}.service";
       wantedBy = [ "multi-user.target" ];
 
       # **Endlos neu starten, ohne Aufgabegrenze.**
@@ -215,13 +305,16 @@ in
       # die Voreinstellung von systemd (fuenf Starts in zehn Sekunden) und der
       # Dienst bliebe stehen, bis jemand hinschaut.
       #
-      # Die Entscheidung ist bewusst gefallen: Der haeufigste Grund fuer einen
-      # Start-Absturz-Zyklus war ein gestoerter Bus, und der bringt den Prozess
-      # seit dem Busausfall-Auftrag nicht mehr um. Was bleibt, sind Faelle wie
-      # eine fehlende Netzwerkschnittstelle — und genau die kann von selbst
-      # zurueckkommen: der USB-Adapter hat sich im Betrieb schon einmal
-      # verabschiedet und kam nach dem Umstecken wieder. Endloses
-      # Weiterversuchen holt die Steuerung dann ohne Zutun zurueck.
+      # Was ueberhaupt noch zu einem Neustart fuehrt, ist seit dem
+      # Anlauf-Auftrag kurz aufgezaehlt: eine belegte Adresse, eine Datenbank,
+      # die sich nicht oeffnen laesst, und der verbrauchte Rahmenspeicher nach
+      # einem verlorenen USB-Adapter. Ein fehlender oder gestoerter Bus gehoert
+      # ausdruecklich **nicht** mehr dazu — weder im Betrieb noch beim Start.
+      #
+      # Die Ratengrenze bleibt trotzdem aus. Der verbrauchte Rahmenspeicher ist
+      # genau der Fall, in dem endloses Weiterversuchen die Steuerung ohne Zutun
+      # zurueckholt: der USB-Adapter hat sich im Betrieb schon einmal
+      # verabschiedet und kam nach dem Umstecken wieder.
       startLimitIntervalSec = 0;
 
       serviceConfig = {

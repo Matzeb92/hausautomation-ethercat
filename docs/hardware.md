@@ -45,6 +45,37 @@ sudo setcap cap_net_raw,cap_net_admin+eip ./target/release/<programm>
 Im Dauerbetrieb laeuft der Dienst als systemd-Unit mit den passenden
 Capabilities, nicht als root-Login.
 
+## Die Karte muss eingeschaltet sein
+
+Die zweithaeufigste Fehlerursache, und sie tarnt sich noch besser: **eine Karte,
+die niemand eingeschaltet hat.** Sie steht in `ip link show`, sie hat ihren
+Namen, der Raw-Socket laesst sich oeffnen und binden — nur verlaesst kein Rahmen
+den Rechner. Sichtbar wird das erst als "kein Geraet antwortet", also scheinbar
+als Busfehler.
+
+Sie tritt auf, sobald die Karte dem NetworkManager entzogen wird: der schaltete
+sie vorher nebenbei mit ein.
+
+**`state DOWN` heisst zweierlei**, und das zu verwechseln kostet Zeit:
+
+```bash
+ip -o link show ethercat0
+# <BROADCAST,MULTICAST> … state DOWN               → administrativ aus
+# <NO-CARRIER,BROADCAST,MULTICAST,UP> … state DOWN → an, aber kein Kabel/kein Strom
+cat /sys/class/net/ethercat0/flags   # 0x1003: unterstes Bit ist IFF_UP
+```
+
+- **Administrativ aus** (`UP` fehlt in der Klammer): niemand hat die Karte
+  eingeschaltet. `sudo ip link set dev ethercat0 up` behebt es. Der Dienst
+  prueft `IFF_UP` vor jedem Verbindungsversuch und sagt genau das im Klartext.
+- **`NO-CARRIER` bei gesetztem `UP`**: die Karte ist an, am anderen Ende haengt
+  nur nichts — Kabel ab oder der Koppler ist stromlos. Das haelt den Dienst
+  **nicht** auf: daraus wird eine gewoehnliche Busstoerung, aus der die
+  Wiederherstellung zurueckfindet, sobald der Schaltschrank Strom hat.
+
+Wie die Karte dauerhaft eingeschaltet wird, steht in `docs/betrieb.md`,
+Abschnitt "Die Karte muss eingeschaltet sein".
+
 ## Watchdog
 
 Klemmen schalten ihre Ausgaenge selbstaendig ab, wenn laenger als etwa 100 ms

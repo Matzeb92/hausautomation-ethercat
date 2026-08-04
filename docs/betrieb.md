@@ -273,6 +273,78 @@ Begruendungen:
 - **Der Bezug ist die Karte, nicht der Steckplatz.** Beim Tausch des Adapters
   wird eine Zeile geaendert — die MAC-Adresse — und sonst nichts.
 
+### Die Karte muss eingeschaltet sein
+
+Dritte Erkenntnis aus dem Betrieb, und sie folgt unmittelbar aus der zweiten:
+**nach dem Umbenennen stand die Karte auf `state DOWN`.**
+
+Der Zusammenhang ist tueckisch. Solange der NetworkManager die Karte verwaltete,
+schaltete er sie nebenbei mit ein — niemand musste daran denken. Sobald sie ihm
+entzogen wird, tut es niemand mehr. Eine ausgeschaltete Karte steht aber
+weiterhin in `ip link show`, sie hat ihren Namen, der Raw-Socket laesst sich
+oeffnen und binden. Nur verlaesst kein einziger Rahmen den Rechner. Der Fehler
+aeussert sich weit spaeter als "kein Geraet antwortet" — man sucht ihn am Bus,
+und er sitzt an der Karte.
+
+Der Adapter prueft deshalb `/sys/class/net/<name>/flags` auf `IFF_UP` und sagt es
+im Klartext, bevor er irgendetwas oeffnet. Ausdruecklich `IFF_UP` und **nicht**
+den `operstate`: `ip link show` schreibt "state DOWN" auch fuer eine
+eingeschaltete Karte ohne Traeger (`NO-CARRIER`, Kabel ab oder Koppler
+stromlos). Der Fall darf das Oeffnen nicht aufhalten — aus ihm wird eine
+gewoehnliche Busstoerung, aus der die Leiter zurueckfindet. Die Unterscheidung
+steht in `docs/hardware.md`.
+
+Eingeschaltet wird sie von einer eigenen Unit, die an das **Geraet** gebunden
+ist:
+
+```nix
+systemd.services.hausautomation-schnittstelle = {
+  bindsTo  = [ "sys-subsystem-net-devices-ethercat0.device" ];
+  after    = [ "sys-subsystem-net-devices-ethercat0.device" ];
+  wantedBy = [ "sys-subsystem-net-devices-ethercat0.device" ];
+  serviceConfig = {
+    Type = "oneshot";
+    RemainAfterExit = true;
+    ExecStart = [
+      "-… sysctl -w net.ipv6.conf.ethercat0.disable_ipv6=1"
+      "… ip link set dev ethercat0 up"
+    ];
+  };
+};
+networking.networkmanager.unmanaged = [ "interface-name:ethercat0" ];
+```
+
+Begruendungen:
+
+- **Die Bindung an das Geraet ist der eigentliche Gewinn.** Die Unit laeuft
+  jedes Mal, wenn die Karte auftaucht: nach dem Boot, nach dem Umstecken des
+  USB-Adapters, nach dem Tausch. Ein einmaliges Einschalten haette der erste
+  gezogene Stecker erledigt — und seit der Dienst ohne Bus hochkommt, startet er
+  auch nicht mehr neu, um es nachzuholen.
+- **Kein `systemd-networkd`.** `ActivationPolicy=always-up` waere die
+  naheliegende Loesung, schaltet aber networkd auf dem ganzen Rechner scharf und
+  legt sich mit dem NetworkManager an, von dem die uebrigen Adressen kommen.
+- **Nicht in der `.link`-Datei.** Die kennt kein "einschalten": sie benennt,
+  setzt MTU und MAC.
+- **Erst IPv6 aus, dann einschalten.** Andersherum bildet der Kernel im
+  Augenblick des Einschaltens eine Link-Local-Adresse und schickt Router
+  Solicitations und MLD-Meldungen auf einen Bus, auf dem nur EtherCAT etwas zu
+  suchen hat. Als Einstellung der Unit und nicht als `boot.kernel.sysctl`:
+  letztere gaelte nur beim Systemstart und waere nach dem Umstecken fort.
+- **Der Bindestrich vor `sysctl`.** Laeuft der Kernel ohne IPv6, gibt es den
+  Schalter nicht — ohne den Bindestrich scheiterte die Unit, und die Karte
+  bliebe aus.
+- **`unmanaged` fuer den NetworkManager.** Sonst holt er DHCP, setzt eine
+  Adresse und schaltet die Karte bei Leerlauf wieder ab. Jeder IP-Rahmen auf dem
+  Strang ist Stoerung.
+- **Der Dienst schaltet sie nicht selbst ein**, obwohl er `CAP_NET_ADMIN`
+  besitzt. Wer eine Netzwerkkarte einschaltet, aendert den Zustand des Systems;
+  das ist Sache der Unit, nicht des Adapters.
+
+Der Dienst haengt mit `wants` daran, nicht mit `requires`: die Karte soll
+eingeschaltet sein, bevor der erste Scan laeuft — fehlt sie ganz, startet er
+trotzdem.
+
 ### Der USB-Adapter taugt nicht fuer den Dauerbetrieb
 
 Zweite Erkenntnis aus dem Betrieb: Der verwendete USB-Adapter (RTL8153) ist
