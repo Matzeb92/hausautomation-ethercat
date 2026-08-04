@@ -107,12 +107,66 @@ der Natur eines erneuten Scans, siehe `docs/architektur.md`.
 
 ## Betrieb im Haus
 
-Der Betriebsstand ist ein Paket aus der Flake, kein Arbeitsverzeichnis. Das
+Der Betriebsstand ist ein gebautes Paket, kein Arbeitsverzeichnis. Das
 NixOS-Modul im selben Repo bringt den Dienst mit: eigener Benutzer,
 Capabilities statt root, Datenbank unter `/var/lib/hausautomation`, tägliche
 Sicherung. Die Begründungen stehen in `docs/betrieb.md`.
 
-### Einrichten
+Zum Einrichten gibt es zwei Wege — je nachdem, wie das Zielsystem gepflegt
+wird. **Das Modul hängt an keiner Stelle an der Flake**: `nix/modul.nix` lässt
+sich direkt importieren. Die Flake tut nur eins, sie setzt
+`services.hausautomation.paket` vor. Ein klassisches System mit Kanälen und
+`configuration.nix` muss also nicht umgestellt werden.
+
+### Einrichten — klassisches System mit `configuration.nix`
+
+In `/etc/nixos/configuration.nix`, `pkgs` steht dort schon im Funktionskopf:
+
+```nix
+  imports =
+    [ ./hardware-configuration.nix
+      /var/src/hausautomation/nix/modul.nix
+    ];
+
+  services.hausautomation = {
+    enable = true;
+
+    # Was sonst die Flake vorsetzt.
+    paket = pkgs.callPackage /var/src/hausautomation/nix/paket.nix { };
+
+    # Gibt der Karte über ihre MAC-Adresse den festen Namen ethercat0 —
+    # sonst hängt der Name an der USB-Portnummer. Ablesen: ip -o link show
+    netzwerkkarte.mac = "00:e0:4c:3d:5c:98";
+  };
+```
+
+Danach `sudo nixos-rebuild switch` wie gewohnt. Kein `nix flake`, keine
+experimentellen Funktionen, Rückrollen weiter über die Generationen.
+
+Zwei Folgen, die man kennen muss:
+
+- **nixpkgs kommt aus dem Kanal des Systems, nicht aus `flake.lock`.** Gebaut
+  wird mit der Rust-Toolchain des Kanals; `flake.lock` gilt dann nur noch für
+  `nix build` und `nix develop` im Arbeitsbaum. Ein `nix-channel --update` kann
+  damit den Bau des Dienstes verändern.
+- **Der Pfad im Import ist Teil der Systemkonfiguration.** Was dort liegt, geht
+  beim nächsten `switch` live — auch Uncommittetes, denn `nix/paket.nix`
+  filtert nach Pfaden, nicht nach Git. Für den Betrieb gehört deshalb ein
+  eigener Auscheckstand an einen festen Ort (`/var/src/hausautomation`), nicht
+  das Verzeichnis, in dem entwickelt wird.
+
+`systemd.network.links` setzt den festen Kartennamen auch dann, wenn
+`systemd-networkd` aus ist und die Adressen vom NetworkManager kommen:
+`.link`-Dateien liest udev, unabhängig von networkd.
+
+### Einrichten — Zielsystem mit Flake
+
+Pinnt das ganze System über `flake.lock`, und das Paket kommt von selbst aus
+derselben Flake. Preis: einmalige Umstellung, `nix.settings.experimental-features
+= [ "nix-command" "flakes" ]`, Kanäle sind für das System danach wirkungslos,
+und nixpkgs kann zweimal im Store liegen, wenn Projekt- und System-Input
+auseinanderlaufen. Lohnt, wenn das System gepinnt sein soll — nicht allein, um
+diesen Dienst zu aktivieren.
 
 In der `flake.nix` des Zielsystems:
 
@@ -150,7 +204,10 @@ Weitere Stellschrauben: `adresse` (Vorgabe `0.0.0.0:8080`), `schnittstelle`
 cargo test
 nix build .#hausautomation
 
-# auf dem Zielsystem
+# auf dem Zielsystem — klassisch
+sudo nixos-rebuild switch
+
+# auf dem Zielsystem — mit Flake
 sudo nixos-rebuild switch --flake .#hausrechner
 
 # zurück
