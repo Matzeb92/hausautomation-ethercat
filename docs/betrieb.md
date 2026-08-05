@@ -124,6 +124,7 @@ Bediener stand dann vor einer toten Adresse ohne jeden Hinweis.
 | Adresse belegt | **endet** | Der Riegel gegen zwei Master an einem Strang. Wer zuerst da ist, hat die Adresse; der zweite darf den Bus nicht anfassen. |
 | Datenbank nicht zu oeffnen | **endet** | Ohne Konfiguration waere die Oberflaeche eine Attrappe, in der jede Seite scheitert. |
 | Rahmenspeicher verbraucht | **endet** | Aus diesem Zustand fuehrt kein Weg zurueck (siehe unten). |
+| Karte verschwindet im Betrieb | **endet** | Mit dem TX/RX-Thread ist der Rahmenspeicher fort — derselbe Fall, nur spaeter. |
 | Schnittstelle fehlt | laeuft weiter | Der USB-Adapter kommt nach dem Umstecken wieder. |
 | Karte ausgeschaltet | laeuft weiter | Ein `ip link set up` genuegt, und der Dienst merkt es beim naechsten Versuch. |
 | `CAP_NET_RAW` fehlt | laeuft weiter | Kommt nicht von selbst zurueck — aber die Meldung im Busband ist vor Ort mehr wert als eine im Journal. |
@@ -172,8 +173,30 @@ mehr herstellen, gleich wie oft man es versucht.
 
 Der Adapter prueft deshalb **alles, was ohne den Bus zu beantworten ist, vor dem
 Aufteilen**: Schnittstelle vorhanden, Karte eingeschaltet, `CAP_NET_RAW` da.
-Damit bleibt als Restfall nur ein Rennen gegen einen im selben Augenblick
-gezogenen Stecker.
+Damit bleibt beim **Oeffnen** als Restfall nur ein Rennen gegen einen im selben
+Augenblick gezogenen Stecker.
+
+**Der zweite Weg dorthin ist die Karte, die im Betrieb verschwindet.** Genau das
+tat der USB-Adapter. Dann scheitert der Socket, die Aufgabe von `ethercrab`
+kehrt mit einem Fehler zurueck, und der TX/RX-Thread endet — **und nimmt beide
+Haelften des Rahmenspeichers mit**, denn herausgegeben werden sie nur bei einem
+geordneten Ende, nicht auf dem Fehlerweg. Das `MainDevice` bleibt dabei stehen
+und sieht unveraendert aus.
+
+Ohne eine eigene Beobachtung waere das von aussen eine gewoehnliche
+Busstoerung: die Leiter scannte alle 30 Sekunden weiter, jeder Versuch liefe in
+die Zeitgrenze, und das Busband verspraeche eine Wiederherstellung, die nicht
+mehr kommen kann — **auch dann nicht, wenn der Adapter wieder eingesteckt
+wird**, denn der Rahmenspeicher bleibt vergeben. Der Adapter fuehrt deshalb ein
+Lebenszeichen des TX/RX-Threads mit; faellt es, gilt die Verbindung beim
+naechsten Versuch als verbraucht.
+
+Bemerkt wird das **nicht im Takt**, sondern auf der zweiten Sprosse der Leiter:
+der Takt laeuft in die Zeitgrenze, nach fuenf Fehlschlaegen gilt der Bus als
+gestoert, der erste Wiederherstellungsversuch scheitert ebenfalls, und der
+zweite fuehrt ueber den Scan in das Herstellen der Verbindung. Dort faellt es
+auf. Das kostet gut eine halbe Sekunde und haelt dafuer die Stelle mit den
+haertesten Zusagen frei von einer zusaetzlichen Abfrage.
 
 Tritt er ein, endet der Prozess — und das ist keine Ausnahme von der Regel oben,
 sondern ihre Folge: **Weiterlaufen lohnt sich nur, solange Wiederherstellung

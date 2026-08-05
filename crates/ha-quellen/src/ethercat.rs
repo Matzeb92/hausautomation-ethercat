@@ -32,7 +32,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -116,11 +118,32 @@ enum Verbindung {
     /// jederzeit moeglich.
     Getrennt,
     /// Der Socket steht und der TX/RX-Thread laeuft.
-    Offen(MainDevice<'static>),
+    Offen(OffeneVerbindung),
     /// Der Rahmenspeicher ist aufgeteilt, der Socket dabei aber verloren
     /// gegangen. Aus diesem Zustand fuehrt kein Weg zurueck — siehe
     /// [`RAHMENSPEICHER`].
     Verbraucht(String),
+}
+
+struct OffeneVerbindung {
+    maindevice: MainDevice<'static>,
+    /// Faellt, sobald der TX/RX-Thread endet.
+    ///
+    /// # Warum das ueberwacht werden muss
+    ///
+    /// Verschwindet die Karte im Betrieb — der USB-Adapter ist im Haus schon
+    /// einmal auf USB-Ebene ausgestiegen —, dann scheitert der Socket, die
+    /// Aufgabe von `ethercrab` kehrt mit einem Fehler zurueck, und der Thread
+    /// endet. **Mit ihm sind die beiden Haelften des Rahmenspeichers fort**:
+    /// die Aufgabe gibt sie nur bei einem geordneten Ende heraus, nicht auf dem
+    /// Fehlerweg.
+    ///
+    /// Ohne diese Beobachtung saehe die Lage von aussen aus wie eine
+    /// gewoehnliche Busstoerung: die Leiter wuerde alle 30 Sekunden erneut
+    /// scannen, jeder Versuch liefe in die Zeitgrenze, und das Busband
+    /// verspraeche eine Wiederherstellung, die nicht mehr kommen kann — auch
+    /// dann nicht, wenn der Adapter wieder eingesteckt wird.
+    traeger_laeuft: Arc<AtomicBool>,
 }
 
 /// Wo ein Kanal im lokalen Prozessabbild liegt. Im Takt nachgeschlagen.
@@ -184,15 +207,37 @@ impl EtherCatQuelle {
 
     /// Oeffnet den Socket und startet den TX/RX-Thread, falls noetig.
     ///
-    /// Laeuft **ausserhalb** des Takts, gerufen aus [`Quelle::scannen`]. Ist
-    /// die Verbindung schon offen, kehrt sie sofort zurueck.
+    /// Laeuft **ausserhalb** des Takts, gerufen aus [`Quelle::scannen`]. Steht
+    /// die Verbindung und traegt sie noch, kehrt sie sofort zurueck.
     ///
     /// Die Reihenfolge der Pruefungen ist keine Geschmacksfrage, sondern von
     /// [`RAHMENSPEICHER`] erzwungen: erst alles, was ohne den Bus zu
     /// beantworten ist, dann das Aufteilen, das sich nicht ruecknehmen laesst.
+    ///
+    /// # Warum eine offene Verbindung trotzdem geprueft wird
+    ///
+    /// „Offen" heisst nicht „traegt". Verschwindet die Karte im Betrieb, endet
+    /// der TX/RX-Thread und nimmt beide Haelften des Rahmenspeichers mit —
+    /// das `MainDevice` bleibt aber stehen und sieht unveraendert aus. Ohne
+    /// diese Pruefung waere das von aussen eine gewoehnliche Busstoerung: die
+    /// Leiter scannte alle 30 Sekunden weiter, jeder Versuch liefe in die
+    /// Zeitgrenze, und das Busband verspraeche eine Wiederherstellung, die
+    /// nicht mehr kommen kann — auch dann nicht, wenn der Adapter wieder
+    /// eingesteckt wird. Siehe [`OffeneVerbindung::traeger_laeuft`].
     fn verbinden(&mut self) -> Result<(), QuellenFehler> {
         match &self.verbindung {
-            Verbindung::Offen(_) => return Ok(()),
+            // Offen und der Traeger laeuft: nichts zu tun.
+            Verbindung::Offen(offen) if offen.traeger_laeuft.load(Ordering::SeqCst) => {
+                return Ok(())
+            }
+            // Offen gewesen, aber der TX/RX-Thread ist fort — der Fall des
+            // verlorenen USB-Adapters. Der Rahmenspeicher ist mit ihm
+            // gegangen, also ist auch diese Verbindung verbraucht.
+            Verbindung::Offen(_) => {
+                let fehler = verbraucht_melden(TRAEGER_FORT);
+                self.verbindung = Verbindung::Verbraucht(String::from(TRAEGER_FORT));
+                return Err(fehler);
+            }
             Verbindung::Verbraucht(grund) => return Err(verbraucht_melden(grund)),
             Verbindung::Getrennt => {}
         }
@@ -204,17 +249,20 @@ impl EtherCatQuelle {
         rechte_pruefen()?;
 
         match socket_oeffnen(&self.schnittstelle) {
-            Ok(rahmenschleife) => {
-                self.verbindung = Verbindung::Offen(MainDevice::new(
-                    rahmenschleife,
-                    Timeouts {
-                        pdu: RAHMEN_ZEITGRENZE,
-                        wait_loop_delay: Duration::from_millis(2),
-                        mailbox_response: Duration::from_millis(1000),
-                        ..Default::default()
-                    },
-                    MainDeviceConfig::default(),
-                ));
+            Ok((rahmenschleife, traeger_laeuft)) => {
+                self.verbindung = Verbindung::Offen(OffeneVerbindung {
+                    maindevice: MainDevice::new(
+                        rahmenschleife,
+                        Timeouts {
+                            pdu: RAHMEN_ZEITGRENZE,
+                            wait_loop_delay: Duration::from_millis(2),
+                            mailbox_response: Duration::from_millis(1000),
+                            ..Default::default()
+                        },
+                        MainDeviceConfig::default(),
+                    ),
+                    traeger_laeuft,
+                });
                 Ok(())
             }
             Err(Oeffnungsfehler::VorDemAufteilen(fehler)) => Err(fehler),
@@ -240,7 +288,9 @@ enum Oeffnungsfehler {
 
 /// Teilt den Rahmenspeicher auf, oeffnet den Socket und startet den
 /// TX/RX-Thread.
-fn socket_oeffnen(schnittstelle: &str) -> Result<PduLoop<'static>, Oeffnungsfehler> {
+fn socket_oeffnen(
+    schnittstelle: &str,
+) -> Result<(PduLoop<'static>, Arc<AtomicBool>), Oeffnungsfehler> {
     let (sender, empfaenger, rahmenschleife) = RAHMENSPEICHER.try_split().map_err(|()| {
         Oeffnungsfehler::VorDemAufteilen(QuellenFehler::NichtUnterstuetzt(
             "mehr als eine EtherCAT-Quelle je Prozess — der Rahmenspeicher \
@@ -256,23 +306,31 @@ fn socket_oeffnen(schnittstelle: &str) -> Result<PduLoop<'static>, Oeffnungsfehl
     // Thread verschwindet.
     let (rueckmeldung, antwort) = mpsc::channel();
     let name = String::from(schnittstelle);
+    let traeger_laeuft = Arc::new(AtomicBool::new(true));
+    let im_thread = Arc::clone(&traeger_laeuft);
     thread::Builder::new()
         .name(String::from("ethercat-tx-rx"))
-        .spawn(move || match tx_rx_task(&name, sender, empfaenger) {
-            Ok(aufgabe) => {
-                let _ = rueckmeldung.send(Ok(()));
-                let _ = async_io::block_on(aufgabe);
+        .spawn(move || {
+            match tx_rx_task(&name, sender, empfaenger) {
+                Ok(aufgabe) => {
+                    let _ = rueckmeldung.send(Ok(()));
+                    let _ = async_io::block_on(aufgabe);
+                }
+                Err(fehler) => {
+                    let _ = rueckmeldung.send(Err(fehler.to_string()));
+                }
             }
-            Err(fehler) => {
-                let _ = rueckmeldung.send(Err(fehler.to_string()));
-            }
+            // Ende des Threads, gleich auf welchem Weg. Ab hier geht kein
+            // Rahmen mehr hinaus, und die Haelften des Rahmenspeichers sind
+            // fort — siehe `OffeneVerbindung::traeger_laeuft`.
+            im_thread.store(false, Ordering::SeqCst);
         })
         .map_err(|fehler| {
             Oeffnungsfehler::SpeicherVerbraucht(format!("TX/RX-Thread nicht startbar: {fehler}"))
         })?;
 
     match antwort.recv_timeout(START_ZEITGRENZE) {
-        Ok(Ok(())) => Ok(rahmenschleife),
+        Ok(Ok(())) => Ok((rahmenschleife, traeger_laeuft)),
         Ok(Err(grund)) => Err(Oeffnungsfehler::SpeicherVerbraucht(
             socket_fehler_deuten(schnittstelle, &grund).to_string(),
         )),
@@ -285,6 +343,13 @@ fn socket_oeffnen(schnittstelle: &str) -> Result<PduLoop<'static>, Oeffnungsfehl
         ))),
     }
 }
+
+/// Der Grund, mit dem eine im Betrieb verschwundene Karte die Verbindung
+/// verbraucht.
+///
+/// Als Konstante, damit die Meldung an den Bediener und der Test denselben
+/// Wortlaut benutzen.
+const TRAEGER_FORT: &str = "der TX/RX-Thread ist beendet; die Karte ist im Betrieb verschwunden";
 
 /// Die Meldung zum verbrauchten Rahmenspeicher.
 ///
@@ -325,9 +390,10 @@ impl Quelle for EtherCatQuelle {
     /// die Adressen der Klemmen dahinter ueber Umbauten hinweg stabil.
     fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler> {
         self.verbinden()?;
-        let Verbindung::Offen(maindevice) = &self.verbindung else {
+        let Verbindung::Offen(offen) = &self.verbindung else {
             return Err(QuellenFehler::NichtVerbunden);
         };
+        let maindevice = &offen.maindevice;
 
         let gruppe = async_io::block_on(
             maindevice.init_single_group::<MAX_SUBGERAETE, PDI_BYTES>(ethercat_now),
@@ -464,9 +530,18 @@ impl Quelle for EtherCatQuelle {
         let Some(gruppe) = self.gruppe.as_ref() else {
             return Err(QuellenFehler::NichtVerbunden);
         };
-        let Verbindung::Offen(maindevice) = &self.verbindung else {
+        // Der Traeger wird hier **nicht** geprueft: das gehoert nach
+        // `verbinden`. Endet der TX/RX-Thread im Betrieb, laeuft dieser Takt in
+        // die Zeitgrenze und meldet einen gewoehnlichen Busfehler — nach fuenf
+        // davon erklaert die Aufsicht die Stoerung, und die zweite Sprosse der
+        // Leiter fuehrt ueber `scannen` nach `verbinden`. Dort faellt auf, dass
+        // der Traeger fort ist. Ein zusaetzlicher Griff im Takt braechte
+        // hoechstens eine halbe Sekunde und stuende an der Stelle mit den
+        // haertesten Zusagen.
+        let Verbindung::Offen(offen) = &self.verbindung else {
             return Err(QuellenFehler::NichtVerbunden);
         };
+        let maindevice = &offen.maindevice;
 
         // Die Sperren um das Prozessdatenabbild gehoeren `ethercrab` und sind
         // unbestritten: sie werden je Subgeraet genommen und sofort wieder
@@ -919,6 +994,56 @@ mod tests {
             let fehler = socket_fehler_deuten("eth0", "No such device");
 
             assert!(matches!(fehler, QuellenFehler::Zyklus(_)));
+        }
+    }
+
+    /// Die Grenze zwischen "kommt von selbst zurueck" und "aussichtslos".
+    ///
+    /// An ihr haengt, ob der Prozess weiterlaeuft oder endet — und damit, ob
+    /// der Bediener nach einer Stoerung wieder eine Oberflaeche hat.
+    mod verbrauchte_verbindung {
+        use super::*;
+
+        /// Der Fall aus dem Betrieb: der USB-Adapter steigt auf USB-Ebene aus.
+        ///
+        /// Damit endet der TX/RX-Thread, und mit ihm sind beide Haelften des
+        /// Rahmenspeichers fort — die Aufgabe gibt sie nur bei einem
+        /// geordneten Ende heraus, nicht auf dem Fehlerweg. Weiterversuchen
+        /// waere aussichtslos, auch nach dem Wiedereinstecken.
+        ///
+        /// Der Fehler muss deshalb `endgueltig` sein. Waere er es nicht,
+        /// scannte die Leiter alle 30 Sekunden weiter und das Busband
+        /// verspraeche eine Wiederherstellung, die nicht mehr kommt.
+        #[test]
+        fn eine_im_betrieb_verschwundene_karte_ist_aussichtslos() {
+            let fehler = verbraucht_melden(TRAEGER_FORT);
+
+            assert!(
+                fehler.endgueltig(),
+                "die Leiter wuerde ewig weiterversuchen: {fehler}"
+            );
+
+            let text = fehler.to_string();
+            assert!(
+                text.contains("im Betrieb verschwunden"),
+                "die Meldung nennt den Grund nicht: {text}"
+            );
+            // Der Bediener soll im Busband lesen, dass der Neustart schon
+            // laeuft — sonst steht er vor einer Seite, die wortlos verschwindet.
+            assert!(
+                text.contains("systemd startet ihn neu"),
+                "die Meldung sagt nicht, wie es weitergeht: {text}"
+            );
+        }
+
+        /// Die Gegenprobe: ein gewoehnlicher Busfehler ist **nicht**
+        /// aussichtslos. Sonst beendete ein verlorener Rahmen den Prozess,
+        /// und im Haus fiele jedes Relais.
+        #[test]
+        fn ein_gewoehnlicher_busfehler_ist_es_nicht() {
+            assert!(!QuellenFehler::Zyklus(String::from("kein Gerät antwortet")).endgueltig());
+            assert!(!QuellenFehler::SchnittstelleFehlt(String::from("weg")).endgueltig());
+            assert!(!QuellenFehler::SchnittstelleAus(String::from("aus")).endgueltig());
         }
     }
 }

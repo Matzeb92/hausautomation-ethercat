@@ -473,6 +473,15 @@ der Sollzustand fort und alles startet aus — Sicherheitsregel 4.
 **Nur der Busausfall wird ueberlebt.** Endet eine der beiden Welten aus einem
 anderen Grund, gilt weiter: beide gehen gemeinsam.
 
+**Und nur, solange Wiederherstellung moeglich ist.** Verschwindet die Karte im
+Betrieb, endet der TX/RX-Thread von `ethercrab` und nimmt den Rahmenspeicher
+mit; danach laesst sich der Adapter in diesem Prozess nicht mehr herstellen,
+auch nicht nach dem Wiedereinstecken. Der Adapter erkennt das auf der zweiten
+Sprosse der Leiter und meldet `QuellenFehler::Endgueltig` — der Zyklus stellt
+den Grund ins Busband, laesst ihn eine halbe Sekunde stehen und beendet den
+Prozess. Einzelheiten in `docs/betrieb.md`, Abschnitt "Der verbrauchte
+Rahmenspeicher".
+
 Sichtbar ist der Zustand ueber `GET /api/bus` (Feld `stoerung`) und live ueber
 den WebSocket. Die Oberflaeche zeigt ihn als eigenes Band, getrennt vom Verlust
 der Verbindung zwischen Browser und Server — das sind zwei verschiedene
