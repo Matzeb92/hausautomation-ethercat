@@ -90,17 +90,48 @@ impl Sicherheitsschicht {
             // bringen, stellt her, was der Nutzer zuletzt wollte — mehr
             // passiert nicht. Siehe [`Wiederaufnahme`].
             Befehl::Schalten { datenpunkt, wert } => {
-                let stand = Sollstand {
-                    wert,
-                    wiederaufnahme: Wiederaufnahme::Erlaubt,
-                };
-                match self.soll.get_mut(&datenpunkt) {
-                    Some(vorhanden) => *vorhanden = stand,
-                    None => {
-                        self.soll.insert(datenpunkt, stand);
-                    }
-                }
+                self.soll_setzen(datenpunkt, wert, Wiederaufnahme::Erlaubt);
                 Ok(())
+            }
+            // Dasselbe wie ein Schaltbefehl, nur dass der Zielwert erst hier
+            // entsteht — aus dem Sollzustand, wie er in diesem Augenblick ist.
+            //
+            // **Deshalb steht das Umschalten hier und nicht bei seiner
+            // Quelle.** Wer das Gegenteil beim Erzeugen des Befehls
+            // ausrechnete, rechnete gegen einen Stand, der bis zum Anwenden
+            // schon ein anderer sein kann: zwei Bedienstellen, die kurz
+            // hintereinander umschalten, hoben sich dann gegenseitig auf,
+            // statt sich zu folgen. In der Reihenfolge der Befehlsqueue
+            // aufgeloest, folgt jeder Druck dem vorigen.
+            //
+            // Fuer die Wiederaufnahme gilt nichts anderes als beim Schalten:
+            // herausgekommen ist ein gehaltener Zustand, keine Bewegung.
+            Befehl::Umschalten { datenpunkt } => {
+                let umgekehrt = match self.sollwert(&datenpunkt) {
+                    Wert::Digital(an) => Wert::Digital(!an),
+                };
+                self.soll_setzen(datenpunkt, umgekehrt, Wiederaufnahme::Erlaubt);
+                Ok(())
+            }
+        }
+    }
+
+    /// Traegt einen geprueften Sollwert ein. Allokiert nur beim ersten Mal je
+    /// Datenpunkt — der Aufruf steht im Takt.
+    fn soll_setzen(
+        &mut self,
+        datenpunkt: DatenpunktId,
+        wert: Wert,
+        wiederaufnahme: Wiederaufnahme,
+    ) {
+        let stand = Sollstand {
+            wert,
+            wiederaufnahme,
+        };
+        match self.soll.get_mut(&datenpunkt) {
+            Some(vorhanden) => *vorhanden = stand,
+            None => {
+                self.soll.insert(datenpunkt, stand);
             }
         }
     }
@@ -307,6 +338,78 @@ mod tests {
             Ok(())
         );
         assert_eq!(sicherheit.sollwert(&id), Wert::Digital(false));
+    }
+
+    /// Der Wandschalter: umschalten kehrt den Sollwert um. Ohne vorherigen
+    /// Befehl gilt aus, der erste Druck macht also an.
+    #[test]
+    fn umschalten_kehrt_den_sollwert_um() {
+        let (_abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let id = DatenpunktId::neu("licht.flur");
+
+        assert_eq!(sicherheit.sollwert(&id), Wert::Digital(false));
+
+        for erwartet in [true, false, true] {
+            assert_eq!(
+                sicherheit.anwenden(Befehl::Umschalten {
+                    datenpunkt: id.clone(),
+                }),
+                Ok(())
+            );
+            assert_eq!(sicherheit.sollwert(&id), Wert::Digital(erwartet));
+        }
+    }
+
+    /// Der Grund, warum das Umschalten eine eigene Befehlsvariante ist: es wird
+    /// **beim Anwenden** aufgeloest, in der Reihenfolge der Queue. Panel und
+    /// Wandschalter folgen einander damit, statt sich aufzuheben.
+    #[test]
+    fn umschalten_folgt_dem_befehl_davor() {
+        let (_abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let id = DatenpunktId::neu("licht.flur");
+
+        // Das Panel schaltet ein.
+        sicherheit
+            .anwenden(Befehl::Schalten {
+                datenpunkt: id.clone(),
+                wert: Wert::Digital(true),
+            })
+            .expect("Phase 1 lehnt nichts ab");
+
+        // Der Wandschalter kommt danach und sieht den frischen Stand.
+        sicherheit
+            .anwenden(Befehl::Umschalten {
+                datenpunkt: id.clone(),
+            })
+            .expect("Phase 1 lehnt nichts ab");
+
+        assert_eq!(
+            sicherheit.sollwert(&id),
+            Wert::Digital(false),
+            "das Umschalten hat gegen einen veralteten Stand gerechnet"
+        );
+    }
+
+    /// Auch ein umgeschalteter Ausgang haelt nur einen Zustand — er darf eine
+    /// Stoerung ueberdauern wie jeder Schaltausgang.
+    #[test]
+    fn ein_umschaltbefehl_darf_wieder_aufgenommen_werden() {
+        let (_abbild, recht) = kern_starten();
+        let mut sicherheit = Sicherheitsschicht::neu(recht);
+        let id = DatenpunktId::neu("licht.flur");
+
+        sicherheit
+            .anwenden(Befehl::Umschalten {
+                datenpunkt: id.clone(),
+            })
+            .expect("Phase 1 lehnt nichts ab");
+
+        assert_eq!(
+            sicherheit.soll.get(&id).map(|stand| stand.wiederaufnahme),
+            Some(Wiederaufnahme::Erlaubt)
+        );
     }
 
     /// Ein Befehl allein aendert das Zustandsabbild nicht. Was dort steht,

@@ -27,6 +27,20 @@ pub struct Sicherung {
     pub busse: Vec<BusSicherung>,
     pub raeume: Vec<RaumSicherung>,
     pub geraete: Vec<GeraetSicherung>,
+    pub verknuepfungen: Vec<VerknuepfungSicherung>,
+}
+
+/// Eine Verknuepfung in der Sicherungsdatei.
+///
+/// Wie ueberall hier: Datenpunkt**namen** statt Zaehlnummern. Wer die Datei
+/// nach zwei Jahren oeffnet, soll `taster.flur → licht.flur` lesen und nicht
+/// `17 → 42`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerknuepfungSicherung {
+    pub eingang: String,
+    pub ausgang: String,
+    /// `"taster"` oder `"schalter"`.
+    pub art: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

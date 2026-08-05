@@ -135,7 +135,9 @@ davon laesst den Zyklus warten:
 
 1. den **Zustandsverteiler** — der Zyklus legt Abschriften hin
 2. die **Befehlsqueue** — der Zyklus holt ab, ohne zu warten
-3. die **Zuordnungspost** — eine geaenderte Konfiguration kommt als Ganzes
+3. die **Konfigurationspost** — eine geaenderte Konfiguration kommt als Ganzes,
+   und zwar Zuordnung und Verknuepfungen zusammen in einem
+   `Konfigurationsstand`
 
 Grund: Faellt der Bus-Zyklus laenger als etwa 100 ms aus, schalten die Klemmen
 ihre Ausgaenge per Watchdog selbstaendig ab — im ganzen Haus.
@@ -180,6 +182,78 @@ verlorene Takt gezaehlt (`Zyklus::verspaetete_takte`) und auf die Gegenwart
 aufgesetzt, statt im Eiltempo aufzuholen. Bleibt dieser Zaehler nicht bei
 nahezu null, ist die Anlage in Watchdog-Gefahr — er gehoert in die
 Diagnoseansicht.
+
+## Verknuepfungen: warum der Lichtschalter im Zyklus ausgewertet wird
+
+Eine **Verknuepfung** verbindet einen Eingang mit einem Ausgang: der
+Lichtschalter an der Wand schaltet das Licht, ohne dass jemand das Panel
+anfasst. n:m — ein Schalter kann mehrere Lichter schalten, ein Licht von
+mehreren Stellen schaltbar sein. Der Nutzer legt sie in der Oberflaeche an.
+
+Die Auswertung liegt im **Buszyklus** und nicht in der Bedien-Welt. Das ist
+eine bewusste Ausnahme von "der Zyklus haelt keine Fachlogik", und sie hat
+zwei Gruende:
+
+- **Verfuegbarkeit.** In der Bedien-Welt haenge der Lichtschalter an der
+  Tokio-Laufzeit. Ein Import, ein Export, ein langsamer Browser belegen die
+  Arbeitsfaeden — und der Schalter tut nichts. Das waere nicht einmal ein
+  Absturz: das gemeinsame Lebenszeichen faellt nicht, systemd saehe einen
+  gesunden Prozess, und niemand merkte es, bis jemand drueckt. Der Wandschalter
+  ist aber gerade das, was man benutzt, wenn das Panel nicht geht.
+- **Kurze Flanken.** Der Abholtakt der Bedien-Welt liegt bei 20 ms. Druecken
+  und Loslassen innerhalb eines Fensters landen im selben Schnappschuss und
+  sehen aus wie "nichts passiert". Der Zyklus sieht bei 5 ms jeden Takt.
+
+Der Preis bleibt klein, weil die Regel abgeschlossen ist: zwei Werte
+vergleichen, bei einer Flanke einen Befehl erzeugen. `ha_kern::verknuepfung`
+kennt keine Geraeteart, keine Rolle, keinen Raum und keine Uhr — nur
+`DatenpunktId` und `Wert`. Im Takt wird nur gelesen und verglichen; allokiert
+wird allein bei einer echten Flanke.
+
+**Eine Verknuepfung ist eine Befehlsquelle, kein zweiter Weg.** Was sie
+erzeugt, geht in dieselbe Befehlsqueue wie ein Druck aufs Panel und von dort
+durch `Sicherheitsschicht::anwenden`. Der Zyklus haelt dafuer eine eigene
+Abschrift des `Absender` und holt den Befehl im naechsten Takt selbst wieder
+ab — das kostet 5 ms und erhaelt dafuer die Zusage, dass es genau eine
+Einmuendung in die Sicherheitsschicht gibt.
+
+Fachlich ist sie **Handbedienung** (Stufe 2 der Prioritaetenordnung) und keine
+Automatik: ein Mensch drueckt, nichts entscheidet von selbst.
+
+### Warum das Umschalten ein eigener Befehl ist
+
+Ein Wandschalter kennt keinen Zielzustand, nur "das Gegenteil von jetzt".
+`Befehl::Umschalten` wird deshalb erst **beim Anwenden** aufgeloest, in der
+Reihenfolge der Queue, dort wo der Sollzustand liegt. Wuerde die Auswertung das
+Gegenteil selbst ausrechnen, rechnete sie gegen einen Stand, der bis zum
+Anwenden schon ein anderer sein kann — Panel und Wand hoben sich dann
+gegenseitig auf, statt einander zu folgen. Nebenbei muss die Auswertung den
+Sollzustand so gar nicht sehen.
+
+### Warum eine Flanke zwei bekannte Werte braucht
+
+Ausgewertet wird nur der Uebergang von einem bekannten zu einem anderen
+bekannten Wert. Alles andere faellt auf die sichere Seite, und daran haengen
+drei Zusagen, die sonst einzeln gebaut werden muessten:
+
+- **Beim Start** ist jeder Eingang unbekannt. Sonst legte jeder Neustart jedes
+  Licht um, dessen Schalter gerade geschlossen ist.
+- **Nach einer Busstoerung** hat `bus_gestoert` das Zustandsabbild geraeumt.
+  Die Rueckkehr des Busses erzeugt damit keine Geisterflanke.
+- **Nach einer Umkonfiguration** ist das Gedaechtnis neu und leer:
+  Konfigurieren schaltet nie ein Licht.
+
+Das Gedaechtnis steht dabei je **Eingang**, nicht je Verknuepfung — sonst
+braeuchte die erste Verknuepfung eines Tasters die Flanke auf, und die
+Wechselschaltung schaltete nur das erste Licht.
+
+### Was eine Verknuepfung nicht ueberlebt
+
+Einen toten Prozess. Bis systemd neu gestartet hat, geht nichts — und waehrend
+einer Busstoerung wird nicht ausgewertet, weil es keine frischen Eingangswerte
+gibt. Da sind die Ausgaenge ueber den Klemmen-Watchdog ohnehin abgefallen. Ein
+Schalter, der wirklich immer geht, muesste an der Steuerung vorbei verdrahtet
+sein.
 
 ## Abhaengigkeitsregeln
 
@@ -274,6 +348,11 @@ muesste.
   Tor (1 Impulsausgang), Sensor (1 Eingang).
 - **Raum** — Gruppierung fuer die Anzeige, frei benennbar und sortierbar.
 - **Gruppe** — geraeteuebergreifend, z. B. "alle Rollladen Suedseite".
+- **Verknuepfung** — ein Eingang schaltet einen Ausgang, n:m. Je Verknuepfung
+  waehlbar: **Taster** (schaltet bei der steigenden Flanke um) oder **Schalter**
+  (schaltet bei jeder Aenderung um, in beide Richtungen). Verknuepft wird nur,
+  was benannt ist; die Verknuepfung haengt an der Zuordnungszeile und nicht am
+  Namen, deshalb ueberlebt sie ein Umbenennen.
 - **Szene** — benannter Satz von Zielzustaenden.
 
 Alles davon legt der **Nutzer in der Oberflaeche** an. Nichts davon steht im

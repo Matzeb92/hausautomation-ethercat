@@ -35,7 +35,7 @@ use crate::KonfigFehler;
 /// **Eine gelaufene Migration wird nie geaendert.** Wer das Schema anpassen
 /// will, haengt eine neue an — sonst haben bestehende Anlagen ein anderes
 /// Schema als neue.
-const MIGRATIONEN: &[&str] = &[MIGRATION_1];
+const MIGRATIONEN: &[&str] = &[MIGRATION_1, MIGRATION_2];
 
 /// Schemaversion, die dieser Programmstand herstellt.
 pub const SCHEMA_VERSION: u32 = MIGRATIONEN.len() as u32;
@@ -130,6 +130,46 @@ CREATE TABLE geraet_datenpunkt (
 
 CREATE INDEX kanal_nach_klemme ON kanal (klemme_id);
 CREATE INDEX geraet_nach_raum ON geraet (raum_id);
+"#;
+
+/// Verknuepfungen: der Lichtschalter an der Wand schaltet das Licht.
+const MIGRATION_2: &str = r#"
+-- Ein Eingang schaltet einen Ausgang. n:m — ein Schalter kann mehrere Lichter
+-- schalten, ein Licht von mehreren Stellen schaltbar sein. Beides ergibt sich
+-- aus den Zeilen, ohne Sonderfall.
+--
+-- # Warum auf `zuordnung` verwiesen wird und nicht auf `kanal`
+--
+-- Verknuepfbar ist nur, was der Nutzer **benannt** hat — aus demselben Grund
+-- wie bei `geraet_datenpunkt`: eine Verknuepfung an einem unbenannten Kanal
+-- haenge an einem Namen, der sich beim naechsten Benennen aendert.
+--
+-- Der Verweis auf die Zeile statt auf den Namen hat eine Folge, die im Alltag
+-- zaehlt: **Umbenennen erhaelt die Verknuepfung.** `zuordnung_setzen` behaelt
+-- die Zeile und tauscht nur den Namen, also zeigt die Verknuepfung danach auf
+-- denselben Kanal unter neuem Namen. Wer beim Einmessen erst benennt und dann
+-- umbenennt, verliert nichts.
+--
+-- # Warum hier eine CHECK-Liste steht und bei `geraet.art` keine
+--
+-- `geraet.art` ist offen, weil eine neue Geraeteart nichts als einen neuen Wert
+-- braucht. Die Eingangsart dagegen ist eine **Regel, die der Buszyklus
+-- auswertet**: eine dritte Art ist ohne Code in `ha_kern::verknuepfung` nicht
+-- zu haben, und dann ist die Migration, die sie erlaubt, der kleinere Teil der
+-- Arbeit. Die Liste faengt dafuer ab, dass ein von Hand geaenderter Wert
+-- lautlos in einer Anlage landet, die ihn nicht kennt.
+CREATE TABLE verknuepfung (
+    id         INTEGER PRIMARY KEY,
+    eingang_id INTEGER NOT NULL REFERENCES zuordnung(id) ON DELETE CASCADE,
+    ausgang_id INTEGER NOT NULL REFERENCES zuordnung(id) ON DELETE CASCADE,
+    art        TEXT    NOT NULL CHECK (art IN ('taster', 'schalter')),
+    -- Dieselbe Strecke zweimal waere zweimal dasselbe Umschalten bei jedem
+    -- Druck — die Lampe bliebe, wie sie war.
+    UNIQUE (eingang_id, ausgang_id)
+);
+
+CREATE INDEX verknuepfung_nach_eingang ON verknuepfung (eingang_id);
+CREATE INDEX verknuepfung_nach_ausgang ON verknuepfung (ausgang_id);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

@@ -37,6 +37,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::datenpunkt::{Datenpunkt, DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use crate::quelle::Kanalfund;
+use crate::verknuepfung::Verknuepfungen;
 use crate::zustandsabbild::Zustandsabbild;
 
 /// Wo ein Datenpunkt physisch haengt.
@@ -146,45 +147,65 @@ impl Zuordnung {
     }
 }
 
-/// Sendeseite fuer eine neue Zuordnung. Klonbar, gehoert der Bedien-Welt.
+/// Alles, was der Zyklus aus der Konfiguration des Nutzers braucht.
+///
+/// # Warum beides zusammen reist und nicht in zwei Posten
+///
+/// Eine [`Verknuepfung`](crate::verknuepfung::Verknuepfung) nennt Datenpunkte
+/// beim Namen, und die Namen vergibt die Zuordnung. Kaemen sie getrennt an,
+/// gaebe es ein Fenster von einem oder mehreren Takten, in dem eine
+/// Verknuepfung auf einen Datenpunkt zeigt, den es unter diesem Namen gerade
+/// nicht gibt — nach einer Umbenennung genau der Moment, in dem der Nutzer
+/// hinsieht.
+///
+/// Zusammen ist es ein einziger Zeigertausch: entweder gilt der alte Stand
+/// ganz oder der neue ganz.
+#[derive(Debug, Default, Clone)]
+pub struct Konfigurationsstand {
+    pub zuordnung: Zuordnung,
+    pub verknuepfungen: Verknuepfungen,
+}
+
+/// Sendeseite fuer einen neuen Konfigurationsstand. Klonbar, gehoert der
+/// Bedien-Welt.
 #[derive(Debug, Clone)]
-pub struct Zuordnungsgeber(Sender<Zuordnung>);
+pub struct Standgeber(Sender<Konfigurationsstand>);
 
 /// Empfangsseite. Genau eine, im Echtzeit-Thread.
 #[derive(Debug)]
-pub struct Zuordnungsposteingang(Receiver<Zuordnung>);
+pub struct Standposteingang(Receiver<Konfigurationsstand>);
 
 /// Der Weg, auf dem eine geaenderte Konfiguration in den laufenden Zyklus
 /// kommt.
 ///
 /// Wie bei der Befehlsqueue: der Zyklus holt ab, ohne zu warten. Die
-/// Bedien-Welt baut die neue Zuordnung fertig aus der Datenbank und schickt sie
+/// Bedien-Welt baut den neuen Stand fertig aus der Datenbank und schickt ihn
 /// als Ganzes — der Zyklus faengt nie an, selbst nachzuschlagen.
-pub fn zuordnungspost() -> (Zuordnungsgeber, Zuordnungsposteingang) {
+pub fn konfigurationspost() -> (Standgeber, Standposteingang) {
     let (sender, receiver) = mpsc::channel();
-    (Zuordnungsgeber(sender), Zuordnungsposteingang(receiver))
+    (Standgeber(sender), Standposteingang(receiver))
 }
 
-impl Zuordnungsgeber {
-    pub fn senden(&self, zuordnung: Zuordnung) -> Result<(), ZuordnungFehler> {
+impl Standgeber {
+    pub fn senden(&self, stand: Konfigurationsstand) -> Result<(), ZuordnungFehler> {
         self.0
-            .send(zuordnung)
+            .send(stand)
             .map_err(|_| ZuordnungFehler::EmpfaengerFort)
     }
 }
 
-impl Zuordnungsposteingang {
-    /// Holt die zuletzt gesendete Zuordnung, ohne zu warten.
+impl Standposteingang {
+    /// Holt den zuletzt gesendeten Stand, ohne zu warten.
     ///
-    /// Liegen mehrere vor, gilt die neueste; die aelteren werden verworfen.
+    /// Liegen mehrere vor, gilt der neueste; die aelteren werden verworfen.
     /// Zwischenstaende einer Konfiguration nacheinander abzufahren haette
     /// keinen Wert — der Nutzer will den Stand, den er zuletzt gespeichert hat.
-    pub fn abholen(&self) -> Option<Zuordnung> {
-        let mut neueste = None;
-        while let Ok(zuordnung) = self.0.try_recv() {
-            neueste = Some(zuordnung);
+    pub fn abholen(&self) -> Option<Konfigurationsstand> {
+        let mut neuester = None;
+        while let Ok(stand) = self.0.try_recv() {
+            neuester = Some(stand);
         }
-        neueste
+        neuester
     }
 }
 
@@ -287,8 +308,8 @@ mod tests {
     }
 
     #[test]
-    fn zuordnungspost_liefert_den_neuesten_stand() {
-        let (geber, posteingang) = zuordnungspost();
+    fn konfigurationspost_liefert_den_neuesten_stand() {
+        let (geber, posteingang) = konfigurationspost();
         assert!(posteingang.abholen().is_none());
 
         for adresse in ["mock.p1.k1", "mock.p1.k2", "mock.p1.k3"] {
@@ -297,12 +318,56 @@ mod tests {
                 &QuellenId::neu("mock"),
                 &[fund(adresse, Leserichtung::Eingang)],
             );
-            assert_eq!(geber.senden(zuordnung), Ok(()));
+            assert_eq!(
+                geber.senden(Konfigurationsstand {
+                    zuordnung,
+                    verknuepfungen: Verknuepfungen::leer(),
+                }),
+                Ok(())
+            );
         }
 
         let abgeholt = posteingang.abholen().expect("drei Staende gesendet");
-        assert!(abgeholt.eintrag(&DatenpunktId::neu("mock.p1.k3")).is_some());
+        assert!(abgeholt
+            .zuordnung
+            .eintrag(&DatenpunktId::neu("mock.p1.k3"))
+            .is_some());
         assert!(posteingang.abholen().is_none());
+    }
+
+    /// Zuordnung und Verknuepfungen wechseln gemeinsam. Getrennt gaebe es ein
+    /// Fenster, in dem eine Verknuepfung auf einen Namen zeigt, den es gerade
+    /// nicht gibt.
+    #[test]
+    fn der_stand_traegt_beides_zusammen() {
+        use crate::verknuepfung::{Eingangsart, Verknuepfung};
+
+        let (geber, posteingang) = konfigurationspost();
+        let mut zuordnung = Zuordnung::leer();
+        zuordnung.aufnehmen(
+            DatenpunktId::neu("licht.flur"),
+            Eintrag {
+                quelle: QuellenId::neu("mock"),
+                adresse: Kanaladresse::neu("mock.p2.k1"),
+                richtung: Leserichtung::Ausgang,
+            },
+        );
+
+        assert_eq!(
+            geber.senden(Konfigurationsstand {
+                zuordnung,
+                verknuepfungen: Verknuepfungen::neu(vec![Verknuepfung {
+                    eingang: DatenpunktId::neu("taster.flur"),
+                    ausgang: DatenpunktId::neu("licht.flur"),
+                    art: Eingangsart::Taster,
+                }]),
+            }),
+            Ok(())
+        );
+
+        let abgeholt = posteingang.abholen().expect("ein Stand gesendet");
+        assert_eq!(abgeholt.zuordnung.anzahl(), 1);
+        assert_eq!(abgeholt.verknuepfungen.anzahl(), 1);
     }
 
     #[test]

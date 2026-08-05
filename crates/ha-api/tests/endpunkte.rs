@@ -653,3 +653,151 @@ async fn der_bus_meldet_seine_betriebszahlen() {
     assert_eq!(inhalt["busse"][0]["quellen_id"], json!("mock"));
     assert_eq!(inhalt["zyklus"]["takte"], json!(0));
 }
+
+// ----- Verknuepfungen ------------------------------------------------------
+
+/// Benennt Eingang und Ausgang, damit sie sich verknuepfen lassen.
+async fn benannte_anlage() -> (Router, gemeinsam::Aufbau) {
+    let aufbau = aufbauen();
+    let router = aufbau.router();
+
+    for (adresse, name) in [(EINGANG, "taster.flur"), (AUSGANG, "licht.flur")] {
+        let (kode, _) = anfragen(
+            &router,
+            "PUT",
+            &format!("/api/kanaele/{adresse}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK, "{adresse} nicht benennbar");
+    }
+
+    (router, aufbau)
+}
+
+#[tokio::test]
+async fn eine_verknuepfung_laesst_sich_anlegen_aendern_und_loeschen() {
+    let (router, _aufbau) = benannte_anlage().await;
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "POST",
+        "/api/verknuepfungen",
+        Some(json!({ "eingang": "taster.flur", "ausgang": "licht.flur", "art": "taster" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+    let id = inhalt["id"].as_i64().expect("Nummer");
+
+    let (kode, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert_eq!(kode, StatusCode::OK);
+    let liste = inhalt["verknuepfungen"].as_array().expect("Liste");
+    assert_eq!(liste.len(), 1);
+    assert_eq!(liste[0]["eingang"], "taster.flur");
+    assert_eq!(liste[0]["ausgang"], "licht.flur");
+    assert_eq!(liste[0]["art"], "taster");
+
+    let (kode, _) = anfragen(
+        &router,
+        "PATCH",
+        &format!("/api/verknuepfungen/{id}"),
+        Some(json!({ "art": "schalter" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+    let (_, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert_eq!(inhalt["verknuepfungen"][0]["art"], "schalter");
+
+    let (kode, _) = anfragen(
+        &router,
+        "DELETE",
+        &format!("/api/verknuepfungen/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+    let (_, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert!(inhalt["verknuepfungen"]
+        .as_array()
+        .expect("Liste")
+        .is_empty());
+}
+
+/// Eine Lampe, die einen Taster schalten soll, ist ein Konfigurationsfehler —
+/// und der Nutzer bekommt ihn als Klartext, nicht als leere Wirkung.
+#[tokio::test]
+async fn eine_verknuepfung_in_falscher_richtung_wird_abgewiesen() {
+    let (router, _aufbau) = benannte_anlage().await;
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "POST",
+        "/api/verknuepfungen",
+        Some(json!({ "eingang": "licht.flur", "ausgang": "taster.flur", "art": "taster" })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert!(
+        inhalt["fehler"]
+            .as_str()
+            .expect("Meldung")
+            .contains("kein Eingang"),
+        "unerwartet: {inhalt}"
+    );
+}
+
+/// Der Punkt aus CLAUDE.md: nichts loescht stillschweigend Nutzerkonfiguration.
+/// Der Nutzer erfaehrt, was daran haengt, und wie er es anders erreicht.
+#[tokio::test]
+async fn einen_namen_zu_loesen_wird_abgewiesen_solange_verknuepfungen_haengen() {
+    let (router, _aufbau) = benannte_anlage().await;
+    anfragen(
+        &router,
+        "POST",
+        "/api/verknuepfungen",
+        Some(json!({ "eingang": "taster.flur", "ausgang": "licht.flur", "art": "taster" })),
+    )
+    .await;
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "DELETE",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        None,
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    let meldung = inhalt["fehler"].as_str().expect("Meldung");
+    assert!(
+        meldung.contains("taster.flur → licht.flur"),
+        "die Meldung nennt nicht, was daran haengt: {meldung}"
+    );
+    assert!(
+        meldung.contains("Umbenennen"),
+        "die Meldung nennt nicht den Ausweg: {meldung}"
+    );
+
+    // Die Verknuepfung steht noch.
+    let (_, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert_eq!(inhalt["verknuepfungen"].as_array().expect("Liste").len(), 1);
+}
+
+/// Eine Verknuepfung, die es nicht gibt, ist ein 404 und kein stiller Erfolg.
+#[tokio::test]
+async fn eine_unbekannte_verknuepfung_meldet_sich() {
+    let (router, _aufbau) = benannte_anlage().await;
+
+    let (kode, _) = anfragen(&router, "DELETE", "/api/verknuepfungen/999", None).await;
+    assert_eq!(kode, StatusCode::NOT_FOUND);
+
+    let (kode, _) = anfragen(
+        &router,
+        "PATCH",
+        "/api/verknuepfungen/999",
+        Some(json!({ "art": "taster" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NOT_FOUND);
+}

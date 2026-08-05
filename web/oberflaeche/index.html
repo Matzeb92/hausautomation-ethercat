@@ -157,10 +157,39 @@
       </section>
 
       <section class="block">
+        <h2>Verknüpfungen</h2>
+        <p class="leise">
+          Ein Eingang schaltet einen Ausgang — der Lichtschalter an der Wand,
+          ohne Umweg über dieses Panel. Verknüpfungen werden im Buszyklus
+          ausgewertet und gelten auch dann, wenn die Bedienoberfläche gerade
+          nicht erreichbar ist. Verknüpfbar ist nur, was einen Namen hat.
+        </p>
+        <form id="verknuepfung-anlegen" class="zeilenformular">
+          <label class="feld">
+            <span>Eingang</span>
+            <select name="eingang" required></select>
+          </label>
+          <label class="feld">
+            <span>schaltet</span>
+            <select name="ausgang" required></select>
+          </label>
+          <label class="feld">
+            <span>Art</span>
+            <select name="art">
+              <option value="taster">Taster — schaltet beim Drücken um</option>
+              <option value="schalter">Schalter — schaltet bei jeder Änderung um</option>
+            </select>
+          </label>
+          <button class="taste" type="submit">Anlegen</button>
+        </form>
+        <ol id="verknuepfungen-liste" class="liste"></ol>
+      </section>
+
+      <section class="block">
         <h2>Sicherung</h2>
         <p class="leise">
-          Die Sicherung enthält Räume, Geräte und die Benennung der Kanäle
-          als eine Datei.
+          Die Sicherung enthält Räume, Geräte, Verknüpfungen und die Benennung
+          der Kanäle als eine Datei.
         </p>
         <div class="tastenreihe">
           <button id="knopf-sicherung-holen" class="taste" type="button">Konfiguration sichern</button>

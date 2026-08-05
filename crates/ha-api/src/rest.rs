@@ -51,6 +51,14 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/datenpunkte", get(datenpunkte))
         .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
         .route(
+            "/api/verknuepfungen",
+            get(verknuepfungen).post(verknuepfung_anlegen),
+        )
+        .route(
+            "/api/verknuepfungen/{id}",
+            patch(verknuepfung_aendern).delete(verknuepfung_loeschen),
+        )
+        .route(
             "/api/konfiguration",
             get(konfiguration_holen).put(konfiguration_einspielen),
         )
@@ -187,7 +195,7 @@ pub(crate) fn scanergebnis_uebernehmen(
 
     *sperren(&welt.letzter_scan) = ergebnis.funde.clone();
     *sperren(&welt.letzter_abgleich) = neuer_abgleich.clone();
-    welt.zuordnung_erneuern()?;
+    welt.stand_erneuern()?;
     *verarbeitet = ergebnis.stand;
 
     Ok(neuer_abgleich)
@@ -413,7 +421,7 @@ async fn zuordnung_setzen(
         konfiguration.zuordnung_setzen(&adresse, &datenpunkt, wunsch.bezeichnung.as_deref())?;
         konfiguration.datenpunkt_richtung(&datenpunkt)?
     };
-    welt.zuordnung_erneuern()?;
+    welt.stand_erneuern()?;
 
     // Ein Ausgang wird beim Umbenennen zurueckgesetzt — das gehoert gesagt,
     // weil dabei ein Licht ausgeht. Ein Eingang wird nicht geschaltet, er
@@ -444,7 +452,7 @@ async fn zuordnung_loesen(
             "der Kanal {adresse} ist nicht benannt"
         )));
     }
-    welt.zuordnung_erneuern()?;
+    welt.stand_erneuern()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -717,9 +725,7 @@ async fn geraet_schalten(
         datenpunkte,
     };
 
-    let befehl = geraet.schaltbefehl(wunsch.an)?;
-    let ha_kern::befehl::Befehl::Schalten { datenpunkt, wert } = befehl;
-    schalten(&welt, &datenpunkt, wert)
+    befehl_senden(&welt, geraet.schaltbefehl(wunsch.an)?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -741,6 +747,23 @@ async fn datenpunkt_schalten(
 }
 
 fn schalten(welt: &Bedienwelt, id: &DatenpunktId, wert: Wert) -> Result<StatusCode, Fehler> {
+    befehl_senden(
+        welt,
+        ha_kern::befehl::Befehl::Schalten {
+            datenpunkt: id.clone(),
+            wert,
+        },
+    )
+}
+
+/// Prueft, ob der Datenpunkt bedienbar ist, und legt den Befehl in die Queue.
+///
+/// Die eine Stelle, an der diese Schicht nach unten spricht. Was danach
+/// geschieht, entscheidet die Sicherheitsschicht — hier wird nur abgewiesen,
+/// was der Nutzer sofort erklaert bekommen soll, statt es im Zyklus verpuffen
+/// zu lassen.
+fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<StatusCode, Fehler> {
+    let id = befehl.datenpunkt();
     let zuordnung = welt.zuordnung();
     let Some(eintrag) = zuordnung.eintrag(id) else {
         return Err(Fehler::NichtVerfuegbar(format!(
@@ -758,10 +781,7 @@ fn schalten(welt: &Bedienwelt, id: &DatenpunktId, wert: Wert) -> Result<StatusCo
     }
 
     welt.befehle
-        .senden(ha_kern::befehl::Befehl::Schalten {
-            datenpunkt: id.clone(),
-            wert,
-        })
+        .senden(befehl)
         .map_err(|fehler| Fehler::Zyklus(fehler.to_string()))?;
 
     // Angenommen, nicht ausgefuehrt: der Befehl wirkt im naechsten Takt, und
@@ -769,6 +789,80 @@ fn schalten(welt: &Bedienwelt, id: &DatenpunktId, wert: Wert) -> Result<StatusCo
     // "erledigt" waere hier eine Behauptung ueber die Anlage, die diese Schicht
     // gar nicht pruefen kann.
     Ok(StatusCode::ACCEPTED)
+}
+
+// ----- Verknuepfungen ------------------------------------------------------
+
+async fn verknuepfungen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let zeilen = sperren(&welt.konfiguration).verknuepfungen()?;
+    Ok(Json(json!({
+        "verknuepfungen": zeilen.iter().map(|zeile| json!({
+            "id": zeile.id,
+            "eingang": zeile.eingang,
+            "ausgang": zeile.ausgang,
+            "art": zeile.art,
+            "eingang_bezeichnung": zeile.eingang_bezeichnung,
+            "ausgang_bezeichnung": zeile.ausgang_bezeichnung,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct VerknuepfungWunsch {
+    eingang: String,
+    ausgang: String,
+    art: String,
+}
+
+/// Legt eine Verknuepfung an: dieser Eingang schaltet diesen Ausgang.
+///
+/// Danach geht der neue Stand sofort an den Zyklus — ab dem naechsten Takt
+/// schaltet der Wandschalter. Kein Neustart, kein erneutes Scannen.
+async fn verknuepfung_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<VerknuepfungWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let id = sperren(&welt.konfiguration).verknuepfung_anlegen(
+        &wunsch.eingang,
+        &wunsch.ausgang,
+        &wunsch.art,
+    )?;
+    welt.stand_erneuern()?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+#[derive(Debug, Deserialize)]
+struct ArtWunsch {
+    art: String,
+}
+
+/// Aendert die Eingangsart. Die Strecke selbst bleibt — wer sie aendern will,
+/// meint eine andere Verknuepfung.
+async fn verknuepfung_aendern(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<ArtWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if !sperren(&welt.konfiguration).verknuepfung_art_setzen(id, &wunsch.art)? {
+        return Err(Fehler::NichtGefunden(format!(
+            "keine Verknüpfung mit der Nummer {id}"
+        )));
+    }
+    welt.stand_erneuern()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn verknuepfung_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if !sperren(&welt.konfiguration).verknuepfung_loeschen(id)? {
+        return Err(Fehler::NichtGefunden(format!(
+            "keine Verknüpfung mit der Nummer {id}"
+        )));
+    }
+    welt.stand_erneuern()?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ----- Datenpunkte ---------------------------------------------------------
@@ -871,7 +965,7 @@ async fn konfiguration_einspielen(
     }
 
     sperren(&welt.konfiguration).importieren(&sicherung)?;
-    welt.zuordnung_erneuern()?;
+    welt.stand_erneuern()?;
 
     Ok(Json(json!({
         "raeume": sicherung.raeume.len(),
@@ -942,11 +1036,19 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::DatenpunktUnbekannt(_) => StatusCode::NOT_FOUND,
         KonfigFehler::NameVergeben(_)
         | KonfigFehler::NameAnKanalVergeben { .. }
-        | KonfigFehler::NameIstFremdeKanaladresse { .. } => StatusCode::CONFLICT,
+        | KonfigFehler::NameIstFremdeKanaladresse { .. }
+        | KonfigFehler::VerknuepfungVorhanden { .. }
+        // Kein Fehler im Antrag, sondern ein Zustand, der ihm entgegensteht:
+        // erst die Verknuepfungen loesen, dann den Namen.
+        | KonfigFehler::DatenpunktInVerknuepfung { .. } => StatusCode::CONFLICT,
         KonfigFehler::NameLeer
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::SicherungVersion { .. }
-        | KonfigFehler::SicherungUnschluessig(_) => StatusCode::BAD_REQUEST,
+        | KonfigFehler::SicherungUnschluessig(_)
+        | KonfigFehler::EingangsartUnbekannt(_)
+        | KonfigFehler::DatenpunktUnbenannt(_)
+        | KonfigFehler::RichtungFalsch { .. }
+        | KonfigFehler::VerknuepfungAufSichSelbst(_) => StatusCode::BAD_REQUEST,
         KonfigFehler::Datenbank(_) | KonfigFehler::SchemaZuNeu { .. } => {
             StatusCode::INTERNAL_SERVER_ERROR
         }

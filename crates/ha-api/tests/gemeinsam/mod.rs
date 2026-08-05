@@ -19,7 +19,7 @@ use ha_kern::befehl::{befehlsqueue, Befehl, Empfaenger};
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Klemmenangabe, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Veroeffentlicher};
-use ha_kern::zuordnung::zuordnungspost;
+use ha_kern::zuordnung::konfigurationspost;
 use ha_kern::zustandsabbild::{kern_starten, Schreibrecht, Zustandsabbild};
 use ha_konfiguration::Konfiguration;
 
@@ -98,7 +98,7 @@ pub fn aufbauen() -> Aufbau {
 
     let (abbild, recht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
-    let (zuordnungsgeber, _posteingang) = zuordnungspost();
+    let (standgeber, _posteingang) = konfigurationspost();
     let (verteiler, veroeffentlicher) = verteilung_starten();
 
     // Der Posteingang wird hier absichtlich fallen gelassen: die API muss auch
@@ -111,7 +111,7 @@ pub fn aufbauen() -> Aufbau {
         verteiler,
         Arc::new(Betriebszaehler::default()),
         absender,
-        zuordnungsgeber,
+        standgeber,
         Arc::clone(&scanauftrag),
         Arc::clone(&aufsicht),
         Bus {

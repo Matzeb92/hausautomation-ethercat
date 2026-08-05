@@ -39,6 +39,7 @@
 
 use ha_kern::datenpunkt::QuellenId;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::zuordnung::Zuordnung;
 use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
 
@@ -47,6 +48,13 @@ pub struct Anlauf {
     pub funde: Vec<Kanalfund>,
     pub abgleich: Abgleich,
     pub zuordnung: Zuordnung,
+    /// Die Verknuepfungen aus der Datenbank.
+    ///
+    /// Sie haengen **nicht** am Scan: eine Verknuepfung, deren Kanal gerade
+    /// nicht am Bus ist, kostet nichts, weil ihr Eingang dann keinen Wert hat.
+    /// Damit gilt der Wandschalter ab dem ersten Takt — auch nach einem
+    /// Stromausfall, bei dem der Rechner vor den Klemmen oben ist.
+    pub verknuepfungen: Verknuepfungen,
     /// Gesetzt, wenn der Bus beim Start nicht erreichbar war. Dann sind `funde`
     /// eine Erinnerung aus der Datenbank und kein Messergebnis.
     pub fehler: Option<QuellenFehler>,
@@ -98,6 +106,7 @@ pub fn anlaufen(
                 funde,
                 abgleich,
                 zuordnung,
+                verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
                 fehler: None,
             });
         }
@@ -119,6 +128,7 @@ pub fn anlaufen(
         funde,
         abgleich: Abgleich::default(),
         zuordnung,
+        verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
         fehler: Some(fehler),
     })
 }

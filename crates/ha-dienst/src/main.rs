@@ -36,7 +36,7 @@ use ha_api::{Bedienwelt, Bus};
 use ha_kern::befehl::befehlsqueue;
 use ha_kern::quelle::{Busaufsicht, Quelle, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler};
-use ha_kern::zuordnung::zuordnungspost;
+use ha_kern::zuordnung::konfigurationspost;
 use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::{Abgleich, Befund, Konfiguration};
 use ha_laufzeit::{Ausstattung, Busregeln, LaufzeitFehler, Zyklus};
@@ -176,7 +176,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
     )?;
 
     let (absender, empfaenger) = befehlsqueue();
-    let (zuordnungsgeber, zuordnungspost) = zuordnungspost();
+    let (standgeber, konfigurationspost) = konfigurationspost();
     let (verteiler, veroeffentlicher) = verteilung_starten();
     let zaehler = Arc::new(Betriebszaehler::default());
     let scanauftrag = Scanauftrag::neu();
@@ -208,6 +208,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         funde,
         abgleich,
         zuordnung,
+        verknuepfungen,
         fehler: _,
     } = anlauf;
 
@@ -216,8 +217,12 @@ fn starten() -> Result<(), Box<dyn Error>> {
         sicherheit,
         abbild,
         befehle: empfaenger,
+        // Der Zyklus bekommt eine eigene Abschrift der Sendeseite: die
+        // Verknuepfungen legen ihre Befehle in dieselbe Queue wie das Panel.
+        eigene_befehle: absender.clone(),
         zuordnung: zuordnung.clone(),
-        zuordnungspost,
+        verknuepfungen,
+        konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
         scanauftrag: Arc::clone(&scanauftrag),
@@ -230,7 +235,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         verteiler,
         zaehler,
         absender,
-        zuordnungsgeber,
+        standgeber,
         scanauftrag,
         aufsicht,
         Bus {

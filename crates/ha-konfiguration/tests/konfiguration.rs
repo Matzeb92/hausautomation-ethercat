@@ -447,3 +447,281 @@ fn ein_bus_ohne_scan_erinnert_sich_an_nichts() {
         Vec::new()
     );
 }
+
+// ----- Verknuepfungen ------------------------------------------------------
+
+/// Eine gescannte und benannte Anlage: ein Taster, ein zweiter Taster, zwei
+/// Lichter. Der Ausgangspunkt fuer alles, was mit Verknuepfungen zu tun hat.
+fn benannte_anlage() -> (Konfiguration, i64) {
+    let (mut konfiguration, bus_id) = frisch_gescannt();
+    for (adresse, name) in [
+        ("mock.p1.k1", "taster.flur"),
+        ("mock.p1.k2", "taster.treppe"),
+        ("mock.p2.k1", "licht.flur"),
+        ("mock.p2.k2", "licht.treppe"),
+    ] {
+        konfiguration
+            .zuordnung_setzen(adresse, name, None)
+            .expect("benennen");
+    }
+    (konfiguration, bus_id)
+}
+
+/// n:m in beide Richtungen — mehr braucht der Auftrag nicht zu koennen.
+#[test]
+fn verknuepfungen_sind_n_zu_m() {
+    let (mut konfiguration, _) = benannte_anlage();
+
+    // Ein Taster schaltet zwei Lichter.
+    konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "taster")
+        .expect("anlegen");
+    konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.treppe", "taster")
+        .expect("anlegen");
+    // Und ein Licht haengt an zwei Tastern: die Wechselschaltung.
+    konfiguration
+        .verknuepfung_anlegen("taster.treppe", "licht.treppe", "schalter")
+        .expect("anlegen");
+
+    let zeilen = konfiguration.verknuepfungen().expect("lesen");
+    assert_eq!(zeilen.len(), 3);
+
+    let verknuepfungen = konfiguration.verknuepfungen_aufbauen().expect("aufbauen");
+    assert_eq!(verknuepfungen.anzahl(), 3);
+}
+
+/// Ein Lichtschalter, der auf einen Eingang zeigt, ist ein
+/// Konfigurationsfehler. Er soll auffallen, bevor jemand vor der Wand steht.
+#[test]
+fn die_richtung_wird_geprueft() {
+    let (mut konfiguration, _) = benannte_anlage();
+
+    let fehler = konfiguration
+        .verknuepfung_anlegen("licht.flur", "licht.treppe", "taster")
+        .expect_err("ein Ausgang ist kein Taster");
+    assert!(
+        matches!(fehler, KonfigFehler::RichtungFalsch { .. }),
+        "unerwartet: {fehler}"
+    );
+
+    let fehler = konfiguration
+        .verknuepfung_anlegen("taster.flur", "taster.treppe", "taster")
+        .expect_err("ein Eingang ist keine Lampe");
+    assert!(
+        matches!(fehler, KonfigFehler::RichtungFalsch { .. }),
+        "unerwartet: {fehler}"
+    );
+}
+
+/// Verknuepft wird nur, was benannt ist — sonst haenge die Verknuepfung an
+/// einem Namen, der sich beim naechsten Benennen aendert.
+#[test]
+fn unbenannte_kanaele_lassen_sich_nicht_verknuepfen() {
+    let (mut konfiguration, _) = benannte_anlage();
+
+    let fehler = konfiguration
+        .verknuepfung_anlegen("mock.p1.k1", "licht.flur", "taster")
+        .expect_err("die Adresse ist kein benannter Datenpunkt");
+    assert!(
+        matches!(fehler, KonfigFehler::DatenpunktUnbenannt(_)),
+        "unerwartet: {fehler}"
+    );
+}
+
+/// Dieselbe Strecke zweimal waere zweimal dasselbe Umschalten bei jedem Druck
+/// — die Lampe bliebe, wie sie war.
+#[test]
+fn dieselbe_strecke_gibt_es_nur_einmal() {
+    let (mut konfiguration, _) = benannte_anlage();
+    konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "taster")
+        .expect("anlegen");
+
+    let fehler = konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "schalter")
+        .expect_err("die Strecke gibt es schon");
+    assert!(
+        matches!(fehler, KonfigFehler::VerknuepfungVorhanden { .. }),
+        "unerwartet: {fehler}"
+    );
+}
+
+/// Eine Art, die dieser Programmstand nicht kennt, wird abgewiesen und nicht
+/// geraten.
+#[test]
+fn eine_unbekannte_eingangsart_wird_abgewiesen() {
+    let (mut konfiguration, _) = benannte_anlage();
+
+    let fehler = konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "stromstoss")
+        .expect_err("die Art gibt es nicht");
+    assert!(
+        matches!(fehler, KonfigFehler::EingangsartUnbekannt(_)),
+        "unerwartet: {fehler}"
+    );
+}
+
+/// Die Art laesst sich aendern, ohne die Verknuepfung neu anzulegen.
+#[test]
+fn die_eingangsart_laesst_sich_aendern() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "taster")
+        .expect("anlegen");
+
+    assert!(konfiguration
+        .verknuepfung_art_setzen(id, "schalter")
+        .expect("aendern"));
+    assert_eq!(
+        konfiguration.verknuepfungen().expect("lesen")[0].art,
+        "schalter"
+    );
+
+    assert!(!konfiguration
+        .verknuepfung_art_setzen(999, "taster")
+        .expect("es gibt keine 999"));
+}
+
+/// **Umbenennen erhaelt die Verknuepfung.** Sie haengt an der Zuordnungszeile
+/// und nicht am Namen — wer beim Einmessen erst benennt und dann umbenennt,
+/// verliert nichts.
+#[test]
+fn umbenennen_erhaelt_die_verknuepfung() {
+    let (mut konfiguration, _) = benannte_anlage();
+    konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "taster")
+        .expect("anlegen");
+
+    konfiguration
+        .zuordnung_setzen("mock.p2.k1", "licht.garderobe", None)
+        .expect("umbenennen");
+
+    let zeilen = konfiguration.verknuepfungen().expect("lesen");
+    assert_eq!(
+        zeilen.len(),
+        1,
+        "die Verknuepfung ist beim Umbenennen verschwunden"
+    );
+    assert_eq!(zeilen[0].ausgang, "licht.garderobe");
+}
+
+/// Der Punkt aus CLAUDE.md, "Was niemals passieren darf": eine
+/// Fremdschluessel-Kaskade darf keine Nutzerkonfiguration stillschweigend
+/// mitnehmen. Der Nutzer bekommt gesagt, was daran haengt.
+#[test]
+fn einen_namen_zu_loesen_wird_abgewiesen_solange_verknuepfungen_haengen() {
+    let (mut konfiguration, _) = benannte_anlage();
+    konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "taster")
+        .expect("anlegen");
+
+    for adresse in ["mock.p1.k1", "mock.p2.k1"] {
+        let fehler = konfiguration
+            .zuordnung_loesen(adresse)
+            .expect_err("das haette die Verknuepfung stillschweigend geloescht");
+        let KonfigFehler::DatenpunktInVerknuepfung { verknuepfungen, .. } = &fehler else {
+            panic!("unerwartet: {fehler}");
+        };
+        assert_eq!(
+            verknuepfungen,
+            &vec![String::from("taster.flur → licht.flur")]
+        );
+    }
+
+    // Die Verknuepfung steht noch, und die Benennung auch.
+    assert_eq!(konfiguration.verknuepfungen().expect("lesen").len(), 1);
+
+    // Nach dem Loeschen der Verknuepfung geht es.
+    let id = konfiguration.verknuepfungen().expect("lesen")[0].id;
+    assert!(konfiguration.verknuepfung_loeschen(id).expect("loeschen"));
+    assert!(konfiguration
+        .zuordnung_loesen("mock.p1.k1")
+        .expect("jetzt haengt nichts mehr daran"));
+}
+
+/// Ein unbenannter Kanal laesst sich weiterhin folgenlos „loesen".
+#[test]
+fn ein_unbenannter_kanal_laesst_sich_weiter_loesen() {
+    let (mut konfiguration, _) = frisch_gescannt();
+
+    assert!(!konfiguration
+        .zuordnung_loesen("mock.p1.k1")
+        .expect("kein Fehler"));
+}
+
+/// Verknuepfungen gehoeren in die Sicherung. Ein Backup, das die
+/// Wechselschaltung im Treppenhaus vergisst, ist keins.
+#[test]
+fn verknuepfungen_ueberstehen_export_und_import() {
+    let (mut konfiguration, _) = benannte_anlage();
+    konfiguration
+        .verknuepfung_anlegen("taster.flur", "licht.flur", "taster")
+        .expect("anlegen");
+    konfiguration
+        .verknuepfung_anlegen("taster.treppe", "licht.flur", "schalter")
+        .expect("anlegen");
+
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+    assert_eq!(sicherung.verknuepfungen.len(), 2);
+
+    let mut andere = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("einspielen");
+
+    let zeilen = andere.verknuepfungen().expect("lesen");
+    assert_eq!(zeilen.len(), 2);
+    assert_eq!(zeilen[0].eingang, "taster.flur");
+    assert_eq!(zeilen[0].ausgang, "licht.flur");
+    assert_eq!(zeilen[0].art, "taster");
+    assert_eq!(zeilen[1].eingang, "taster.treppe");
+    assert_eq!(zeilen[1].art, "schalter");
+}
+
+/// Eine von Hand veraenderte Sicherung darf keine Verknuepfung einspielen, die
+/// in die falsche Richtung zeigt.
+#[test]
+fn eine_sicherung_mit_falscher_richtung_wird_abgewiesen() {
+    let (konfiguration, _) = benannte_anlage();
+    let mut sicherung = konfiguration.exportieren().expect("exportieren");
+    sicherung
+        .verknuepfungen
+        .push(ha_konfiguration::sicherung::VerknuepfungSicherung {
+            eingang: String::from("licht.flur"),
+            ausgang: String::from("licht.treppe"),
+            art: String::from("taster"),
+        });
+
+    let mut andere = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let fehler = andere
+        .importieren(&sicherung)
+        .expect_err("ein Ausgang ist kein Taster");
+    assert!(
+        matches!(fehler, KonfigFehler::RichtungFalsch { .. }),
+        "unerwartet: {fehler}"
+    );
+
+    // Und die Zieldatenbank ist unveraendert: eine Transaktion, ganz oder gar
+    // nicht.
+    assert!(andere.busse().expect("lesen").is_empty());
+}
+
+/// Die Migration auf Schemaversion 2 darf eine bestehende Konfiguration nicht
+/// anfassen.
+#[test]
+fn die_migration_erhaelt_die_bestehende_konfiguration() {
+    let (konfiguration, _) = benannte_anlage();
+
+    assert_eq!(
+        konfiguration.schema_version().expect("Version"),
+        SCHEMA_VERSION
+    );
+    assert_eq!(SCHEMA_VERSION, 2);
+    // Die Benennungen aus Schemaversion 1 stehen noch.
+    assert_eq!(
+        konfiguration
+            .datenpunkt_richtung("licht.flur")
+            .expect("lesen"),
+        Some(Leserichtung::Ausgang)
+    );
+    assert!(konfiguration.verknuepfungen().expect("lesen").is_empty());
+}

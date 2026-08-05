@@ -33,6 +33,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
+use ha_kern::verknuepfung::{Eingangsart, Verknuepfung, Verknuepfungen};
 use ha_kern::zuordnung::{Eintrag, Zuordnung};
 
 pub use abgleich::{Abgleich, Befund};
@@ -75,6 +76,21 @@ pub struct KanalZeile {
     /// der Kanal ist dann unter seiner Adresse bedienbar.
     pub datenpunkt: Option<String>,
     pub bezeichnung: Option<String>,
+}
+
+/// Eine Verknuepfung, wie sie gespeichert ist.
+///
+/// `art` steht als Text — dieses Crate deutet sie nicht, `ha_kern::verknuepfung`
+/// kennt die Bedeutung. Die Bezeichnungen kommen mit, damit die Oberflaeche
+/// „Taster Flur → Deckenlicht" schreiben kann und nicht nur `taster.flur`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerknuepfungZeile {
+    pub id: i64,
+    pub eingang: String,
+    pub ausgang: String,
+    pub art: String,
+    pub eingang_bezeichnung: Option<String>,
+    pub ausgang_bezeichnung: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,7 +487,45 @@ impl Konfiguration {
     /// bedienbar.
     ///
     /// `false` heisst: dieser Kanal war gar nicht benannt.
+    ///
+    /// # Warum das abgewiesen wird, solange Verknuepfungen daran haengen
+    ///
+    /// `verknuepfung` verweist mit `ON DELETE CASCADE` auf `zuordnung`. Ohne
+    /// diese Pruefung raeumte die Datenbank hier stillschweigend mit: der
+    /// Nutzer nimmt einen Namen fort, um ihn neu zu vergeben, und verliert
+    /// dabei wortlos die Wechselschaltung im Treppenhaus. „Ein Update loescht
+    /// oder beschaedigt die Nutzerkonfiguration nie" gilt auch fuer eine
+    /// Fremdschluessel-Kaskade — die ist nur die technische Form, in der es
+    /// passiert waere.
+    ///
+    /// Die Kaskade bleibt als Rueckfalllinie im Schema stehen: sie verhindert
+    /// verwaiste Zeilen, falls je ein anderer Weg zum Loeschen entsteht.
+    ///
+    /// **Umbenennen ist davon nicht betroffen** — es behaelt die Zeile und
+    /// damit die Verknuepfung, siehe [`Konfiguration::zuordnung_setzen`].
     pub fn zuordnung_loesen(&mut self, adresse: &str) -> Result<bool, KonfigFehler> {
+        let name: Option<String> = self
+            .verbindung
+            .query_row(
+                "SELECT z.datenpunkt FROM zuordnung z
+                 JOIN kanal k ON k.id = z.kanal_id
+                 WHERE k.adresse = ?1",
+                params![adresse],
+                |zeile| zeile.get(0),
+            )
+            .optional()?;
+        let Some(name) = name else {
+            return Ok(false);
+        };
+
+        let verknuepfungen = self.verknuepfungen_an(&name)?;
+        if !verknuepfungen.is_empty() {
+            return Err(KonfigFehler::DatenpunktInVerknuepfung {
+                datenpunkt: name,
+                verknuepfungen,
+            });
+        }
+
         let betroffen = self.verbindung.execute(
             "DELETE FROM zuordnung
              WHERE kanal_id = (SELECT id FROM kanal WHERE adresse = ?1)",
@@ -536,6 +590,188 @@ impl Konfiguration {
 
         zuordnung.unbenannte_uebernehmen(quelle, funde);
         Ok(zuordnung)
+    }
+
+    // ----- Verknuepfungen --------------------------------------------------
+
+    /// Alle Verknuepfungen, wie die Konfigurationsansicht sie zeigt.
+    pub fn verknuepfungen(&self) -> Result<Vec<VerknuepfungZeile>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT v.id, ein.datenpunkt, aus.datenpunkt, v.art,
+                    ein.bezeichnung, aus.bezeichnung
+             FROM verknuepfung v
+             JOIN zuordnung ein ON ein.id = v.eingang_id
+             JOIN zuordnung aus ON aus.id = v.ausgang_id
+             ORDER BY ein.datenpunkt, aus.datenpunkt",
+        )?;
+        let zeilen = abfrage
+            .query_map([], |zeile| {
+                Ok(VerknuepfungZeile {
+                    id: zeile.get(0)?,
+                    eingang: zeile.get(1)?,
+                    ausgang: zeile.get(2)?,
+                    art: zeile.get(3)?,
+                    eingang_bezeichnung: zeile.get(4)?,
+                    ausgang_bezeichnung: zeile.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(zeilen)
+    }
+
+    /// Legt eine Verknuepfung an. Liefert ihre Nummer.
+    ///
+    /// Geprueft wird alles, was der Nutzer sofort erklaert bekommen soll:
+    ///
+    /// - Beide Datenpunkte muessen **benannt** sein. Eine Verknuepfung an einem
+    ///   unbenannten Kanal haenge an einem Namen, der sich beim naechsten
+    ///   Benennen aendert.
+    /// - Der Eingang muss ein Eingang sein, der Ausgang ein Ausgang. Ein
+    ///   Lichtschalter, der auf einen Eingang zeigt, ist kein Betriebsfehler,
+    ///   sondern ein Konfigurationsfehler — und der soll auffallen, bevor
+    ///   jemand vor der Wand steht und drueckt.
+    /// - Nicht derselbe Datenpunkt auf beiden Seiten. Das kann nach der
+    ///   Richtungspruefung ohnehin nicht mehr vorkommen; die Pruefung steht
+    ///   trotzdem da, weil sie eine andere Meldung verdient.
+    pub fn verknuepfung_anlegen(
+        &mut self,
+        eingang: &str,
+        ausgang: &str,
+        art: &str,
+    ) -> Result<i64, KonfigFehler> {
+        if Eingangsart::aus_text(art).is_none() {
+            return Err(KonfigFehler::EingangsartUnbekannt(art.to_owned()));
+        }
+        if eingang == ausgang {
+            return Err(KonfigFehler::VerknuepfungAufSichSelbst(eingang.to_owned()));
+        }
+
+        let eingang_id = self.zuordnung_id_pruefen(eingang, Leserichtung::Eingang)?;
+        let ausgang_id = self.zuordnung_id_pruefen(ausgang, Leserichtung::Ausgang)?;
+
+        let vorhanden: Option<i64> = self
+            .verbindung
+            .query_row(
+                "SELECT id FROM verknuepfung WHERE eingang_id = ?1 AND ausgang_id = ?2",
+                params![eingang_id, ausgang_id],
+                |zeile| zeile.get(0),
+            )
+            .optional()?;
+        if vorhanden.is_some() {
+            return Err(KonfigFehler::VerknuepfungVorhanden {
+                eingang: eingang.to_owned(),
+                ausgang: ausgang.to_owned(),
+            });
+        }
+
+        self.verbindung.execute(
+            "INSERT INTO verknuepfung (eingang_id, ausgang_id, art) VALUES (?1, ?2, ?3)",
+            params![eingang_id, ausgang_id, art],
+        )?;
+        Ok(self.verbindung.last_insert_rowid())
+    }
+
+    /// Aendert die Eingangsart einer Verknuepfung.
+    ///
+    /// `false` heisst: es gibt keine Verknuepfung mit dieser Nummer. Nur die
+    /// Art laesst sich aendern — wer die Strecke aendern will, meint eine
+    /// andere Verknuepfung und legt sie an.
+    pub fn verknuepfung_art_setzen(&mut self, id: i64, art: &str) -> Result<bool, KonfigFehler> {
+        if Eingangsart::aus_text(art).is_none() {
+            return Err(KonfigFehler::EingangsartUnbekannt(art.to_owned()));
+        }
+        let betroffen = self.verbindung.execute(
+            "UPDATE verknuepfung SET art = ?2 WHERE id = ?1",
+            params![id, art],
+        )?;
+        Ok(betroffen > 0)
+    }
+
+    /// Loescht eine Verknuepfung. `false` heisst: es gab keine mit dieser Nummer.
+    pub fn verknuepfung_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        let betroffen = self
+            .verbindung
+            .execute("DELETE FROM verknuepfung WHERE id = ?1", params![id])?;
+        Ok(betroffen > 0)
+    }
+
+    /// Baut die Verknuepfungen, die der Buszyklus auswertet.
+    ///
+    /// Anders als bei der Zuordnung wird hier **nicht** gegen das Scanergebnis
+    /// gefiltert. Eine Verknuepfung, deren Kanal gerade nicht am Bus ist, kostet
+    /// nichts: ihr Eingang hat dann keinen Wert, und ohne Wert gibt es keine
+    /// Flanke. Sie herauszunehmen haette denselben Effekt und braeuchte eine
+    /// zweite Stelle, an der die Bedeutung von „nicht am Bus" steht.
+    pub fn verknuepfungen_aufbauen(&self) -> Result<Verknuepfungen, KonfigFehler> {
+        let eintraege = self
+            .verknuepfungen()?
+            .into_iter()
+            .filter_map(|zeile| {
+                // Eine Art, die dieser Programmstand nicht kennt, wird
+                // uebersprungen statt geraten — die CHECK-Liste im Schema laesst
+                // sie ohnehin nicht herein.
+                Eingangsart::aus_text(&zeile.art).map(|art| Verknuepfung {
+                    eingang: DatenpunktId::neu(zeile.eingang),
+                    ausgang: DatenpunktId::neu(zeile.ausgang),
+                    art,
+                })
+            })
+            .collect();
+        Ok(Verknuepfungen::neu(eintraege))
+    }
+
+    /// Die Nummer der Zuordnungszeile eines benannten Datenpunkts, samt
+    /// Pruefung der Richtung.
+    fn zuordnung_id_pruefen(
+        &self,
+        datenpunkt: &str,
+        erwartet: Leserichtung,
+    ) -> Result<i64, KonfigFehler> {
+        let gefunden: Option<(i64, String)> = self
+            .verbindung
+            .query_row(
+                "SELECT z.id, k.richtung FROM zuordnung z
+                 JOIN kanal k ON k.id = z.kanal_id
+                 WHERE z.datenpunkt = ?1",
+                params![datenpunkt],
+                |zeile| Ok((zeile.get(0)?, zeile.get(1)?)),
+            )
+            .optional()?;
+
+        let Some((id, richtung)) = gefunden else {
+            return Err(KonfigFehler::DatenpunktUnbenannt(datenpunkt.to_owned()));
+        };
+        let richtung = richtung_aus_text(&richtung);
+        if richtung != erwartet {
+            return Err(KonfigFehler::RichtungFalsch {
+                datenpunkt: datenpunkt.to_owned(),
+                erwartet,
+            });
+        }
+        Ok(id)
+    }
+
+    /// Die Verknuepfungen, die an einem benannten Datenpunkt haengen.
+    ///
+    /// Fuer die Meldung beim Loesen eines Namens: der Nutzer soll lesen, was er
+    /// gerade verlieren wuerde, und nicht raten muessen.
+    fn verknuepfungen_an(&self, datenpunkt: &str) -> Result<Vec<String>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT ein.datenpunkt, aus.datenpunkt
+             FROM verknuepfung v
+             JOIN zuordnung ein ON ein.id = v.eingang_id
+             JOIN zuordnung aus ON aus.id = v.ausgang_id
+             WHERE ein.datenpunkt = ?1 OR aus.datenpunkt = ?1
+             ORDER BY ein.datenpunkt, aus.datenpunkt",
+        )?;
+        let zeilen = abfrage
+            .query_map(params![datenpunkt], |zeile| {
+                let eingang: String = zeile.get(0)?;
+                let ausgang: String = zeile.get(1)?;
+                Ok(format!("{eingang} → {ausgang}"))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(zeilen)
     }
 
     /// In welche Richtung der Kanal zeigt, der diesen Datenpunkt traegt.
@@ -839,6 +1075,16 @@ impl Konfiguration {
             })
             .collect();
 
+        let verknuepfungen = self
+            .verknuepfungen()?
+            .into_iter()
+            .map(|zeile| sicherung::VerknuepfungSicherung {
+                eingang: zeile.eingang,
+                ausgang: zeile.ausgang,
+                art: zeile.art,
+            })
+            .collect();
+
         Ok(Sicherung {
             schema_version: SCHEMA_VERSION,
             busse,
@@ -850,6 +1096,7 @@ impl Konfiguration {
                 })
                 .collect(),
             geraete,
+            verknuepfungen,
         })
     }
 
@@ -995,6 +1242,50 @@ impl Konfiguration {
             }
         }
 
+        // Die Verknuepfungen zum Schluss: sie verweisen auf Zuordnungszeilen,
+        // die es erst geben muss.
+        //
+        // Geprueft wird hier dasselbe wie beim Anlegen ueber die Oberflaeche,
+        // nur mit anderer Meldung — eine von Hand reparierte Sicherungsdatei
+        // soll nicht stillschweigend eine Verknuepfung verlieren oder eine
+        // anlegen, die in die falsche Richtung zeigt.
+        for verknuepfung in &sicherung.verknuepfungen {
+            if Eingangsart::aus_text(&verknuepfung.art).is_none() {
+                return Err(KonfigFehler::EingangsartUnbekannt(verknuepfung.art.clone()));
+            }
+
+            let seite = |datenpunkt: &String, erwartet: Leserichtung| {
+                let id = *zuordnung_ids.get(datenpunkt).ok_or_else(|| {
+                    KonfigFehler::SicherungUnschluessig(format!(
+                        "eine Verknüpfung nennt den Datenpunkt {datenpunkt:?}, den es in der \
+                         Sicherung nicht gibt"
+                    ))
+                })?;
+                let richtung: String = transaktion.query_row(
+                    "SELECT k.richtung FROM zuordnung z
+                     JOIN kanal k ON k.id = z.kanal_id
+                     WHERE z.id = ?1",
+                    params![id],
+                    |zeile| zeile.get(0),
+                )?;
+                if richtung_aus_text(&richtung) != erwartet {
+                    return Err(KonfigFehler::RichtungFalsch {
+                        datenpunkt: datenpunkt.clone(),
+                        erwartet,
+                    });
+                }
+                Ok::<i64, KonfigFehler>(id)
+            };
+
+            let eingang_id = seite(&verknuepfung.eingang, Leserichtung::Eingang)?;
+            let ausgang_id = seite(&verknuepfung.ausgang, Leserichtung::Ausgang)?;
+
+            transaktion.execute(
+                "INSERT INTO verknuepfung (eingang_id, ausgang_id, art) VALUES (?1, ?2, ?3)",
+                params![eingang_id, ausgang_id, verknuepfung.art],
+            )?;
+        }
+
         transaktion.commit()?;
         Ok(())
     }
@@ -1073,6 +1364,29 @@ pub enum KonfigFehler {
         erwartet: u32,
     },
     SicherungUnschluessig(String),
+    /// Eine Eingangsart, die dieser Programmstand nicht kennt.
+    EingangsartUnbekannt(String),
+    /// Verknuepft werden kann nur, was benannt ist.
+    DatenpunktUnbenannt(String),
+    /// Der Datenpunkt zeigt in die falsche Richtung: ein Schalter am Ausgang,
+    /// eine Lampe am Eingang.
+    RichtungFalsch {
+        datenpunkt: String,
+        erwartet: Leserichtung,
+    },
+    VerknuepfungAufSichSelbst(String),
+    VerknuepfungVorhanden {
+        eingang: String,
+        ausgang: String,
+    },
+    /// Der Name soll geloest werden, aber es haengen Verknuepfungen daran.
+    ///
+    /// Sie mitzuloeschen waere ein stiller Verlust von Konfiguration, siehe
+    /// [`Konfiguration::zuordnung_loesen`].
+    DatenpunktInVerknuepfung {
+        datenpunkt: String,
+        verknuepfungen: Vec<String>,
+    },
 }
 
 impl fmt::Display for KonfigFehler {
@@ -1115,6 +1429,44 @@ impl fmt::Display for KonfigFehler {
                 "die Sicherung stammt aus Schemaversion {gefunden}, erwartet wird {erwartet}"
             ),
             Self::SicherungUnschluessig(grund) => write!(f, "Sicherung unschlüssig: {grund}"),
+            Self::EingangsartUnbekannt(art) => write!(
+                f,
+                "unbekannte Eingangsart: {art} — möglich sind „taster“ und „schalter“"
+            ),
+            Self::DatenpunktUnbenannt(name) => write!(
+                f,
+                "{name} ist kein benannter Datenpunkt — verknüpfen lässt sich nur, was einen \
+                 Namen hat"
+            ),
+            Self::RichtungFalsch {
+                datenpunkt,
+                erwartet,
+            } => {
+                let richtung = match erwartet {
+                    Leserichtung::Eingang => "Eingang",
+                    Leserichtung::Ausgang => "Ausgang",
+                };
+                write!(f, "{datenpunkt} ist kein {richtung}")
+            }
+            Self::VerknuepfungAufSichSelbst(name) => write!(
+                f,
+                "{name} kann sich nicht selbst schalten — Eingang und Ausgang müssen \
+                 verschieden sein"
+            ),
+            Self::VerknuepfungVorhanden { eingang, ausgang } => write!(
+                f,
+                "{eingang} schaltet {ausgang} bereits — eine zweite Verknüpfung derselben \
+                 Strecke würde bei jedem Druck zweimal umschalten und damit gar nichts"
+            ),
+            Self::DatenpunktInVerknuepfung {
+                datenpunkt,
+                verknuepfungen,
+            } => write!(
+                f,
+                "an {datenpunkt} hängen noch Verknüpfungen ({}) — sie zuerst löschen. \
+                 Zum Ändern des Namens genügt Umbenennen; das erhält die Verknüpfungen.",
+                verknuepfungen.join(", ")
+            ),
         }
     }
 }

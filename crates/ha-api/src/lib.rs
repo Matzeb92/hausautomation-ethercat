@@ -48,7 +48,7 @@ use tokio::sync::broadcast;
 use ha_kern::befehl::Absender;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
-use ha_kern::zuordnung::{Zuordnung, Zuordnungsgeber};
+use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
 use ha_konfiguration::{Abgleich, Konfiguration};
 
 /// Abholtakt, mit dem die Bedien-Welt beim Verteiler nachsieht.
@@ -107,7 +107,7 @@ pub struct Bedienwelt {
     verteiler: Arc<Zustandsverteiler>,
     zaehler: Arc<Betriebszaehler>,
     befehle: Absender,
-    zuordnungsgeber: Zuordnungsgeber,
+    standgeber: Standgeber,
     scanauftrag: Arc<Scanauftrag>,
     aufsicht: Arc<Busaufsicht>,
     bus: Bus,
@@ -143,7 +143,7 @@ impl Bedienwelt {
         verteiler: Arc<Zustandsverteiler>,
         zaehler: Arc<Betriebszaehler>,
         befehle: Absender,
-        zuordnungsgeber: Zuordnungsgeber,
+        standgeber: Standgeber,
         scanauftrag: Arc<Scanauftrag>,
         aufsicht: Arc<Busaufsicht>,
         bus: Bus,
@@ -158,7 +158,7 @@ impl Bedienwelt {
             verteiler,
             zaehler,
             befehle,
-            zuordnungsgeber,
+            standgeber,
             scanauftrag,
             aufsicht,
             bus,
@@ -170,22 +170,34 @@ impl Bedienwelt {
         })
     }
 
-    /// Baut die Zuordnung neu aus Datenbank und letztem Scan und schickt sie an
-    /// den Zyklus.
+    /// Baut den Konfigurationsstand neu aus Datenbank und letztem Scan und
+    /// schickt ihn an den Zyklus.
     ///
     /// Nach jeder Aenderung aufzurufen, die den Zusammenhang von Datenpunkt und
-    /// Kanal beruehrt: Benennen, Loesen, Import, Scan.
-    fn zuordnung_erneuern(&self) -> Result<(), rest::Fehler> {
+    /// Kanal beruehrt: Benennen, Loesen, Import, Scan — und nach jeder
+    /// Aenderung an den Verknuepfungen.
+    ///
+    /// **Zuordnung und Verknuepfungen gehen zusammen hinunter.** Eine
+    /// Verknuepfung nennt Datenpunkte beim Namen, und die Namen vergibt die
+    /// Zuordnung; getrennt verschickt gaebe es ein Fenster, in dem eine
+    /// Verknuepfung auf einen Namen zeigt, den es gerade nicht gibt.
+    fn stand_erneuern(&self) -> Result<(), rest::Fehler> {
         let funde = sperren(&self.letzter_scan).clone();
-        let neue = sperren(&self.konfiguration).zuordnung_aufbauen(
+        let konfiguration = sperren(&self.konfiguration);
+        let zuordnung = konfiguration.zuordnung_aufbauen(
             &ha_kern::datenpunkt::QuellenId::neu(&self.bus.quellen_id),
             &funde,
         )?;
+        let verknuepfungen = konfiguration.verknuepfungen_aufbauen()?;
+        drop(konfiguration);
 
-        *sperren(&self.zuordnung) = Arc::new(neue.clone());
+        *sperren(&self.zuordnung) = Arc::new(zuordnung.clone());
         // Kommt der Zyklus nicht mehr an, laeuft die Bedien-Welt weiter — sie
         // kann dem Nutzer immer noch sagen, was los ist.
-        let _ = self.zuordnungsgeber.senden(neue);
+        let _ = self.standgeber.senden(Konfigurationsstand {
+            zuordnung,
+            verknuepfungen,
+        });
         Ok(())
     }
 

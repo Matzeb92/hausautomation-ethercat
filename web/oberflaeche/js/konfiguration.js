@@ -22,9 +22,16 @@ const ROLLE_JE_ART = {
 /** Kanaladresse auf die Teile ihrer Zeile — fuer das Neuzeichnen der Werte. */
 const kanalzeilen = new Map();
 
+/** Beschriftung der Eingangsarten. Eine Stelle, damit Liste und Formular gleich sprechen. */
+const EINGANGSARTEN = {
+  taster: "Taster",
+  schalter: "Schalter",
+};
+
 let raeume = [];
 let geraete = [];
 let datenpunkte = [];
+let verknuepfungen = [];
 
 /** Wird nach jeder Aenderung gerufen, damit die Bedienseite nachzieht. */
 let nachAenderung = () => {};
@@ -342,17 +349,20 @@ export function zeichnen() {
 // ----- Raeume und Geraete ----------------------------------------------------
 
 async function listenLaden() {
-  const [antwortRaeume, antwortGeraete, antwortPunkte] = await Promise.all([
+  const [antwortRaeume, antwortGeraete, antwortPunkte, antwortVerknuepfungen] = await Promise.all([
     api.raeume(),
     api.geraete(),
     api.datenpunkte(),
+    api.verknuepfungen(),
   ]);
   raeume = [...antwortRaeume.raeume].sort((a, b) => a.reihenfolge - b.reihenfolge);
   geraete = antwortGeraete.geraete;
   datenpunkte = antwortPunkte.datenpunkte;
+  verknuepfungen = antwortVerknuepfungen.verknuepfungen;
 
   raeumeZeichnen();
   geraeteZeichnen();
+  verknuepfungenZeichnen();
   formularFuellen();
 }
 
@@ -509,6 +519,7 @@ function formularFuellen() {
   raumwahl.value = vorher;
 
   datenpunktwahlFuellen();
+  verknuepfungswahlFuellen();
 }
 
 /**
@@ -546,6 +557,131 @@ function datenpunktwahlFuellen() {
     eintrag.value = punkt.id;
     eintrag.textContent = punkt.bezeichnung ? `${punkt.id} — ${punkt.bezeichnung}` : punkt.id;
     auswahl.append(eintrag);
+  }
+}
+
+// ----- Verknuepfungen --------------------------------------------------------
+
+/**
+ * Wie ein Datenpunkt in der Liste heisst.
+ *
+ * Der Name allein (`licht.flur`) sagt beim Einrichten wenig. Wo es eine
+ * Bezeichnung oder ein Geraet dazu gibt, steht sie dahinter — der Nutzer denkt
+ * in „Deckenlicht Flur“ und nicht in Datenpunkten.
+ */
+function punktname(id, bezeichnung) {
+  const geraet = geraete.find((eintrag) =>
+    Object.values(eintrag.datenpunkte || {}).includes(id)
+  );
+  const zusatz = geraet ? geraet.name : bezeichnung;
+  return zusatz ? `${id} — ${zusatz}` : id;
+}
+
+function verknuepfungenZeichnen() {
+  const liste = document.getElementById("verknuepfungen-liste");
+  liste.replaceChildren();
+
+  if (verknuepfungen.length === 0) {
+    const leer = document.createElement("li");
+    leer.className = "leise";
+    leer.textContent = "Noch keine Verknüpfung angelegt.";
+    liste.append(leer);
+    return;
+  }
+
+  for (const verknuepfung of verknuepfungen) {
+    const zeile = document.createElement("li");
+
+    const strecke = document.createElement("span");
+    strecke.className = "fuellt";
+    strecke.textContent = `${punktname(
+      verknuepfung.eingang,
+      verknuepfung.eingang_bezeichnung
+    )} → ${punktname(verknuepfung.ausgang, verknuepfung.ausgang_bezeichnung)}`;
+
+    const artwahl = document.createElement("select");
+    for (const [wert, beschriftung] of Object.entries(EINGANGSARTEN)) {
+      const eintrag = document.createElement("option");
+      eintrag.value = wert;
+      eintrag.textContent = beschriftung;
+      artwahl.append(eintrag);
+    }
+    artwahl.value = verknuepfung.art;
+    artwahl.setAttribute("aria-label", "Eingangsart");
+    artwahl.addEventListener("change", async () => {
+      const { ok } = await vorgang("Verknüpfung", () =>
+        api.verknuepfungArtSetzen(verknuepfung.id, artwahl.value)
+      );
+      // Abgelehnt: das Feld zeigt wieder die Art, die tatsaechlich gilt.
+      if (!ok) artwahl.value = verknuepfung.art;
+    });
+
+    const loeschen = document.createElement("button");
+    loeschen.type = "button";
+    loeschen.className = "taste";
+    loeschen.textContent = "Löschen";
+    loeschen.addEventListener("click", async () => {
+      const weiter = await rueckfragen(
+        "Verknüpfung löschen?",
+        `${verknuepfung.eingang} schaltet danach ${verknuepfung.ausgang} nicht mehr. ` +
+          "Die Benennung der Kanäle bleibt erhalten.",
+        "Löschen"
+      );
+      if (!weiter) return;
+      await vorgang("Verknüpfung", () => api.verknuepfungLoeschen(verknuepfung.id));
+    });
+
+    zeile.append(strecke, artwahl, loeschen);
+    liste.append(zeile);
+  }
+}
+
+/**
+ * Fuellt die beiden Auswahlfelder im Formular.
+ *
+ * Dieselben zwei Bedingungen wie beim Anlegen eines Geraets: verknuepfbar ist
+ * nur, was **benannt** ist, und die Richtung muss stimmen. Was die API ohnehin
+ * ablehnen wuerde, steht hier gar nicht erst zur Wahl.
+ *
+ * Ein Kanal, der gerade **nicht am Bus** ist, bleibt waehlbar — anders als beim
+ * Geraet. Eine Verknuepfung auf eine ausgebaute Klemme kostet nichts: ihr
+ * Eingang hat dann keinen Wert, und ohne Wert gibt es keine Flanke. Sie hier zu
+ * verstecken hiesse, dass der Nutzer seine Wechselschaltung nicht einrichten
+ * kann, solange eine Klemme im Keller aus ist.
+ */
+function verknuepfungswahlFuellen() {
+  const formular = document.getElementById("verknuepfung-anlegen");
+
+  for (const [feldname, richtung] of [
+    ["eingang", "eingang"],
+    ["ausgang", "ausgang"],
+  ]) {
+    const auswahl = formular.elements[feldname];
+    const vorher = auswahl.value;
+    auswahl.replaceChildren();
+
+    const passend = datenpunkte.filter(
+      (punkt) => punkt.benannt && punkt.richtung === richtung
+    );
+
+    if (passend.length === 0) {
+      const leer = document.createElement("option");
+      leer.value = "";
+      leer.textContent =
+        richtung === "eingang"
+          ? "kein benannter Eingang vorhanden — Kanal zuerst benennen"
+          : "kein benannter Ausgang vorhanden — Kanal zuerst benennen";
+      auswahl.append(leer);
+      continue;
+    }
+
+    for (const punkt of passend) {
+      const eintrag = document.createElement("option");
+      eintrag.value = punkt.id;
+      eintrag.textContent = punktname(punkt.id, punkt.bezeichnung);
+      auswahl.append(eintrag);
+    }
+    auswahl.value = vorher;
   }
 }
 
@@ -628,6 +764,24 @@ export function aufsetzen(beiAenderung) {
       )
     );
     if (ok) geraetformular.elements.name.value = "";
+  });
+
+  const verknuepfungsformular = document.getElementById("verknuepfung-anlegen");
+  verknuepfungsformular.addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    const eingang = verknuepfungsformular.elements.eingang.value;
+    const ausgang = verknuepfungsformular.elements.ausgang.value;
+    if (eingang === "" || ausgang === "") {
+      melden(
+        "Verknüpfung anlegen: Es fehlt ein benannter Eingang oder Ausgang.",
+        "fehler"
+      );
+      return;
+    }
+
+    await vorgang("Verknüpfung anlegen", () =>
+      api.verknuepfungAnlegen(eingang, ausgang, verknuepfungsformular.elements.art.value)
+    );
   });
 
   document.getElementById("knopf-sicherung-holen").addEventListener("click", sicherungHolen);

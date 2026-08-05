@@ -131,16 +131,12 @@ fn benennen_im_betrieb_wechselt_den_namen_des_ausgangs() {
         Some(Wert::Digital(true))
     );
 
-    // So macht es die API: benennen, Zuordnung neu bauen, an den Zyklus.
+    // So macht es die API: benennen, Stand neu bauen, an den Zyklus.
     anlage
         .konfiguration
         .zuordnung_setzen(AUSGANG, "licht.kueche", Some("Deckenlicht Kueche"))
         .expect("benennen");
-    let neue = anlage
-        .konfiguration
-        .zuordnung_aufbauen(&ha_kern::datenpunkt::QuellenId::neu("mock"), &anlage.funde)
-        .expect("Zuordnung");
-    anlage.zuordnungsgeber.senden(neue).expect("Zyklus lebt");
+    anlage.stand_senden();
 
     anlage.zyklus.schritt().expect("Mock-Takt");
 

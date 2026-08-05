@@ -23,13 +23,37 @@ Der Ort, an dem der Nutzer seine Installation einpflegt:
 1. **Bus scannen** → gefundene Klemmen mit Position, Typ, Hersteller anzeigen
 2. **Kanaele benennen** und einem Geraetetyp zuordnen
 3. **Raum zuordnen**
-4. **Parameter setzen**: Laufzeiten, Grenzwerte, Windautomatik ja/nein
-5. **Gruppen und Szenen** anlegen
-6. **Layout des Touch-Panels** festlegen (Reihenfolge, Zusammenstellung)
-7. **Konfiguration exportieren/importieren** (Backup als Datei)
+4. **Verknuepfungen anlegen**: welcher Eingang schaltet welchen Ausgang
+5. **Parameter setzen**: Laufzeiten, Grenzwerte, Windautomatik ja/nein
+6. **Gruppen und Szenen** anlegen
+7. **Layout des Touch-Panels** festlegen (Reihenfolge, Zusammenstellung)
+8. **Konfiguration exportieren/importieren** (Backup als Datei)
 
 Beim Zuordnen hilfreich: einzelne Ausgaenge direkt schalten koennen, um beim
 Einmessen zu sehen, welche Lampe an welchem Kanal haengt.
+
+### Verknuepfungen
+
+Der Lichtschalter an der Wand. Je Verknuepfung waehlbar:
+
+- **Taster** — schaltet beim Druecken um, das Loslassen tut nichts
+- **Schalter** — schaltet bei jeder Aenderung um, in beide Richtungen
+
+Zur Wahl stehen nur **benannte** Kanaele, und nur in der richtigen Richtung:
+links Eingaenge, rechts Ausgaenge. Wo es eine Bezeichnung oder ein Geraet zum
+Datenpunkt gibt, steht sie dahinter — der Nutzer denkt in "Deckenlicht Flur"
+und nicht in `licht.flur`.
+
+Ein Kanal, der gerade **nicht am Bus** ist, bleibt waehlbar. Anders als beim
+Anlegen eines Geraets kostet das nichts: der Eingang hat dann keinen Wert, und
+ohne Wert gibt es keine Flanke. Ihn zu verstecken hiesse, dass sich eine
+Wechselschaltung nicht einrichten laesst, solange eine Klemme im Keller aus
+ist.
+
+**Einen Namen zu loesen, an dem Verknuepfungen haengen, wird abgewiesen** — mit
+der Angabe, welche das sind. Die Datenbank wuerde sie sonst stillschweigend
+mitloeschen. Wer nur den Namen aendern will, benennt um; das erhaelt die
+Verknuepfungen, weil sie am Kanal haengen und nicht am Namen.
 
 ## 3. Diagnose
 

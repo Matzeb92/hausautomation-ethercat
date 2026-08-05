@@ -8,12 +8,26 @@ und der Nutzer sie eine Woche im Alltag benutzt hat.
 
 | Phase | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1** | Bus-Scan, Klemmen erkennen, Kanaele benennen und zuordnen, Diagnoseansicht, Licht ein/aus, Mock-Modus, Konfiguration in SQLite | Eine echte Lampe laesst sich vom Panel schalten |
+| **1** | Bus-Scan, Klemmen erkennen, Kanaele benennen und zuordnen, Diagnoseansicht, Licht ein/aus, Verknuepfungen Eingang→Ausgang, Mock-Modus, Konfiguration in SQLite | Eine echte Lampe laesst sich vom Panel schalten |
 | **2** | Rollladen: Verriegelung, Umschaltpause, Laufzeitbegrenzung, Positionsschaetzung, Referenzfahrt | Ein Rollladen faehrt sicher auf eine Position |
 | **3** | Raumlayout frei konfigurierbar, Gruppen, Zentralschalter, Szenen | Das Panel ist im Alltag benutzbar |
 | **4** | Zeitplaene, Astro (Sonnenauf-/untergang), Wetter- und Windautomatik | Rollladen fahren selbstaendig und sicher |
 | **5** | Analoge Ein- und Ausgaenge, Dimmen, Temperaturen, Schieberegler | Ein Wert laesst sich stufenlos stellen |
 | **6** | Weitere Quellen-Adapter (Photovoltaik per Modbus TCP), Historie, Diagramme | Erzeugung und Verbrauch sind im Panel sichtbar |
+
+## Zusatz zu Phase 1: Verknuepfungen Eingang → Ausgang
+
+Nachgetragen, weil der Phasenplan sie urspruenglich nicht vorsah. Der
+Lichtschalter an der Wand schaltet das Licht, ohne dass jemand das Panel
+anfasst — n:m, als Konfiguration in der Oberflaeche.
+
+**Das ist Handbedienung, keine Automatik**, und damit kein Widerspruch zu
+"Keine Automatik jeder Art" unten: ein Mensch drueckt, nichts entscheidet von
+selbst. In der Prioritaetenordnung steht eine Verknuepfung auf Stufe 2, neben
+dem Panel und nicht neben dem Zeitplan.
+
+Ausgewertet wird sie im Buszyklus. Warum dort und nicht in der Bedien-Welt,
+steht in `docs/architektur.md`, Abschnitt "Verknuepfungen".
 
 ## Was in Phase 1 ausdruecklich NICHT gebaut wird
 
@@ -94,6 +108,30 @@ aber ein Verhalten, das der Nutzer **vorher** wissen muss.
 Rueckfrage, die das Verhalten beim Namen nennt, und der Knopf ist als
 eingreifende Handlung gekennzeichnet. Das Verhalten selbst bleibt, wie es ist —
 es liegt in der Natur eines EtherCAT-Scans.
+
+### Jede Migration macht alle vorhandenen Sicherungsdateien unbrauchbar
+
+`Konfiguration::importieren` nimmt nur die **exakte** Schemaversion an. Steigt
+sie — Schemaversion 2 kam mit den Verknuepfungen —, laesst sich jede zuvor
+erzeugte Sicherungsdatei nicht mehr einspielen. Das Backup von gestern ist nach
+dem Update von heute wertlos.
+
+Die strenge Absage war fuer den **umgekehrten** Fall gedacht: eine Datei aus
+einem neueren Programmstand, von der niemand weiss, was von ihr ankaeme. Fuer
+eine **aeltere** Datei ist sie die falsche Antwort. Fuer ein System, das ueber
+Jahre laufen soll, ist das auf Dauer untragbar: dann gibt es Sicherungen aus
+mehreren Jahren, und die aeltesten sind genau die, die im Ernstfall gebraucht
+werden.
+
+Was fehlt: Der Import muesste eine aeltere Sicherung **durch die Migrationen
+schicken**, statt sie abzuweisen — dieselbe Reihenfolge, die auch die Datenbank
+durchlaeuft. Zu klaeren ist dabei, ob die Migrationen auf dem JSON oder auf
+einer eingespielten Zwischendatenbank laufen; das Zweite hat den Vorzug, dass
+es dieselben SQL-Schritte benutzt, die ohnehin gepflegt werden.
+
+Neuere Sicherungen bleiben abgewiesen. Das ist richtig so.
+
+**Eigener Auftrag.**
 
 ### Kein strukturiertes Logging
 

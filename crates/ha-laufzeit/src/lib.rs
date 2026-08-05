@@ -16,10 +16,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ha_kern::befehl::Empfaenger;
+use ha_kern::befehl::{Absender, Empfaenger};
 use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::verteilung::{Betriebszaehler, Veroeffentlicher};
-use ha_kern::zuordnung::{Zuordnung, Zuordnungsposteingang};
+use ha_kern::zuordnung::{Standposteingang, Zuordnung};
 use ha_kern::zustandsabbild::Zustandsabbild;
 use ha_sicherheit::{Sicherheitsfehler, Sicherheitsschicht};
 
@@ -82,8 +83,17 @@ pub struct Zyklus {
     sicherheit: Sicherheitsschicht,
     abbild: Zustandsabbild,
     befehle: Empfaenger,
+    /// Der eigene Zugang zur Befehlsqueue, fuer die Verknuepfungen.
+    ///
+    /// Der Zyklus schickt sich damit selbst Befehle: eine Flanke an einem
+    /// Eingang wird hier eingelegt und im **naechsten** Takt zusammen mit allem
+    /// abgeholt, was vom Panel kam. Das kostet 5 ms und erhaelt dafuer die
+    /// Zusage, an der die ganze Schichtung haengt — es gibt genau eine
+    /// Einmuendung in die Sicherheitsschicht, und sie ist die Befehlsqueue.
+    eigene_befehle: Absender,
     zuordnung: Zuordnung,
-    zuordnungspost: Zuordnungsposteingang,
+    verknuepfungen: Verknuepfungen,
+    konfigurationspost: Standposteingang,
     veroeffentlicher: Veroeffentlicher,
     zaehler: Arc<Betriebszaehler>,
     scanauftrag: Arc<Scanauftrag>,
@@ -104,8 +114,10 @@ pub struct Ausstattung {
     pub sicherheit: Sicherheitsschicht,
     pub abbild: Zustandsabbild,
     pub befehle: Empfaenger,
+    pub eigene_befehle: Absender,
     pub zuordnung: Zuordnung,
-    pub zuordnungspost: Zuordnungsposteingang,
+    pub verknuepfungen: Verknuepfungen,
+    pub konfigurationspost: Standposteingang,
     pub veroeffentlicher: Veroeffentlicher,
     pub zaehler: Arc<Betriebszaehler>,
     pub scanauftrag: Arc<Scanauftrag>,
@@ -120,8 +132,10 @@ impl Zyklus {
             sicherheit: ausstattung.sicherheit,
             abbild: ausstattung.abbild,
             befehle: ausstattung.befehle,
+            eigene_befehle: ausstattung.eigene_befehle,
             zuordnung: ausstattung.zuordnung,
-            zuordnungspost: ausstattung.zuordnungspost,
+            verknuepfungen: ausstattung.verknuepfungen,
+            konfigurationspost: ausstattung.konfigurationspost,
             veroeffentlicher: ausstattung.veroeffentlicher,
             zaehler: ausstattung.zaehler,
             scanauftrag: ausstattung.scanauftrag,
@@ -134,12 +148,14 @@ impl Zyklus {
 
     /// Ein einzelner Takt, immer in dieser Reihenfolge:
     ///
-    /// 1. eine neue Zuordnung uebernehmen, falls die Bedien-Welt eine geschickt hat
+    /// 1. einen neuen Konfigurationsstand uebernehmen, falls die Bedien-Welt
+    ///    einen geschickt hat
     /// 2. alle wartenden Befehle durch die Sicherheitsschicht in den Sollzustand
     /// 3. jeden Ausgang mit seinem Sollwert zur Quelle schreiben
     /// 4. Prozessabbild mit der Quelle tauschen
     /// 5. gemeldete Werte durch die Sicherheitsschicht ins Zustandsabbild
-    /// 6. den neuen Stand veroeffentlichen, falls sich etwas geaendert hat
+    /// 6. die Verknuepfungen auswerten und ihre Befehle in die Queue legen
+    /// 7. den neuen Stand veroeffentlichen, falls sich etwas geaendert hat
     ///
     /// Blockiert nicht. Ist die Befehlsqueue leer, laeuft der Takt trotzdem
     /// vollstaendig durch — Schritt 3 haelt die Ausgaenge bedient, worauf der
@@ -151,7 +167,14 @@ impl Zyklus {
     /// verpasster Vermerk waere ein Ausgang, der stillschweigend im falschen
     /// Zustand bleibt.
     ///
-    /// Schritt 6 ist der einzige Griff nach aussen, und er ist ein atomarer
+    /// Schritt 6 ist der Grund, warum der Lichtschalter an der Wand auch dann
+    /// geht, wenn der Webserver haengt: er braucht die Bedien-Welt nicht. Was
+    /// dabei entsteht, ist ein ganz gewoehnlicher [`Befehl`](ha_kern::befehl::Befehl) in derselben
+    /// Queue, die Schritt 2 leert — eine Verknuepfung ist eine Befehlsquelle
+    /// und kein zweiter Weg an der Sicherheitsschicht vorbei. Angewandt wird er
+    /// deshalb erst im **naechsten** Takt, rund 5 ms spaeter.
+    ///
+    /// Schritt 7 ist der einzige Griff nach aussen, und er ist ein atomarer
     /// Zeigertausch. Wie lange die Bedien-Welt mit dem Stand danach beschaeftigt
     /// ist, geht den Zyklus nichts an — siehe `ha_kern::verteilung`.
     ///
@@ -164,15 +187,19 @@ impl Zyklus {
     /// (siehe [`Busregeln`]). Hochgereicht wird nur noch, was kein Busfehler
     /// ist — dafuer gilt weiter: beide Welten gehen gemeinsam.
     pub fn schritt(&mut self) -> Result<(), LaufzeitFehler> {
-        if let Some(neue) = self.zuordnungspost.abholen() {
+        if let Some(neuer) = self.konfigurationspost.abholen() {
             // Die Sicherheitsschicht wirft weg, was es nicht mehr gibt:
             // Sollwerte ohne Datenpunkt waeren Ausgaenge, die niemand mehr
             // bedient. Die alte Zuordnung faellt dabei hier im Takt weg — das
             // kostet Mikrosekunden und passiert nur, wenn der Nutzer gerade
             // konfiguriert, nicht im Dauerbetrieb.
             self.sicherheit
-                .zuordnung_gewechselt(&mut self.abbild, &neue);
-            self.zuordnung = neue;
+                .zuordnung_gewechselt(&mut self.abbild, &neuer.zuordnung);
+            self.zuordnung = neuer.zuordnung;
+            // Das Gedaechtnis der Verknuepfungen faengt damit leer an: der
+            // erste Wert nach einer Umkonfiguration ist eine Feststellung und
+            // keine Flanke. Konfigurieren schaltet nie ein Licht.
+            self.verknuepfungen = neuer.verknuepfungen;
         }
 
         // Befehle werden auch bei gestoertem Bus angenommen. Sie stehen dann im
@@ -216,6 +243,21 @@ impl Zyklus {
                         self.sicherheit.rueckmeldung(&mut self.abbild, id, wert);
                     }
                 }
+
+                // Erst jetzt: die Verknuepfungen wollen die frischen
+                // Eingangswerte sehen, nicht die vom vorigen Takt.
+                //
+                // Bewusst **im Ok-Zweig**. Bei einem fehlgeschlagenen Takt
+                // wurde nichts eingelesen, und der Stand im Abbild ist der von
+                // vor dem Fehlschlag — daraus eine Flanke abzuleiten hiesse,
+                // einen Tastendruck zu erfinden, den niemand getan hat.
+                let queue = &self.eigene_befehle;
+                self.verknuepfungen.auswerten(&self.abbild, |befehl| {
+                    // Ist der Empfaenger fort, gibt es keinen Zyklus mehr, der
+                    // den Befehl ausfuehren koennte — dann ist auch dieser Takt
+                    // der letzte. Nichts, worauf hier zu reagieren waere.
+                    let _ = queue.senden(befehl);
+                });
             }
             Err(fehler) => {
                 // Ein aussichtsloser Fehler wird nicht toleriert und nicht
@@ -530,11 +572,14 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use ha_kern::befehl::{befehlsqueue, Absender, Befehl};
+    use ha_kern::befehl::{befehlsqueue, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
     use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quellenzustand};
+    use ha_kern::verknuepfung::{Eingangsart, Verknuepfung};
     use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
-    use ha_kern::zuordnung::{zuordnungspost, Eintrag, Zuordnung, Zuordnungsgeber};
+    use ha_kern::zuordnung::{
+        konfigurationspost, Eintrag, Konfigurationsstand, Standgeber, Zuordnung,
+    };
     use ha_kern::zustandsabbild::kern_starten;
     use std::sync::atomic::AtomicU32;
 
@@ -581,6 +626,27 @@ mod tests {
         }
     }
 
+    /// Die Eingaenge der Attrappe, geteilt mit dem Test.
+    ///
+    /// Damit laesst sich ein Taster druecken, waehrend der Zyklus laeuft — wie
+    /// mit dem `Eingangsgeber` des Mocks. Ohne das koennte der Test an die
+    /// Quelle nicht mehr heran, sobald sie im `Box<dyn Quelle>` steckt.
+    #[derive(Debug, Default, Clone)]
+    struct Eingaenge(Arc<std::sync::Mutex<BTreeMap<Kanaladresse, Wert>>>);
+
+    impl Eingaenge {
+        fn setzen(&self, adresse: &str, an: bool) {
+            self.0
+                .lock()
+                .expect("Sperre im Test")
+                .insert(Kanaladresse::neu(adresse), Wert::Digital(an));
+        }
+
+        fn lesen(&self, adresse: &Kanaladresse) -> Option<Wert> {
+            self.0.lock().expect("Sperre im Test").get(adresse).copied()
+        }
+    }
+
     /// Attrappe an der Stelle des Busses — zeigt, dass der Zyklus ohne
     /// Hardware und ohne `ha-quellen` testbar ist. Sie merkt sich, was
     /// geschrieben wurde, und meldet es zurueck.
@@ -588,7 +654,7 @@ mod tests {
     struct AttrappenQuelle {
         bus: Busmodell,
         geschrieben: BTreeMap<Kanaladresse, Wert>,
-        eingaenge: BTreeMap<Kanaladresse, Wert>,
+        eingaenge: Eingaenge,
     }
 
     impl AttrappenQuelle {
@@ -646,8 +712,8 @@ mod tests {
         fn lesen(&self, kanal: &Kanaladresse) -> Option<Wert> {
             self.geschrieben
                 .get(kanal)
-                .or_else(|| self.eingaenge.get(kanal))
                 .copied()
+                .or_else(|| self.eingaenge.lesen(kanal))
         }
 
         fn zyklus(&mut self) -> Result<(), QuellenFehler> {
@@ -693,9 +759,13 @@ mod tests {
     fn zyklus_bauen_mit(
         quelle: AttrappenQuelle,
         zuordnung: Zuordnung,
-    ) -> (Zyklus, Absender, Arc<Zustandsverteiler>, Zuordnungsgeber) {
-        let (zyklus, absender, verteiler, geber, _aufsicht, _scan) =
-            zyklus_bauen_ausfuehrlich(quelle, zuordnung, Busregeln::default());
+    ) -> (Zyklus, Absender, Arc<Zustandsverteiler>, Standgeber) {
+        let (zyklus, absender, verteiler, geber, _aufsicht, _scan) = zyklus_bauen_ausfuehrlich(
+            quelle,
+            zuordnung,
+            Verknuepfungen::leer(),
+            Busregeln::default(),
+        );
         (zyklus, absender, verteiler, geber)
     }
 
@@ -704,19 +774,20 @@ mod tests {
     fn zyklus_bauen_ausfuehrlich(
         quelle: AttrappenQuelle,
         zuordnung: Zuordnung,
+        verknuepfungen: Verknuepfungen,
         regeln: Busregeln,
     ) -> (
         Zyklus,
         Absender,
         Arc<Zustandsverteiler>,
-        Zuordnungsgeber,
+        Standgeber,
         Arc<Busaufsicht>,
         Arc<Scanauftrag>,
     ) {
         let (abbild, recht) = kern_starten();
         let (absender, empfaenger) = befehlsqueue();
         let (verteiler, veroeffentlicher) = verteilung_starten();
-        let (geber, posteingang) = zuordnungspost();
+        let (geber, posteingang) = konfigurationspost();
         let aufsicht = Busaufsicht::neu();
         let scanauftrag = Scanauftrag::neu();
 
@@ -725,8 +796,10 @@ mod tests {
             sicherheit: Sicherheitsschicht::neu(recht),
             abbild,
             befehle: empfaenger,
+            eigene_befehle: absender.clone(),
             zuordnung,
-            zuordnungspost: posteingang,
+            verknuepfungen,
+            konfigurationspost: posteingang,
             veroeffentlicher,
             zaehler: Arc::new(Betriebszaehler::default()),
             scanauftrag: Arc::clone(&scanauftrag),
@@ -777,10 +850,8 @@ mod tests {
 
     #[test]
     fn eingang_erscheint_im_zustandsabbild() {
-        let mut quelle = AttrappenQuelle::default();
-        quelle
-            .eingaenge
-            .insert(Kanaladresse::neu(EINGANG), Wert::Digital(true));
+        let quelle = AttrappenQuelle::default();
+        quelle.eingaenge.setzen(EINGANG, true);
         let (mut zyklus, _absender, _verteiler, _geber) =
             zyklus_bauen_mit(quelle, zuordnung_bauen());
 
@@ -852,7 +923,12 @@ mod tests {
                 richtung: Leserichtung::Ausgang,
             },
         );
-        geber.senden(neue).expect("Zyklus lebt");
+        geber
+            .senden(Konfigurationsstand {
+                zuordnung: neue,
+                verknuepfungen: Verknuepfungen::leer(),
+            })
+            .expect("Zyklus lebt");
         assert_eq!(zyklus.schritt(), Ok(()));
 
         let stand = verteiler.lesen();
@@ -916,6 +992,205 @@ mod tests {
         );
     }
 
+    /// Der Lichtschalter an der Wand — im Zyklus, ohne Bedien-Welt.
+    ///
+    /// Hier wird gezeigt, dass Schritt 6 wirklich ueber die Befehlsqueue geht:
+    /// die Flanke entsteht in einem Takt, der Ausgang folgt im naechsten.
+    mod verknuepfungen {
+        use super::*;
+
+        fn taster_auf_ausgang(art: Eingangsart) -> Verknuepfungen {
+            Verknuepfungen::neu(vec![Verknuepfung {
+                eingang: DatenpunktId::neu(EINGANG),
+                ausgang: DatenpunktId::neu(AUSGANG),
+                art,
+            }])
+        }
+
+        /// Baut einen Zyklus mit einer Verknuepfung und einem Eingang, den der
+        /// Test von aussen bedienen kann.
+        fn anlage_mit(art: Eingangsart) -> (Zyklus, Eingaenge) {
+            let quelle = AttrappenQuelle::default();
+            // Der Taster liegt an und ist nicht gedrueckt.
+            quelle.eingaenge.setzen(EINGANG, false);
+            let eingaenge = quelle.eingaenge.clone();
+
+            let (zyklus, _absender, _verteiler, _geber, _aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    taster_auf_ausgang(art),
+                    Busregeln::default(),
+                );
+            (zyklus, eingaenge)
+        }
+
+        /// Ein Druck auf den Taster schaltet das Licht ein — ohne dass die
+        /// Bedien-Welt beteiligt waere. In diesem Test gibt es sie gar nicht.
+        #[test]
+        fn ein_tastendruck_schaltet_den_ausgang() {
+            let (mut zyklus, eingaenge) = anlage_mit(Eingangsart::Taster);
+            let ausgang = DatenpunktId::neu(AUSGANG);
+
+            // Erster Takt: der Eingang wird bekannt, nichts schaltet.
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&ausgang), Some(Wert::Digital(false)));
+
+            // Druecken. Der Takt, der die Flanke sieht, legt den Befehl nur in
+            // die Queue — geschaltet wird er im naechsten.
+            eingaenge.setzen(EINGANG, true);
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(
+                zyklus.abbild().lesen(&ausgang),
+                Some(Wert::Digital(false)),
+                "der Befehl hat die Sicherheitsschicht uebersprungen"
+            );
+
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(
+                zyklus.abbild().lesen(&ausgang),
+                Some(Wert::Digital(true)),
+                "das Licht ist nicht angegangen"
+            );
+
+            // Loslassen tut nichts, auch ueber mehrere Takte nicht.
+            eingaenge.setzen(EINGANG, false);
+            for _ in 0..5 {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+            assert_eq!(zyklus.abbild().lesen(&ausgang), Some(Wert::Digital(true)));
+
+            // Der naechste Druck schaltet wieder aus.
+            eingaenge.setzen(EINGANG, true);
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&ausgang), Some(Wert::Digital(false)));
+        }
+
+        /// Das Panel und die Wand schalten denselben Ausgang. Der Wandschalter
+        /// folgt dem, was das Panel zuletzt wollte — das ist der Grund, warum
+        /// `Befehl::Umschalten` erst beim Anwenden aufgeloest wird.
+        #[test]
+        fn panel_und_wandschalter_folgen_einander() {
+            let quelle = AttrappenQuelle::default();
+            quelle.eingaenge.setzen(EINGANG, false);
+            let eingaenge = quelle.eingaenge.clone();
+            let (mut zyklus, absender, _verteiler, _geber, _aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    taster_auf_ausgang(Eingangsart::Taster),
+                    Busregeln::default(),
+                );
+            let ausgang = DatenpunktId::neu(AUSGANG);
+
+            assert_eq!(zyklus.schritt(), Ok(()));
+
+            // Das Panel schaltet ein.
+            absender
+                .senden(Befehl::Schalten {
+                    datenpunkt: ausgang.clone(),
+                    wert: Wert::Digital(true),
+                })
+                .expect("Empfaenger lebt");
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&ausgang), Some(Wert::Digital(true)));
+
+            // Jetzt drueckt jemand an der Wand: das Licht muss ausgehen.
+            eingaenge.setzen(EINGANG, true);
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(
+                zyklus.abbild().lesen(&ausgang),
+                Some(Wert::Digital(false)),
+                "der Wandschalter hat gegen einen veralteten Stand gerechnet"
+            );
+        }
+
+        /// Waehrend einer Busstoerung gibt es keine frischen Eingangswerte.
+        /// Daraus eine Flanke abzuleiten hiesse, einen Tastendruck zu erfinden.
+        #[test]
+        fn eine_busstoerung_erzeugt_keinen_tastendruck() {
+            let quelle = AttrappenQuelle::default();
+            quelle.eingaenge.setzen(EINGANG, true);
+            let bus = quelle.bus.clone();
+            let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    taster_auf_ausgang(Eingangsart::Schalter),
+                    regeln_ohne_warten(),
+                );
+            let ausgang = DatenpunktId::neu(AUSGANG);
+
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&ausgang), Some(Wert::Digital(false)));
+
+            // Der Bus faellt aus. Alle Istwerte werden unbekannt.
+            bus.ausfallen();
+            for _ in 0..Busregeln::default().toleranz {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+            assert!(aufsicht.gestoert());
+
+            // Und er kommt zurueck. Der Schalter steht unveraendert auf „an",
+            // trotzdem darf daraus keine Flanke werden.
+            bus.zurueckkehren();
+            assert_eq!(zyklus.wiederherstellung_erledigen(Instant::now()), Ok(()));
+            for _ in 0..5 {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+
+            assert_eq!(
+                zyklus.abbild().lesen(&ausgang),
+                Some(Wert::Digital(false)),
+                "die Rueckkehr des Busses hat das Licht angeschaltet"
+            );
+        }
+
+        /// Ein neuer Konfigurationsstand bringt die Verknuepfungen mit — und
+        /// schaltet dabei nichts, obwohl der Taster gedrueckt anliegt.
+        #[test]
+        fn eine_neue_konfiguration_schaltet_nichts() {
+            let quelle = AttrappenQuelle::default();
+            quelle.eingaenge.setzen(EINGANG, true);
+            let eingaenge = quelle.eingaenge.clone();
+            let (mut zyklus, _absender, _verteiler, geber, _aufsicht, _scan) =
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    Busregeln::default(),
+                );
+            let ausgang = DatenpunktId::neu(AUSGANG);
+
+            assert_eq!(zyklus.schritt(), Ok(()));
+
+            // Der Nutzer legt die Verknuepfung an, waehrend der Taster anliegt.
+            geber
+                .senden(Konfigurationsstand {
+                    zuordnung: zuordnung_bauen(),
+                    verknuepfungen: taster_auf_ausgang(Eingangsart::Schalter),
+                })
+                .expect("Zyklus lebt");
+
+            for _ in 0..5 {
+                assert_eq!(zyklus.schritt(), Ok(()));
+            }
+            assert_eq!(
+                zyklus.abbild().lesen(&ausgang),
+                Some(Wert::Digital(false)),
+                "das Anlegen der Verknuepfung hat das Licht geschaltet"
+            );
+
+            // Ab jetzt zaehlt die naechste Aenderung.
+            eingaenge.setzen(EINGANG, false);
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.schritt(), Ok(()));
+            assert_eq!(zyklus.abbild().lesen(&ausgang), Some(Wert::Digital(true)));
+        }
+    }
+
     /// Der Busausfall und was danach kommt.
     ///
     /// Der Fall aus dem Betrieb: die Anlage wurde kurz stromlos gemacht, der
@@ -936,7 +1211,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, absender, _verteiler, _geber, aufsicht, scanauftrag) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
 
             bus.ausfallen();
             for _ in 0..Busregeln::default().toleranz {
@@ -954,7 +1234,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
 
             bus.ausfallen();
             for _ in 0..Busregeln::default().toleranz - 1 {
@@ -1013,7 +1298,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, _absender, _verteiler, _geber, _aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
             let id = DatenpunktId::neu(AUSGANG);
 
             assert_eq!(zyklus.schritt(), Ok(()));
@@ -1089,7 +1379,12 @@ mod tests {
                 laengste_wartezeit: Duration::from_millis(800),
             };
             let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln);
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln,
+                );
 
             bus.ausfallen();
             assert_eq!(zyklus.schritt(), Ok(()));
@@ -1121,7 +1416,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, absender, _verteiler, _geber, aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
             let id = DatenpunktId::neu(AUSGANG);
 
             absender
@@ -1164,7 +1464,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, absender, _verteiler, _geber, aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
             // Der Scan der Attrappe kennt nur AUSGANG. ANDERER_AUSGANG ist
             // damit der Kanal, den es nach dem Umbau nicht mehr gibt.
             let bleibt = DatenpunktId::neu(AUSGANG);
@@ -1220,7 +1525,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
 
             bus.aussichtslos_werden();
             let ergebnis = zyklus.laufen(Duration::from_millis(5), &AtomicBool::new(true));
@@ -1250,7 +1560,12 @@ mod tests {
             let quelle = AttrappenQuelle::default();
             let bus = quelle.bus.clone();
             let (mut zyklus, _absender, _verteiler, _geber, aufsicht, _scan) =
-                zyklus_bauen_ausfuehrlich(quelle, zuordnung_bauen(), regeln_ohne_warten());
+                zyklus_bauen_ausfuehrlich(
+                    quelle,
+                    zuordnung_bauen(),
+                    Verknuepfungen::leer(),
+                    regeln_ohne_warten(),
+                );
 
             bus.aussichtslos_werden();
 

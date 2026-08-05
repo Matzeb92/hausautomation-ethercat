@@ -94,6 +94,18 @@ export const geraetLoeschen = (id) => anfragen("DELETE", `/api/geraete/${id}`);
 
 export const geraetSchalten = (id, an) => anfragen("POST", `/api/geraete/${id}/schalten`, { an });
 
+// ----- Verknuepfungen --------------------------------------------------------
+
+export const verknuepfungen = () => holen("/api/verknuepfungen");
+
+export const verknuepfungAnlegen = (eingang, ausgang, art) =>
+  anfragen("POST", "/api/verknuepfungen", { eingang, ausgang, art });
+
+export const verknuepfungArtSetzen = (id, art) =>
+  anfragen("PATCH", `/api/verknuepfungen/${id}`, { art });
+
+export const verknuepfungLoeschen = (id) => anfragen("DELETE", `/api/verknuepfungen/${id}`);
+
 // ----- Sicherung -------------------------------------------------------------
 
 export const konfigurationHolen = () => holen("/api/konfiguration");

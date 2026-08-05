@@ -11,8 +11,9 @@ use crate::datenpunkt::{DatenpunktId, Wert};
 
 /// Ein Befehl aus der Bedien-Welt.
 ///
-/// Phase 1 kennt nur das Schalten eines digitalen Ausgangs. Fahrbefehle fuer
-/// Rollladen kommen in Phase 2 als weitere Varianten dazu.
+/// Phase 1 kennt das Schalten eines digitalen Ausgangs auf einen festen Wert
+/// und das Umschalten. Fahrbefehle fuer Rollladen kommen in Phase 2 als weitere
+/// Varianten dazu.
 ///
 /// Bewusst **nicht** `non_exhaustive`: eine neue Variante soll die
 /// Sicherheitsschicht zum Uebersetzungsfehler bringen, damit niemand einen
@@ -23,6 +24,35 @@ pub enum Befehl {
         datenpunkt: DatenpunktId,
         wert: Wert,
     },
+    /// Kehrt den Sollwert eines Ausgangs um.
+    ///
+    /// # Warum das eine eigene Variante ist und kein `Schalten` mit
+    /// ausgerechnetem Wert
+    ///
+    /// Ein Wandschalter kennt keinen Zielzustand, er kennt nur „das Gegenteil
+    /// von jetzt". Wer das Gegenteil beim **Erzeugen** des Befehls ausrechnet,
+    /// rechnet gegen einen Sollzustand, der beim **Anwenden** schon ein anderer
+    /// sein kann — dazwischen liegen die Befehlsqueue und alles, was sonst noch
+    /// darin steht. Zwei Bedienstellen, die im selben Moment umschalten,
+    /// heben sich dann gegenseitig auf, statt sich zu folgen.
+    ///
+    /// Als eigene Variante loest die Sicherheitsschicht das Umschalten in dem
+    /// Augenblick auf, in dem sie es anwendet — in der Reihenfolge der Queue,
+    /// dort wo der Sollzustand ohnehin liegt. Die Verknuepfungsauswertung muss
+    /// den Sollzustand dafuer gar nicht sehen.
+    Umschalten { datenpunkt: DatenpunktId },
+}
+
+impl Befehl {
+    /// Der Datenpunkt, auf den dieser Befehl wirkt.
+    ///
+    /// Jeder Befehl hat genau einen — auch der Fahrbefehl ab Phase 2, der zwei
+    /// Ausgaenge bewegt, gilt einem Geraet. Wer das aendert, merkt es hier.
+    pub fn datenpunkt(&self) -> &DatenpunktId {
+        match self {
+            Self::Schalten { datenpunkt, .. } | Self::Umschalten { datenpunkt } => datenpunkt,
+        }
+    }
 }
 
 /// Sendeseite der Queue. Klonbar — jede Bedienstelle bekommt eine Abschrift.

@@ -11,9 +11,10 @@
 use std::sync::Arc;
 
 use ha_kern::befehl::{befehlsqueue, Absender};
+use ha_kern::datenpunkt::{Kanaladresse, QuellenId, Wert};
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
-use ha_kern::zuordnung::{zuordnungspost, Zuordnung, Zuordnungsgeber};
+use ha_kern::zuordnung::{konfigurationspost, Konfigurationsstand, Standgeber, Zuordnung};
 use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::Konfiguration;
 use ha_laufzeit::{Ausstattung, Busregeln, Zyklus};
@@ -33,12 +34,47 @@ pub struct Anlage {
     pub aufsicht: Arc<Busaufsicht>,
     pub scanauftrag: Arc<Scanauftrag>,
     pub verteiler: Arc<Zustandsverteiler>,
-    pub zuordnungsgeber: Zuordnungsgeber,
+    pub standgeber: Standgeber,
     pub zaehler: Arc<Betriebszaehler>,
     pub konfiguration: Konfiguration,
     pub bus_id: i64,
     pub funde: Vec<Kanalfund>,
     pub zuordnung: Zuordnung,
+    pub kennung: QuellenId,
+}
+
+impl Anlage {
+    /// Setzt einen Eingang der Mock-Anlage — ein Tastendruck an der Wand.
+    ///
+    /// Wirksam wird er beim naechsten Buszyklus, genau wie ein echter
+    /// Tastendruck erst mit dem naechsten Prozessdatentausch ankommt.
+    pub fn eingang(&self, adresse: &str, an: bool) {
+        self.geber
+            .setzen(&Kanaladresse::neu(adresse), Wert::Digital(an))
+            .expect("der Kanal gehoert zur Beispielbestueckung");
+    }
+
+    /// Baut den Konfigurationsstand neu aus der Datenbank und schickt ihn an
+    /// den Zyklus — genau das, was `Bedienwelt::stand_erneuern` im Betrieb tut.
+    ///
+    /// Der Weg, auf dem eine frisch angelegte Verknuepfung in den laufenden
+    /// Zyklus kommt. Ohne Neustart, ohne erneutes Scannen.
+    pub fn stand_senden(&self) {
+        let zuordnung = self
+            .konfiguration
+            .zuordnung_aufbauen(&self.kennung, &self.funde)
+            .expect("Zuordnung aufbauen");
+        let verknuepfungen = self
+            .konfiguration
+            .verknuepfungen_aufbauen()
+            .expect("Verknuepfungen aufbauen");
+        self.standgeber
+            .senden(Konfigurationsstand {
+                zuordnung,
+                verknuepfungen,
+            })
+            .expect("Zyklus lebt");
+    }
 }
 
 pub fn aufbauen() -> Anlage {
@@ -69,6 +105,7 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
         bus_id,
         funde,
         zuordnung,
+        kennung,
         regeln,
         None,
     )
@@ -119,6 +156,7 @@ pub fn aufbauen_ohne_bus(regeln: Busregeln) -> Anlage {
         bus_id,
         funde,
         zuordnung,
+        kennung,
         regeln,
         Some(grund),
     )
@@ -132,15 +170,20 @@ fn verdrahten(
     bus_id: i64,
     funde: Vec<Kanalfund>,
     zuordnung: Zuordnung,
+    kennung: QuellenId,
     regeln: Busregeln,
     anlauffehler: Option<QuellenFehler>,
 ) -> Anlage {
     let geber = quelle.eingangsgeber();
     let busschalter = quelle.busschalter();
 
+    let verknuepfungen = konfiguration
+        .verknuepfungen_aufbauen()
+        .expect("Verknuepfungen aufbauen");
+
     let (abbild, schreibrecht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
-    let (zuordnungsgeber, zuordnungspost) = zuordnungspost();
+    let (standgeber, konfigurationspost) = konfigurationspost();
     let (verteiler, veroeffentlicher) = verteilung_starten();
     let zaehler = Arc::new(Betriebszaehler::default());
     let aufsicht = Busaufsicht::neu();
@@ -157,8 +200,10 @@ fn verdrahten(
         sicherheit: Sicherheitsschicht::neu(schreibrecht),
         abbild,
         befehle: empfaenger,
+        eigene_befehle: absender.clone(),
         zuordnung: zuordnung.clone(),
-        zuordnungspost,
+        verknuepfungen,
+        konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
         scanauftrag: Arc::clone(&scanauftrag),
@@ -174,11 +219,12 @@ fn verdrahten(
         aufsicht,
         scanauftrag,
         verteiler,
-        zuordnungsgeber,
+        standgeber,
         zaehler,
         konfiguration,
         bus_id,
         funde,
         zuordnung,
+        kennung,
     }
 }
