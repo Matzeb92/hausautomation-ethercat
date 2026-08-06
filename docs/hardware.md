@@ -124,7 +124,7 @@ Notbeleuchtung ein.
 |---|---|
 | Licht 230 V (LED-taugliche Relais, Nulldurchgang) | EL2622-0010 |
 | Licht, Solid State (Triac, verschleissfrei) | EL2798 |
-| Jalousie/Rollladen 230 V | EL2722 (Triac) oder EL2622 |
+| Jalousie/Rollladen | EL2008 (24 V) + mechanisch verriegeltes Koppelrelaispaar |
 | Tor-Impuls, potentialfrei | EL2624 |
 | Taster/Schalter 24 V | EL1004 / EL1008 / EL1809 |
 | Eingaenge 230 V | EL1704 |
@@ -137,7 +137,24 @@ Notbeleuchtung ein.
 | Endkappe (zwingend) | EL9011 |
 | DALI (optional, dimmbares Licht) | EL6821 |
 
-Triac-Ausgaenge (EL2722, EL2798) haben **keine Hardware-Verriegelung** — das
-gegenseitige Sperren muss zwingend die Software leisten. Fuer maximale
-Sicherheit koennen im Schaltschrank zusaetzlich mechanisch verriegelte
-Koppelrelais nachgeschaltet werden.
+### Warum Rollladen über EL2008 statt EL2722
+
+Die beiden Fahrtrichtungen liegen auf **zwei 24-V-Ausgangskanälen** der EL2008
+und gehen von dort über ein **mechanisch verriegeltes Koppelrelaispaar** auf den
+Motor.
+
+Damit liegt die Richtungsverriegelung **doppelt** vor: einmal in der Software
+(Sicherheitsschicht beim Schreiben ins Prozessabbild) und einmal in der
+Hardware. Fällt eine der beiden aus — Softwarefehler, verklebter Kontakt —,
+hält die andere. Die Triacklemme EL2722 hätte **nur** die Software gehabt: sie
+schaltet 230 V direkt, ohne jede mechanische Sperre zwischen den Kanälen.
+
+**Zwei einzelne Koppelrelais genügen dafür nicht.** Verriegelung heißt, dass die
+beiden Relais mechanisch gekoppelt sind und das Anziehen des einen das andere
+zwangsläufig sperrt. Zwei getrennte Relais, auch wenn sie nebeneinander sitzen
+und über Öffnerkontakte gegenseitig verdrahtet sind, können bei verklebtem
+Kontakt beide gleichzeitig geschlossen sein — genau der Fall, der nie eintreten
+darf.
+
+Triac-Ausgänge (EL2798) haben **keine Hardware-Verriegelung** — wo sie zum
+Einsatz kommen, muss das gegenseitige Sperren zwingend die Software leisten.
