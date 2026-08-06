@@ -239,6 +239,18 @@ ab), damit es keinen Mischfall gibt, in dem eine Richtung fehlt.
 
 ---
 
+## Neue Ansichten
+
+Neue Ansichten benutzen die **vorhandenen Klassen und CSS-Variablen**. Braucht
+eine Ansicht einen Farbwert, einen Abstand oder eine Größe, die es noch nicht
+gibt, wird dafür eine **Variable angelegt** — nie ein fester Wert direkt in eine
+Regel geschrieben.
+
+Grund: Die Oberfläche soll später optisch überarbeitet werden können, ohne dass
+jede Ansicht einzeln angefasst werden muss.
+
+---
+
 ## Was nicht
 
 - **Keine Mischmodi** (`mix-blend-mode`) fuer Fuellungen. Auf farbigem
