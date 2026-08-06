@@ -1,0 +1,231 @@
+//! Durchstich fuer den Rollladen: vom Fahrbefehl bis ins Prozessabbild.
+//!
+//! Was hier laeuft, ist die vollstaendige Kette — Befehlsqueue,
+//! Sicherheitsschicht, Buszyklus, Klemme —, nur dass an der Stelle der Klemme
+//! der Mock steht und dort ein simulierter Antrieb haengt.
+//!
+//! **Die Sicherheitsregeln selbst haben ihre Tests in `ha-sicherheit`.** Hier
+//! wird das geprueft, was dort niemand sehen kann: dass die Verriegelung
+//! tatsaechlich im **Prozessabbild** ankommt und nicht nur im Sollzustand. Der
+//! Mock zaehlt jeden Takt mit, in dem beide Richtungen bestromt waren; im
+//! Betrieb muss dieser Zaehler bei null bleiben.
+//!
+//! Gefahren wird ueber `Zyklus::schritt_um` mit einer gerechneten Gegenwart:
+//! ein Rollladen faehrt zwanzig Sekunden, und kein Test soll zwanzig Sekunden
+//! dauern.
+
+mod gemeinsam;
+
+use std::time::{Duration, Instant};
+
+use ha_kern::befehl::{Befehl, Fahrt};
+use ha_kern::datenpunkt::{DatenpunktId, Wert};
+use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
+
+use gemeinsam::{aufbauen_mit_antrieb, Anlage, ANDERER_AUSGANG, AUSGANG, TAKT};
+
+/// Eine volle Fahrt von Endlage zu Endlage.
+const FAHRZEIT: Duration = Duration::from_secs(20);
+
+/// Die Hoechstdauer je Fahrt. Ueber der echten Fahrzeit, wie es sein muss —
+/// sie faengt einen haengenden Befehl ab, keinen langsamen Rollladen.
+const LAUFZEIT: Duration = Duration::from_secs(30);
+
+fn paar() -> Fahrpaare {
+    Fahrpaare::neu(vec![Fahrpaar {
+        auf: DatenpunktId::neu(AUSGANG),
+        ab: DatenpunktId::neu(ANDERER_AUSGANG),
+        laufzeit: LAUFZEIT,
+    }])
+}
+
+/// Faehrt eine Anzahl Takte und gibt die neue Gegenwart zurueck.
+///
+/// Mock und Sicherheitsschicht bleiben damit in derselben Zeitrechnung: ein
+/// Takt ist hier wie dort [`TAKT`].
+fn takte(anlage: &mut Anlage, jetzt: Instant, anzahl: u32) -> Instant {
+    let mut jetzt = jetzt;
+    for _ in 0..anzahl {
+        anlage.zyklus.schritt_um(jetzt).expect("der Bus steht");
+        jetzt += TAKT;
+    }
+    jetzt
+}
+
+fn fahren(anlage: &Anlage, fahrt: Fahrt) {
+    anlage
+        .absender
+        .senden(Befehl::Fahren {
+            datenpunkt: DatenpunktId::neu(AUSGANG),
+            fahrt,
+        })
+        .expect("Zyklus lebt");
+}
+
+/// Der Alltagsfall: abwaerts fahren, mitten in der Fahrt umkehren, anhalten.
+/// Der Rollladen bewegt sich wie erwartet — und beide Ausgaenge waren nie
+/// zugleich bestromt.
+#[test]
+fn ein_rollladen_faehrt_und_kehrt_um_ohne_je_beide_ausgaenge_zu_bestromen() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Halbe Fahrt abwaerts: 10 s bei 5 ms Takt.
+    fahren(&anlage, Fahrt::Ab);
+    let jetzt = takte(&mut anlage, jetzt, 2000);
+    assert!(
+        (480..=520).contains(&rollladen.position_promille()),
+        "der Rollladen steht bei {} Promille",
+        rollladen.position_promille()
+    );
+
+    // Umkehren. In der Umschaltpause bewegt sich nichts.
+    fahren(&anlage, Fahrt::Auf);
+    let stand_bei_umkehr = rollladen.position_promille();
+    let jetzt = takte(&mut anlage, jetzt, 99);
+    assert_eq!(
+        rollladen.position_promille(),
+        stand_bei_umkehr,
+        "der Antrieb ist waehrend der Umschaltpause gelaufen"
+    );
+
+    // Nach der Pause geht es aufwaerts.
+    let jetzt = takte(&mut anlage, jetzt, 1000);
+    assert!(
+        rollladen.position_promille() < stand_bei_umkehr,
+        "nach der Umschaltpause muss er aufwaerts fahren"
+    );
+
+    // Anhalten steht still.
+    fahren(&anlage, Fahrt::Halt);
+    let jetzt = takte(&mut anlage, jetzt, 2);
+    let gehalten = rollladen.position_promille();
+    takte(&mut anlage, jetzt, 500);
+    assert_eq!(rollladen.position_promille(), gehalten);
+
+    assert_eq!(
+        rollladen.verstoesse(),
+        0,
+        "beide Richtungen waren im selben Takt bestromt"
+    );
+}
+
+/// Die Laufzeitbegrenzung wirkt im Prozessabbild, ohne dass jemand sie
+/// ausloest: der Zyklus schreibt in jedem Takt den Sollwert, und irgendwann ist
+/// das eine Null.
+#[test]
+fn die_laufzeitbegrenzung_erreicht_die_klemme() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Ein Fahrbefehl, den niemand zuruecknimmt.
+    fahren(&anlage, Fahrt::Ab);
+
+    // Bis kurz vor die Hoechstdauer: der Ausgang steht an.
+    let takte_bis_grenze = (LAUFZEIT.as_millis() / TAKT.as_millis()) as u32;
+    let jetzt = takte(&mut anlage, jetzt, takte_bis_grenze - 1);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(true))
+    );
+
+    // Und darueber hinaus: aus, ohne dass irgendetwas ausgeloest haette.
+    let jetzt = takte(&mut anlage, jetzt, 2);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(false)),
+        "der Ausgang bleibt ueber die Hoechstdauer hinaus bestromt"
+    );
+
+    // Der Rollladen steht laengst unten und ist dort geblieben.
+    assert_eq!(rollladen.position_promille(), 1000);
+    let unten = rollladen.position_promille();
+    takte(&mut anlage, jetzt, 1000);
+    assert_eq!(rollladen.position_promille(), unten);
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// Ein Fahrausgang laesst sich nicht schalten — und der abgelehnte Befehl
+/// beendet weder den Takt noch den Prozess.
+///
+/// Bis Phase 1 konnte die Sicherheitsschicht nichts ablehnen, und der Fehler
+/// ging nach oben, was den Dienst beendet haette. Ein Bedienfehler darf die
+/// Anlage nicht abschalten.
+#[test]
+fn ein_abgelehnter_befehl_haelt_die_anlage_nicht_an() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    anlage
+        .absender
+        .senden(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu(ANDERER_AUSGANG),
+            wert: Wert::Digital(true),
+        })
+        .expect("Zyklus lebt");
+
+    let jetzt = takte(&mut anlage, jetzt, 10);
+    assert_eq!(anlage.zyklus.abgelehnte_befehle(), 1);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(false)),
+        "ein Schaltbefehl ist an der Verriegelung vorbei zur Klemme gekommen"
+    );
+    assert_eq!(rollladen.position_promille(), 0);
+
+    // Und der Rollladen faehrt danach ganz normal.
+    fahren(&anlage, Fahrt::Ab);
+    takte(&mut anlage, jetzt, 200);
+    assert!(rollladen.position_promille() > 0);
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// Eine Umkonfiguration haelt den Antrieb an, mitten in der Fahrt.
+///
+/// Was der Nutzer beim Speichern tat, war Konfigurieren und nicht Bedienen —
+/// dieselbe Zusage wie bei den Verknuepfungen, die nie ein Licht schalten.
+///
+/// Der Fall der **Busstoerung** steht nicht hier, sondern in `ha-sicherheit`:
+/// zurueckholen laesst der Bus sich nur ueber `Zyklus::laufen`, und das misst
+/// echte Zeit. Ein Test, der eine zwanzig Sekunden lange Fahrt in echter Zeit
+/// abwartet, prueft am Ende die Geduld und nicht die Regel.
+#[test]
+fn eine_umkonfiguration_haelt_den_antrieb_an() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    fahren(&anlage, Fahrt::Ab);
+    let jetzt = takte(&mut anlage, jetzt, 400);
+    let unterwegs = rollladen.position_promille();
+    assert!(unterwegs > 0);
+
+    // Jemand speichert die Konfiguration, waehrend der Rollladen faehrt.
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 2);
+    let nach_dem_speichern = rollladen.position_promille();
+
+    takte(&mut anlage, jetzt, 1000);
+    assert_eq!(
+        rollladen.position_promille(),
+        nach_dem_speichern,
+        "das Speichern der Konfiguration hat den Rollladen weiterfahren lassen"
+    );
+    assert_eq!(rollladen.verstoesse(), 0);
+}

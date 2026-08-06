@@ -256,6 +256,7 @@ pub struct Betriebszaehler {
     verspaetete_takte: AtomicU64,
     laengste_taktluecke_us: AtomicU64,
     scans: AtomicU64,
+    abgelehnte_befehle: AtomicU64,
 }
 
 impl Betriebszaehler {
@@ -284,6 +285,20 @@ impl Betriebszaehler {
         self.scans.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Ein Befehl ist an einer Sicherheitsregel gescheitert.
+    ///
+    /// Gezaehlt und nicht hochgereicht: eine Ablehnung ist ein gewoehnlicher
+    /// Vorgang, kein Grund, den Takt oder gar den Prozess zu beenden. Wer einen
+    /// Rollladenausgang schalten will, bekommt ein Nein — das Haus laeuft
+    /// weiter.
+    ///
+    /// Der **Grund** bleibt hier draussen: dieser Zaehler wohnt im Kern, und
+    /// der kennt `ha-sicherheit` nicht. Sobald es strukturiertes Logging gibt
+    /// (`docs/phasen.md`, Bekannte Luecken), gehoert er dorthin.
+    pub fn befehl_abgelehnt(&self) {
+        self.abgelehnte_befehle.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn takte(&self) -> u64 {
         self.takte.load(Ordering::Relaxed)
     }
@@ -298,6 +313,10 @@ impl Betriebszaehler {
 
     pub fn scans(&self) -> u64 {
         self.scans.load(Ordering::Relaxed)
+    }
+
+    pub fn abgelehnte_befehle(&self) -> u64 {
+        self.abgelehnte_befehle.load(Ordering::Relaxed)
     }
 }
 

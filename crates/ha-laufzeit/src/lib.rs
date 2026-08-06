@@ -187,6 +187,18 @@ impl Zyklus {
     /// (siehe [`Busregeln`]). Hochgereicht wird nur noch, was kein Busfehler
     /// ist — dafuer gilt weiter: beide Welten gehen gemeinsam.
     pub fn schritt(&mut self) -> Result<(), LaufzeitFehler> {
+        self.schritt_um(Instant::now())
+    }
+
+    /// Wie [`Zyklus::schritt`], mit der Gegenwart als Argument.
+    ///
+    /// Die Sicherheitsschicht braucht sie fuer Umschaltpause und
+    /// Laufzeitbegrenzung, und sie soll sich nicht selbst bedienen: sonst
+    /// liesse sich keine der beiden pruefen, ohne sie abzuwarten. Gemessen wird
+    /// deshalb **einmal** je Takt, hier, und derselbe Augenblick geht an
+    /// alles, was ihn braucht. Zwei Messungen innerhalb eines Takts waeren
+    /// zwei verschiedene Gegenwarten fuer denselben Vorgang.
+    pub fn schritt_um(&mut self, jetzt: Instant) -> Result<(), LaufzeitFehler> {
         if let Some(neuer) = self.konfigurationspost.abholen() {
             // Die Sicherheitsschicht wirft weg, was es nicht mehr gibt:
             // Sollwerte ohne Datenpunkt waeren Ausgaenge, die niemand mehr
@@ -195,6 +207,12 @@ impl Zyklus {
             // konfiguriert, nicht im Dauerbetrieb.
             self.sicherheit
                 .zuordnung_gewechselt(&mut self.abbild, &neuer.zuordnung);
+            // Die Paare gehen an die Sicherheitsschicht und nicht an den
+            // Zyklus: er hat mit ihnen nichts zu tun, er schreibt Sollwerte.
+            // Jede Umkonfiguration haelt dabei jeden Antrieb an — was der
+            // Nutzer beim Speichern tat, war Konfigurieren und nicht Bedienen.
+            self.sicherheit
+                .fahrpaare_gewechselt(neuer.fahrpaare, jetzt);
             self.zuordnung = neuer.zuordnung;
             // Das Gedaechtnis der Verknuepfungen faengt damit leer an: der
             // erste Wert nach einer Umkonfiguration ist eine Feststellung und
@@ -207,7 +225,15 @@ impl Zyklus {
         // Dunkeln auf den Lichtschalter drueckt, hat das gemeint und soll es
         // nicht ein zweites Mal tun muessen.
         while let Some(befehl) = self.befehle.abholen() {
-            self.sicherheit.anwenden(befehl)?;
+            // **Ein abgelehnter Befehl beendet den Takt nicht.** Bis Phase 1
+            // konnte hier nichts fehlschlagen, und der Fehler ging nach oben —
+            // was den Prozess beendet haette. Mit den Fahrregeln ist die
+            // Ablehnung ein gewoehnlicher Vorgang: wer einen Rollladenausgang
+            // schalten will, bekommt ein Nein, und das Haus laeuft weiter. Ein
+            // Bedienfehler darf nicht die Anlage abschalten.
+            if self.sicherheit.anwenden(befehl, jetzt).is_err() {
+                self.zaehler.befehl_abgelehnt();
+            }
         }
 
         if self.aufsicht.gestoert() {
@@ -229,7 +255,7 @@ impl Zyklus {
             // Adresse das ganze Haus stumm.
             if let Err(fehler) = self
                 .quelle
-                .schreiben(&eintrag.adresse, self.sicherheit.sollwert(id))
+                .schreiben(&eintrag.adresse, self.sicherheit.sollwert(id, jetzt))
             {
                 self.aufsicht.zuordnungsfehler(&fehler);
             }
@@ -270,7 +296,7 @@ impl Zyklus {
                 // einen alten Wert als frischen auszugeben.
                 if self.aufsicht.takt_misslungen(&fehler) >= self.regeln.toleranz {
                     self.aufsicht.stoerung_erklaert(&fehler);
-                    self.sicherheit.bus_gestoert(&mut self.abbild);
+                    self.sicherheit.bus_gestoert(&mut self.abbild, jetzt);
                 }
             }
         }
@@ -490,7 +516,7 @@ impl Zyklus {
         }
 
         self.aufsicht.stoerung_erklaert(grund);
-        self.sicherheit.bus_gestoert(&mut self.abbild);
+        self.sicherheit.bus_gestoert(&mut self.abbild, Instant::now());
         self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
         thread::sleep(ABSCHIEDSFRIST);
         fehler
@@ -523,6 +549,11 @@ impl Zyklus {
     /// nahezu null, ist die Anlage in Watchdog-Gefahr.
     pub fn verspaetete_takte(&self) -> u64 {
         self.zaehler.verspaetete_takte()
+    }
+
+    /// Befehle, die an einer Sicherheitsregel gescheitert sind.
+    pub fn abgelehnte_befehle(&self) -> u64 {
+        self.zaehler.abgelehnte_befehle()
     }
 
     /// Groesster gemessener Abstand zwischen zwei Taktbeginnen.
@@ -574,6 +605,7 @@ mod tests {
 
     use ha_kern::befehl::{befehlsqueue, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
+    use ha_kern::fahrpaar::Fahrpaare;
     use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quellenzustand};
     use ha_kern::verknuepfung::{Eingangsart, Verknuepfung};
     use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
@@ -927,6 +959,7 @@ mod tests {
             .senden(Konfigurationsstand {
                 zuordnung: neue,
                 verknuepfungen: Verknuepfungen::leer(),
+                fahrpaare: Fahrpaare::leer(),
             })
             .expect("Zyklus lebt");
         assert_eq!(zyklus.schritt(), Ok(()));
@@ -1171,6 +1204,7 @@ mod tests {
                 .senden(Konfigurationsstand {
                     zuordnung: zuordnung_bauen(),
                     verknuepfungen: taster_auf_ausgang(Eingangsart::Schalter),
+                    fahrpaare: Fahrpaare::leer(),
                 })
                 .expect("Zyklus lebt");
 

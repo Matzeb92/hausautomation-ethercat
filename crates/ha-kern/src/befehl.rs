@@ -9,11 +9,43 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::datenpunkt::{DatenpunktId, Wert};
 
-/// Ein Befehl aus der Bedien-Welt.
+/// Was ein Fahrbefehl von einem gegenlaeufigen Paar will.
 ///
-/// Phase 1 kennt das Schalten eines digitalen Ausgangs auf einen festen Wert
-/// und das Umschalten. Fahrbefehle fuer Rollladen kommen in Phase 2 als weitere
-/// Varianten dazu.
+/// Bewusst **nicht** `non_exhaustive`, aus demselben Grund wie [`Befehl`]: eine
+/// vierte Moeglichkeit muss in der Sicherheitsschicht einen
+/// Uebersetzungsfehler ausloesen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fahrt {
+    Auf,
+    Ab,
+    /// Beide Ausgaenge aus. Das ist kein Zielzustand, sondern das Ende jeder
+    /// Bewegung — die Taste losgelassen, der Finger vom Schieber.
+    Halt,
+}
+
+impl Fahrt {
+    /// Die Richtung, in die Strom fliessen soll. `None` heisst Halt.
+    pub fn richtung(self) -> Option<Fahrtrichtung> {
+        match self {
+            Self::Auf => Some(Fahrtrichtung::Auf),
+            Self::Ab => Some(Fahrtrichtung::Ab),
+            Self::Halt => None,
+        }
+    }
+}
+
+/// Eine der beiden Richtungen eines gegenlaeufigen Paares.
+///
+/// Getrennt von [`Fahrt`], weil hier genau die Faelle stehen, in denen wirklich
+/// ein Ausgang bestromt wird. Ein Zustand „faehrt gerade nach Halt" laesst sich
+/// damit gar nicht erst hinschreiben.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fahrtrichtung {
+    Auf,
+    Ab,
+}
+
+/// Ein Befehl aus der Bedien-Welt.
 ///
 /// Bewusst **nicht** `non_exhaustive`: eine neue Variante soll die
 /// Sicherheitsschicht zum Uebersetzungsfehler bringen, damit niemand einen
@@ -41,16 +73,34 @@ pub enum Befehl {
     /// dort wo der Sollzustand ohnehin liegt. Die Verknuepfungsauswertung muss
     /// den Sollzustand dafuer gar nicht sehen.
     Umschalten { datenpunkt: DatenpunktId },
+    /// Bewegt ein gegenlaeufiges Paar — Rollladen, Markise, Tor.
+    ///
+    /// # Warum `datenpunkt` das Paar benennt und nicht die Richtung
+    ///
+    /// Ein Fahrbefehl wirkt auf **zwei** Ausgaenge, aber nie auf beide
+    /// zugleich; welcher davon Strom bekommt, sagt `fahrt`. Der Datenpunkt
+    /// benennt deshalb das Paar, nicht den Kanal: die Sicherheitsschicht
+    /// schlaegt damit ihr Paar nach und nimmt jeden seiner beiden Datenpunkte
+    /// als Kennung an. `Fahrt::Halt` braucht so keinen Sonderweg — es ist
+    /// derselbe Befehl an dasselbe Paar.
+    ///
+    /// **Die Richtung hier festzulegen ist nicht dasselbe wie ein `Schalten`
+    /// auf den Richtungsausgang.** Genau darin liegt die Verriegelung: den
+    /// einzelnen Ausgang eines Paares kann niemand mehr schalten, weder vom
+    /// Panel noch ueber eine Verknuepfung. Die Sicherheitsschicht weist das ab.
+    Fahren { datenpunkt: DatenpunktId, fahrt: Fahrt },
 }
 
 impl Befehl {
     /// Der Datenpunkt, auf den dieser Befehl wirkt.
     ///
-    /// Jeder Befehl hat genau einen — auch der Fahrbefehl ab Phase 2, der zwei
-    /// Ausgaenge bewegt, gilt einem Geraet. Wer das aendert, merkt es hier.
+    /// Jeder Befehl hat genau einen — auch der Fahrbefehl, der zwei Ausgaenge
+    /// bewegt, gilt einem Geraet. Wer das aendert, merkt es hier.
     pub fn datenpunkt(&self) -> &DatenpunktId {
         match self {
-            Self::Schalten { datenpunkt, .. } | Self::Umschalten { datenpunkt } => datenpunkt,
+            Self::Schalten { datenpunkt, .. }
+            | Self::Umschalten { datenpunkt }
+            | Self::Fahren { datenpunkt, .. } => datenpunkt,
         }
     }
 }

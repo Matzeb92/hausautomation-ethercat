@@ -113,6 +113,12 @@ pub struct GeraetZeile {
     pub art: String,
     pub raum: Option<i64>,
     pub reihenfolge: i64,
+    /// Hoechstdauer einer Fahrt in Millisekunden.
+    ///
+    /// Nur fuer Geraete mit Antrieb von Bedeutung; bei allen anderen steht der
+    /// Vorgabewert und wird nie gelesen. Was er begrenzt und was nicht, steht
+    /// an der Spalte in `schema.rs`.
+    pub laufzeit_ms: i64,
     /// Rolle auf Datenpunktnamen.
     pub rollen: BTreeMap<String, String>,
 }
@@ -888,7 +894,7 @@ impl Konfiguration {
 
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
-            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge
+            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.laufzeit_ms
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
              ORDER BY r.reihenfolge, g.reihenfolge, g.id",
@@ -901,6 +907,7 @@ impl Konfiguration {
                     art: zeile.get(2)?,
                     raum: zeile.get(3)?,
                     reihenfolge: zeile.get(4)?,
+                    laufzeit_ms: zeile.get(5)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -982,14 +989,20 @@ impl Konfiguration {
         Ok(geraet_id)
     }
 
-    /// Aendert Name, Raum oder Reihenfolge eines Geraets. `None` laesst das
-    /// jeweilige Feld unveraendert.
+    /// Aendert Name, Raum, Reihenfolge oder Laufzeit eines Geraets. `None`
+    /// laesst das jeweilige Feld unveraendert.
+    ///
+    /// Eine Laufzeit von null oder weniger wird abgewiesen: sie waere ein
+    /// Antrieb, der sich nicht mehr bewegen laesst, und dass eine
+    /// Sicherheitsregel ein Geraet lahmlegt, soll niemand aus Versehen
+    /// einstellen koennen.
     pub fn geraet_aendern(
         &mut self,
         id: i64,
         name: Option<&str>,
         raum: Option<Option<i64>>,
         reihenfolge: Option<i64>,
+        laufzeit_ms: Option<i64>,
     ) -> Result<bool, KonfigFehler> {
         let Some(vorhanden) = self.geraet(id)? else {
             return Ok(false);
@@ -1002,11 +1015,17 @@ impl Konfiguration {
         };
         let raum = raum.unwrap_or(vorhanden.raum);
         let reihenfolge = reihenfolge.unwrap_or(vorhanden.reihenfolge);
+        let laufzeit_ms = match laufzeit_ms {
+            Some(neu) if neu <= 0 => return Err(KonfigFehler::LaufzeitUngueltig(neu)),
+            Some(neu) => neu,
+            None => vorhanden.laufzeit_ms,
+        };
 
         self.verbindung
             .execute(
-                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4 WHERE id = ?1",
-                params![id, name, raum, reihenfolge],
+                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, laufzeit_ms = ?5
+                 WHERE id = ?1",
+                params![id, name, raum, reihenfolge, laufzeit_ms],
             )
             .map_err(|fehler| {
                 eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.clone()))
@@ -1071,6 +1090,7 @@ impl Konfiguration {
                 art: geraet.art,
                 raum: geraet.raum.and_then(|id| raum_namen.get(&id).cloned()),
                 reihenfolge: geraet.reihenfolge,
+                laufzeit_ms: geraet.laufzeit_ms,
                 rollen: geraet.rollen,
             })
             .collect();
@@ -1221,8 +1241,15 @@ impl Konfiguration {
             };
 
             transaktion.execute(
-                "INSERT INTO geraet (name, art, raum_id, reihenfolge) VALUES (?1, ?2, ?3, ?4)",
-                params![geraet.name, geraet.art, raum_id, geraet.reihenfolge],
+                "INSERT INTO geraet (name, art, raum_id, reihenfolge, laufzeit_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    geraet.name,
+                    geraet.art,
+                    raum_id,
+                    geraet.reihenfolge,
+                    geraet.laufzeit_ms
+                ],
             )?;
             let geraet_id = transaktion.last_insert_rowid();
 
@@ -1338,6 +1365,8 @@ pub enum KonfigFehler {
     KanalUnbekannt(String),
     DatenpunktUnbekannt(String),
     NameLeer,
+    /// Die Laufzeitbegrenzung eines Antriebs ist null oder negativ.
+    LaufzeitUngueltig(i64),
     /// Ein Raum- oder Geraetename ist schon vergeben.
     NameVergeben(String),
     /// Der gewuenschte Datenpunktname gehoert schon einem anderen Kanal.
@@ -1408,6 +1437,10 @@ impl fmt::Display for KonfigFehler {
                 "der Datenpunkt {name} ist nicht vergeben — der Kanal muss erst benannt werden"
             ),
             Self::NameLeer => write!(f, "der Name darf nicht leer sein"),
+            Self::LaufzeitUngueltig(wert) => write!(
+                f,
+                "die Laufzeitbegrenzung muss größer als null sein, nicht {wert} ms"
+            ),
             Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),
             Self::NameAnKanalVergeben { name, adresse } => write!(
                 f,

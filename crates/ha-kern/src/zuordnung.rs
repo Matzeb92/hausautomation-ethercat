@@ -36,6 +36,7 @@ use std::fmt;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::datenpunkt::{Datenpunkt, DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
+use crate::fahrpaar::Fahrpaare;
 use crate::quelle::Kanalfund;
 use crate::verknuepfung::Verknuepfungen;
 use crate::zustandsabbild::Zustandsabbild;
@@ -149,14 +150,15 @@ impl Zuordnung {
 
 /// Alles, was der Zyklus aus der Konfiguration des Nutzers braucht.
 ///
-/// # Warum beides zusammen reist und nicht in zwei Posten
+/// # Warum alles zusammen reist und nicht in mehreren Posten
 ///
 /// Eine [`Verknuepfung`](crate::verknuepfung::Verknuepfung) nennt Datenpunkte
-/// beim Namen, und die Namen vergibt die Zuordnung. Kaemen sie getrennt an,
-/// gaebe es ein Fenster von einem oder mehreren Takten, in dem eine
-/// Verknuepfung auf einen Datenpunkt zeigt, den es unter diesem Namen gerade
-/// nicht gibt — nach einer Umbenennung genau der Moment, in dem der Nutzer
-/// hinsieht.
+/// beim Namen, ein [`Fahrpaar`](crate::fahrpaar::Fahrpaar) ebenso, und die
+/// Namen vergibt die Zuordnung. Kaemen sie getrennt an, gaebe es ein Fenster
+/// von einem oder mehreren Takten, in dem eine Verknuepfung auf einen
+/// Datenpunkt zeigt, den es unter diesem Namen gerade nicht gibt — nach einer
+/// Umbenennung genau der Moment, in dem der Nutzer hinsieht. Bei einem
+/// Fahrpaar waere dieses Fenster ein Antrieb ohne Verriegelung.
 ///
 /// Zusammen ist es ein einziger Zeigertausch: entweder gilt der alte Stand
 /// ganz oder der neue ganz.
@@ -164,6 +166,7 @@ impl Zuordnung {
 pub struct Konfigurationsstand {
     pub zuordnung: Zuordnung,
     pub verknuepfungen: Verknuepfungen,
+    pub fahrpaare: Fahrpaare,
 }
 
 /// Sendeseite fuer einen neuen Konfigurationsstand. Klonbar, gehoert der
@@ -322,6 +325,7 @@ mod tests {
                 geber.senden(Konfigurationsstand {
                     zuordnung,
                     verknuepfungen: Verknuepfungen::leer(),
+                    fahrpaare: Fahrpaare::leer(),
                 }),
                 Ok(())
             );
@@ -361,6 +365,7 @@ mod tests {
                     ausgang: DatenpunktId::neu("licht.flur"),
                     art: Eingangsart::Taster,
                 }]),
+                fahrpaare: Fahrpaare::leer(),
             }),
             Ok(())
         );

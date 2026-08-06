@@ -45,7 +45,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
 
+use ha_geraete::{Geraeteart, Rolle};
 use ha_kern::befehl::Absender;
+use ha_kern::datenpunkt::DatenpunktId;
+use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
@@ -177,10 +180,12 @@ impl Bedienwelt {
     /// Kanal beruehrt: Benennen, Loesen, Import, Scan — und nach jeder
     /// Aenderung an den Verknuepfungen.
     ///
-    /// **Zuordnung und Verknuepfungen gehen zusammen hinunter.** Eine
-    /// Verknuepfung nennt Datenpunkte beim Namen, und die Namen vergibt die
-    /// Zuordnung; getrennt verschickt gaebe es ein Fenster, in dem eine
-    /// Verknuepfung auf einen Namen zeigt, den es gerade nicht gibt.
+    /// **Zuordnung, Verknuepfungen und Fahrpaare gehen zusammen hinunter.**
+    /// Verknuepfungen und Fahrpaare nennen Datenpunkte beim Namen, und die
+    /// Namen vergibt die Zuordnung; getrennt verschickt gaebe es ein Fenster,
+    /// in dem eine Verknuepfung auf einen Namen zeigt, den es gerade nicht
+    /// gibt — und bei einem Fahrpaar waere dieses Fenster ein Antrieb ohne
+    /// Verriegelung.
     fn stand_erneuern(&self) -> Result<(), rest::Fehler> {
         let funde = sperren(&self.letzter_scan).clone();
         let konfiguration = sperren(&self.konfiguration);
@@ -189,6 +194,7 @@ impl Bedienwelt {
             &funde,
         )?;
         let verknuepfungen = konfiguration.verknuepfungen_aufbauen()?;
+        let fahrpaare = fahrpaare_aufbauen(&konfiguration)?;
         drop(konfiguration);
 
         *sperren(&self.zuordnung) = Arc::new(zuordnung.clone());
@@ -197,6 +203,7 @@ impl Bedienwelt {
         let _ = self.standgeber.senden(Konfigurationsstand {
             zuordnung,
             verknuepfungen,
+            fahrpaare,
         });
         Ok(())
     }
@@ -204,6 +211,54 @@ impl Bedienwelt {
     fn zuordnung(&self) -> Arc<Zuordnung> {
         Arc::clone(&sperren(&self.zuordnung))
     }
+}
+
+/// Baut die gegenlaeufigen Paare, die die Sicherheitsschicht verriegelt.
+///
+/// # Warum das hier steht und nicht in `ha-konfiguration`
+///
+/// Dort stehen Geraeteart und Rollen als **Text**, und jenes Crate deutet ihn
+/// nicht — nach den Abhaengigkeitsregeln kennt es `ha-geraete` gar nicht.
+/// `ha-api` ist die Stelle, an der beide zusammenkommen, dieselbe wie bei
+/// `rest::geraet_pruefen`. Hinunter geht danach wieder nur, was `ha-kern`
+/// kennt: zwei Datenpunktnamen und eine Dauer.
+///
+/// **Nicht gefiltert wird gegen das Scanergebnis**, aus demselben Grund wie bei
+/// den Verknuepfungen: ein Paar, dessen Kanaele gerade nicht am Bus haengen,
+/// kostet nichts — geschrieben wird ohnehin nur, was in der Zuordnung steht.
+fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, rest::Fehler> {
+    let mut paare = Vec::new();
+
+    for zeile in konfiguration.geraete()? {
+        // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
+        // statt geraten — sie kann nur aus einer neueren Konfiguration stammen.
+        let Ok(art) = Geraeteart::aus_text(&zeile.art) else {
+            continue;
+        };
+        if !art.fahrbar() {
+            continue;
+        }
+        // Ein Antrieb, dem eine Richtung fehlt, bekommt kein Paar. Anlegen
+        // laesst er sich so nicht (`rollen_pruefen`); wer ihn an der
+        // Oberflaeche vorbei herstellt, soll ihn stillstehen sehen.
+        let (Some(auf), Some(ab)) = (
+            zeile.rollen.get(Rolle::Auf.als_text()),
+            zeile.rollen.get(Rolle::Ab.als_text()),
+        ) else {
+            continue;
+        };
+
+        paare.push(Fahrpaar {
+            auf: DatenpunktId::neu(auf.as_str()),
+            ab: DatenpunktId::neu(ab.as_str()),
+            // Ein unsinniger Wert kann hier nicht mehr ankommen —
+            // `geraet_aendern` weist ihn ab —, und faende sich doch einer in
+            // der Datenbank, hiesse `0` schlicht: dieser Antrieb faehrt nicht.
+            laufzeit: Duration::from_millis(zeile.laufzeit_ms.max(0) as u64),
+        });
+    }
+
+    Ok(Fahrpaare::neu(paare))
 }
 
 /// Belegt die Adresse, auf der bedient wird.

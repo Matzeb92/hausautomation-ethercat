@@ -705,17 +705,16 @@ fn eine_sicherung_mit_falscher_richtung_wird_abgewiesen() {
     assert!(andere.busse().expect("lesen").is_empty());
 }
 
-/// Die Migration auf Schemaversion 2 darf eine bestehende Konfiguration nicht
-/// anfassen.
+/// Jede Migration darf eine bestehende Konfiguration nicht anfassen.
 #[test]
 fn die_migration_erhaelt_die_bestehende_konfiguration() {
-    let (konfiguration, _) = benannte_anlage();
+    let (mut konfiguration, _) = benannte_anlage();
 
     assert_eq!(
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 2);
+    assert_eq!(SCHEMA_VERSION, 3);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -724,4 +723,76 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         Some(Leserichtung::Ausgang)
     );
     assert!(konfiguration.verknuepfungen().expect("lesen").is_empty());
+
+    // Und die Spalte aus Schemaversion 3 traegt ihre Vorgabe — genau das
+    // bekommt auch ein Geraet, das vor der Migration angelegt wurde.
+    let id = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht",
+            "licht",
+            None,
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
+        )
+        .expect("anlegen");
+    assert_eq!(
+        konfiguration
+            .geraet(id)
+            .expect("lesen")
+            .map(|zeile| zeile.laufzeit_ms),
+        Some(120_000)
+    );
+}
+
+/// Die Laufzeitbegrenzung ist eine Konfiguration wie jede andere: sie laesst
+/// sich aendern, sie ueberlebt eine Sicherung, und ein Wert, der einen Antrieb
+/// stillstellen wuerde, wird abgewiesen.
+#[test]
+fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = konfiguration
+        .geraet_anlegen(
+            "Südfenster",
+            "rollladen",
+            None,
+            &BTreeMap::from([
+                (String::from("auf"), String::from("licht.flur")),
+                (String::from("ab"), String::from("licht.treppe")),
+            ]),
+        )
+        .expect("anlegen");
+
+    assert!(konfiguration
+        .geraet_aendern(id, None, None, None, Some(28_000))
+        .expect("ändern"));
+    assert_eq!(
+        konfiguration
+            .geraet(id)
+            .expect("lesen")
+            .map(|zeile| zeile.laufzeit_ms),
+        Some(28_000)
+    );
+
+    // Null hiesse: dieser Antrieb faehrt nie wieder.
+    assert!(matches!(
+        konfiguration.geraet_aendern(id, None, None, None, Some(0)),
+        Err(KonfigFehler::LaufzeitUngueltig(0))
+    ));
+
+    // Ein Name ohne Laufzeit laesst die Laufzeit stehen.
+    assert!(konfiguration
+        .geraet_aendern(id, Some("Südfenster oben"), None, None, None)
+        .expect("ändern"));
+
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+    let mut andere = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("einspielen");
+
+    let geraet = andere
+        .geraete()
+        .expect("lesen")
+        .into_iter()
+        .find(|zeile| zeile.name == "Südfenster oben")
+        .expect("der Rollladen ist mitgekommen");
+    assert_eq!(geraet.laufzeit_ms, 28_000);
+    assert_eq!(geraet.rollen.len(), 2);
 }

@@ -9,22 +9,31 @@
 #![allow(dead_code)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ha_kern::befehl::{befehlsqueue, Absender};
 use ha_kern::datenpunkt::{Kanaladresse, QuellenId, Wert};
+use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{konfigurationspost, Konfigurationsstand, Standgeber, Zuordnung};
 use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::Konfiguration;
 use ha_laufzeit::{Ausstattung, Busregeln, Zyklus};
-use ha_quellen::mock::{Bestueckung, Busschalter, Eingangsgeber, MockQuelle};
+use ha_quellen::mock::{
+    Bestueckung, Busschalter, Eingangsgeber, Fahrbeobachter, Fahrmodell, MockQuelle,
+};
 use ha_sicherheit::Sicherheitsschicht;
 
 /// Erster Eingang und erster Ausgang der Beispielbestueckung: Klemme 1 ist die
 /// Eingangsklemme mit 16 Kanaelen, Klemme 2 die Ausgangsklemme mit 8.
 pub const EINGANG: &str = "mock.p1.k1";
 pub const AUSGANG: &str = "mock.p2.k1";
+pub const ANDERER_AUSGANG: &str = "mock.p2.k2";
+
+/// Taktzeit, mit der die Laufzeit faehrt. Hier steht sie, damit Mock und Test
+/// in derselben Zeitrechnung bleiben.
+pub const TAKT: Duration = Duration::from_millis(5);
 
 pub struct Anlage {
     pub zyklus: Zyklus,
@@ -60,6 +69,16 @@ impl Anlage {
     /// Der Weg, auf dem eine frisch angelegte Verknuepfung in den laufenden
     /// Zyklus kommt. Ohne Neustart, ohne erneutes Scannen.
     pub fn stand_senden(&self) {
+        self.stand_senden_mit(Fahrpaare::leer());
+    }
+
+    /// Wie `stand_senden`, zusaetzlich mit den gegenlaeufigen Paaren.
+    ///
+    /// Die baut im Betrieb `ha-api` aus Geraeteart und Rollen, weil nur dort
+    /// beide Crates zusammenkommen. Fuer den Durchstich genuegt es, sie von
+    /// Hand hinzustellen — die Sicherheitsschicht sieht ohnehin nur
+    /// Datenpunkte.
+    pub fn stand_senden_mit(&self, fahrpaare: Fahrpaare) {
         let zuordnung = self
             .konfiguration
             .zuordnung_aufbauen(&self.kennung, &self.funde)
@@ -72,6 +91,7 @@ impl Anlage {
             .senden(Konfigurationsstand {
                 zuordnung,
                 verknuepfungen,
+                fahrpaare,
             })
             .expect("Zyklus lebt");
     }
@@ -79,6 +99,53 @@ impl Anlage {
 
 pub fn aufbauen() -> Anlage {
     aufbauen_mit(Busregeln::default())
+}
+
+/// Eine Anlage, an deren beiden ersten Ausgaengen ein simulierter Antrieb
+/// haengt.
+///
+/// `fahrzeit` ist die Dauer einer vollen Fahrt von Endlage zu Endlage. Der Mock
+/// rechnet in Takten von [`TAKT`] — er befragt keine Uhr, und der Test tut es
+/// auch nicht.
+pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
+    let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
+    let kennung = quelle.kennung();
+    let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
+
+    let beobachter = quelle
+        .antrieb_aufnehmen(
+            Fahrmodell::neu(
+                Kanaladresse::neu(AUSGANG),
+                Kanaladresse::neu(ANDERER_AUSGANG),
+                fahrzeit,
+                TAKT,
+            )
+            .expect("zwei verschiedene Kanaele"),
+        )
+        .expect("beide sind Ausgaenge der Beispielbestueckung");
+
+    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let bus_id = konfiguration
+        .bus_sichern("mock", "Hausbus", "mock", None)
+        .expect("Bus anlegen");
+    konfiguration
+        .scan_sichern(bus_id, &funde, 0)
+        .expect("Scan sichern");
+    let zuordnung = konfiguration
+        .zuordnung_aufbauen(&kennung, &funde)
+        .expect("Zuordnung aufbauen");
+
+    let anlage = verdrahten(
+        quelle,
+        konfiguration,
+        bus_id,
+        funde,
+        zuordnung,
+        kennung,
+        Busregeln::default(),
+        None,
+    );
+    (anlage, beobachter)
 }
 
 /// Wie `aufbauen`, aber mit eigenen Busregeln — fuer Tests, die eine Stoerung

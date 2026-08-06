@@ -656,6 +656,10 @@ struct GeraetAenderung {
     raum: Option<Option<i64>>,
     #[serde(default)]
     reihenfolge: Option<i64>,
+    /// Hoechstdauer einer Fahrt in Millisekunden — nur bei Antrieben von
+    /// Bedeutung.
+    #[serde(default)]
+    laufzeit_ms: Option<i64>,
 }
 
 fn doppelt_optional<'de, D>(geber: D) -> Result<Option<Option<i64>>, D::Error>
@@ -675,8 +679,14 @@ async fn geraet_aendern(
         aenderung.name.as_deref(),
         aenderung.raum,
         aenderung.reihenfolge,
+        aenderung.laufzeit_ms,
     )?;
     if geaendert {
+        // Die Laufzeitbegrenzung steht im Fahrpaar, und das faehrt der Zyklus
+        // ab. Ohne diesen Anstoss gaelte die neue Grenze erst nach einem
+        // Neustart — eine Sicherheitsregel, die stillschweigend die alte
+        // bleibt, ist die schlechteste Sorte.
+        welt.stand_erneuern()?;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Fehler::NichtGefunden(format!(
@@ -1042,6 +1052,7 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         // erst die Verknuepfungen loesen, dann den Namen.
         | KonfigFehler::DatenpunktInVerknuepfung { .. } => StatusCode::CONFLICT,
         KonfigFehler::NameLeer
+        | KonfigFehler::LaufzeitUngueltig(_)
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::SicherungVersion { .. }
         | KonfigFehler::SicherungUnschluessig(_)

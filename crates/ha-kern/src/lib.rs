@@ -6,6 +6,7 @@
 
 pub mod befehl;
 pub mod datenpunkt;
+pub mod fahrpaar;
 pub mod quelle;
 pub mod verknuepfung;
 pub mod verteilung;

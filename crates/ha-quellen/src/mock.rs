@@ -5,13 +5,14 @@
 //!
 //! Die Bestueckung ist frei zusammenstellbar, Ausgaenge werden angenommen und
 //! zurueckgemeldet, Eingaenge lassen sich ueber einen [`Eingangsgeber`] von
-//! aussen ausloesen, und ueber den [`Busschalter`] laesst sich der Bus
-//! ausfallen und zurueckkehren lassen. Simulierte Fahrzeiten kommen mit der
-//! Phase, die sie braucht.
+//! aussen ausloesen, ueber den [`Busschalter`] laesst sich der Bus ausfallen
+//! und zurueckkehren lassen, und ein [`Fahrmodell`] bewegt einen simulierten
+//! Antrieb an zwei gegenlaeufigen Ausgaengen.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand};
@@ -138,6 +139,123 @@ impl Busschalter {
     }
 }
 
+/// Ein simulierter Antrieb an zwei gegenlaeufigen Ausgangskanaelen.
+///
+/// # Warum in Takten gerechnet wird und nicht an einer Uhr
+///
+/// Der Mock bewegt seinen Antrieb um einen Schritt je [`Quelle::zyklus`] — er
+/// fragt keine Systemzeit. Damit laeuft ein Test, der eine dreissig Sekunden
+/// lange Fahrt zu Ende faehrt, in Millisekunden ab und liefert bei jedem Lauf
+/// dasselbe Ergebnis. Ein Mock, der die Uhr befragte, haette Tests, die auf
+/// einem langsamen Rechner anders ausgehen.
+///
+/// Wie lange ein Takt dauert, sagt der Aufrufer beim Anlegen: `fahrzeit`
+/// geteilt durch `takt` ergibt die Zahl der Takte je voller Fahrt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fahrmodell {
+    auf: Kanaladresse,
+    ab: Kanaladresse,
+    takte_je_fahrt: u32,
+}
+
+impl Fahrmodell {
+    /// `fahrzeit` ist die Dauer einer vollen Fahrt von Endlage zu Endlage,
+    /// `takt` die Taktzeit des Zyklus, der diesen Mock bedient.
+    pub fn neu(
+        auf: Kanaladresse,
+        ab: Kanaladresse,
+        fahrzeit: Duration,
+        takt: Duration,
+    ) -> Result<Self, QuellenFehler> {
+        if auf == ab {
+            return Err(QuellenFehler::UnbekannterKanal(ab));
+        }
+        let takte = if takt.is_zero() {
+            1
+        } else {
+            (fahrzeit.as_nanos() / takt.as_nanos().max(1)).max(1)
+        };
+        Ok(Self {
+            auf,
+            ab,
+            takte_je_fahrt: u32::try_from(takte).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+/// Wo der simulierte Antrieb steht und ob er je verriegelungswidrig bestromt
+/// wurde.
+///
+/// Klonbar und ueber Thread-Grenzen nutzbar wie [`Eingangsgeber`] und
+/// [`Busschalter`]: der Test darf nachsehen, waehrend der Zyklus laeuft.
+#[derive(Debug, Clone)]
+pub struct Fahrbeobachter {
+    stand: Arc<Fahrstand>,
+}
+
+#[derive(Debug, Default)]
+struct Fahrstand {
+    zurueckgelegt: AtomicU32,
+    takte_je_fahrt: AtomicU32,
+    verstoesse: AtomicU32,
+}
+
+impl Fahrbeobachter {
+    /// Wo der Antrieb steht, in Promille: 0 = ganz oben, 1000 = ganz unten.
+    ///
+    /// Dieselbe Richtung wie die Prozentangabe der Oberflaeche
+    /// (`docs/gestaltung.md`).
+    ///
+    /// **Diesen Wert gibt es in der Wirklichkeit nicht.** Eine EL2008 meldet
+    /// keine Position; sie spiegelt nur ihre eigenen Bits zurueck. Er steht
+    /// hier fuer den Test — nicht als Rueckmeldung, die die Anlage haette.
+    pub fn position_promille(&self) -> u32 {
+        let takte = self.stand.takte_je_fahrt.load(Ordering::SeqCst).max(1);
+        self.stand.zurueckgelegt.load(Ordering::SeqCst) * 1000 / takte
+    }
+
+    /// Wie oft beide Richtungen im selben Takt bestromt waren.
+    ///
+    /// Der Zeuge fuer die Richtungsverriegelung, und zwar dort, wo sie
+    /// wirklich zaehlt: im Prozessabbild, nicht im Sollzustand. Bleibt der Wert
+    /// nicht bei null, ist etwas an der Sicherheitsschicht vorbeigekommen.
+    pub fn verstoesse(&self) -> u32 {
+        self.stand.verstoesse.load(Ordering::SeqCst)
+    }
+}
+
+/// Ein Antrieb im Mock: sein Modell und der geteilte Stand.
+#[derive(Debug)]
+struct Antrieb {
+    modell: Fahrmodell,
+    stand: Arc<Fahrstand>,
+}
+
+impl Antrieb {
+    /// Ein Takt Bewegung, aus dem Stand der beiden Ausgaenge.
+    fn schritt(&self, ausgangsabbild: &BTreeMap<Kanaladresse, Wert>) {
+        let an = |adresse| ausgangsabbild.get(adresse) == Some(&Wert::Digital(true));
+        let (auf, ab) = (an(&self.modell.auf), an(&self.modell.ab));
+
+        if auf && ab {
+            // Am echten Antrieb waere das der Fall, den es nie geben darf.
+            // Hier wird er gezaehlt statt nachgestellt: was ein Motor dabei
+            // tut, weiss der Mock nicht, und er soll es auch nicht erfinden.
+            self.stand.verstoesse.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
+
+        let takte = self.modell.takte_je_fahrt;
+        let vorher = self.stand.zurueckgelegt.load(Ordering::SeqCst);
+        let nachher = match (auf, ab) {
+            (true, false) => vorher.saturating_sub(1),
+            (false, true) => (vorher + 1).min(takte),
+            _ => vorher,
+        };
+        self.stand.zurueckgelegt.store(nachher, Ordering::SeqCst);
+    }
+}
+
 fn bus_fort() -> QuellenFehler {
     QuellenFehler::Zyklus(String::from("kein Gerät am Bus antwortet"))
 }
@@ -184,6 +302,9 @@ pub struct MockQuelle {
     /// Spiegel von `umbau.is_some()`, damit der Takt dafuer keine Sperre
     /// nehmen muss.
     umbau_offen: Arc<AtomicBool>,
+    /// Simulierte Antriebe. Sie gehoeren dem Zyklus und brauchen keine Sperre:
+    /// von aussen wird nur in Atomzahlen gelesen.
+    antriebe: Vec<Antrieb>,
     gescannt: bool,
     zyklen: u64,
 }
@@ -256,9 +377,41 @@ impl MockQuelle {
             ausgefallen: Arc::new(AtomicBool::new(false)),
             umbau: Arc::new(Mutex::new(None)),
             umbau_offen: Arc::new(AtomicBool::new(false)),
+            antriebe: Vec::new(),
             gescannt: false,
             zyklen: 0,
         }
+    }
+
+    /// Haengt einen simulierten Antrieb an zwei Ausgangskanaele.
+    ///
+    /// Beide muessen Ausgaenge der aktuellen Bestueckung sein — ein Antrieb an
+    /// einem Eingang waere eine Anlage, die es nicht geben kann, und ein Mock,
+    /// der sie zulaesst, macht jeden Test wertlos, der auf ihm steht.
+    ///
+    /// Er startet **oben**. Das ist eine Festlegung des Modells und keine
+    /// Aussage ueber die Wirklichkeit: nach einem Neustart ist die Lage eines
+    /// echten Rollladens unbekannt, bis er einmal in einer Endlage war.
+    pub fn antrieb_aufnehmen(
+        &mut self,
+        modell: Fahrmodell,
+    ) -> Result<Fahrbeobachter, QuellenFehler> {
+        for adresse in [&modell.auf, &modell.ab] {
+            if !self.ausgangsabbild.contains_key(adresse) {
+                return Err(QuellenFehler::UnbekannterKanal(adresse.clone()));
+            }
+        }
+
+        let stand = Arc::new(Fahrstand::default());
+        stand
+            .takte_je_fahrt
+            .store(modell.takte_je_fahrt, Ordering::SeqCst);
+        self.antriebe.push(Antrieb {
+            modell,
+            stand: Arc::clone(&stand),
+        });
+
+        Ok(Fahrbeobachter { stand })
     }
 
     /// Griff, um Eingaenge von aussen auszuloesen.
@@ -374,6 +527,13 @@ impl Quelle for MockQuelle {
             }
         }
         drop(von_aussen);
+
+        // Erst danach: die Antriebe bewegen sich mit dem Stand der Ausgaenge,
+        // den dieser Takt gebracht hat. Ein Takt Bewegung je Zyklus — der Mock
+        // kennt keine Uhr, siehe [`Fahrmodell`].
+        for antrieb in &self.antriebe {
+            antrieb.schritt(&self.ausgangsabbild);
+        }
 
         self.zyklen = self.zyklen.saturating_add(1);
         Ok(())
@@ -502,6 +662,110 @@ mod tests {
         assert_eq!(
             quelle.schreiben(&Kanaladresse::neu("mock.p3.k1"), Wert::Digital(true)),
             Ok(())
+        );
+    }
+
+    /// Simulierte Fahrzeiten: der Antrieb bewegt sich mit den Takten, nicht mit
+    /// der Uhr — und er kommt an der Endlage an und bleibt dort.
+    #[test]
+    fn ein_antrieb_faehrt_ueber_die_takte_bis_zur_endlage() {
+        let mut quelle = mock();
+        let auf = Kanaladresse::neu("mock.p2.k1");
+        let ab = Kanaladresse::neu("mock.p2.k2");
+        let beobachter = quelle
+            .antrieb_aufnehmen(
+                Fahrmodell::neu(
+                    auf.clone(),
+                    ab.clone(),
+                    Duration::from_secs(20),
+                    Duration::from_millis(5),
+                )
+                .expect("zwei verschiedene Kanaele"),
+            )
+            .expect("beide sind Ausgaenge der Bestueckung");
+
+        assert_eq!(beobachter.position_promille(), 0);
+
+        // Abwaerts, halbe Fahrt: 20 s bei 5 ms Takt sind 4000 Takte.
+        quelle.schreiben(&ab, Wert::Digital(true)).expect("Ausgang");
+        for _ in 0..2000 {
+            quelle.zyklus().expect("der Bus steht");
+        }
+        assert_eq!(beobachter.position_promille(), 500);
+
+        // Weiter bis unten — und darueber hinaus passiert nichts mehr.
+        for _ in 0..3000 {
+            quelle.zyklus().expect("der Bus steht");
+        }
+        assert_eq!(beobachter.position_promille(), 1000);
+
+        // Und zurueck nach oben.
+        quelle.schreiben(&ab, Wert::Digital(false)).expect("Ausgang");
+        quelle.schreiben(&auf, Wert::Digital(true)).expect("Ausgang");
+        for _ in 0..1000 {
+            quelle.zyklus().expect("der Bus steht");
+        }
+        assert_eq!(beobachter.position_promille(), 750);
+        assert_eq!(beobachter.verstoesse(), 0);
+    }
+
+    /// Der Mock ist der Zeuge fuer die Richtungsverriegelung: er zaehlt mit,
+    /// wenn beide Richtungen im selben Takt bestromt sind. Hier wird er von
+    /// Hand ausgeloest — im Betrieb darf das nie vorkommen, und der
+    /// Durchstich-Test prueft genau das.
+    #[test]
+    fn beide_richtungen_zugleich_werden_als_verstoss_gezaehlt() {
+        let mut quelle = mock();
+        let auf = Kanaladresse::neu("mock.p2.k1");
+        let ab = Kanaladresse::neu("mock.p2.k2");
+        let beobachter = quelle
+            .antrieb_aufnehmen(
+                Fahrmodell::neu(
+                    auf.clone(),
+                    ab.clone(),
+                    Duration::from_secs(20),
+                    Duration::from_millis(5),
+                )
+                .expect("zwei verschiedene Kanaele"),
+            )
+            .expect("beide sind Ausgaenge der Bestueckung");
+
+        quelle.schreiben(&auf, Wert::Digital(true)).expect("Ausgang");
+        quelle.schreiben(&ab, Wert::Digital(true)).expect("Ausgang");
+        quelle.zyklus().expect("der Bus steht");
+
+        assert_eq!(beobachter.verstoesse(), 1);
+        assert_eq!(
+            beobachter.position_promille(),
+            0,
+            "der Mock erfindet, was ein gegenlaeufig bestromter Motor tut"
+        );
+    }
+
+    #[test]
+    fn ein_antrieb_verlangt_zwei_verschiedene_ausgaenge() {
+        let mut quelle = mock();
+        let ausgang = Kanaladresse::neu("mock.p2.k1");
+        let eingang = Kanaladresse::neu("mock.p1.k1");
+
+        assert!(Fahrmodell::neu(
+            ausgang.clone(),
+            ausgang.clone(),
+            Duration::from_secs(20),
+            Duration::from_millis(5),
+        )
+        .is_err());
+
+        let modell = Fahrmodell::neu(
+            ausgang,
+            eingang.clone(),
+            Duration::from_secs(20),
+            Duration::from_millis(5),
+        )
+        .expect("zwei verschiedene Kanaele");
+        assert_eq!(
+            quelle.antrieb_aufnehmen(modell).err(),
+            Some(QuellenFehler::UnbekannterKanal(eingang))
         );
     }
 

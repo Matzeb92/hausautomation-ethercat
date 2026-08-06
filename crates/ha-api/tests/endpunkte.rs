@@ -535,7 +535,7 @@ async fn eine_unbekannte_geraeteart_wird_abgewiesen() {
         "/api/geraete",
         Some(json!({
             "name": "Wohnzimmer",
-            "art": "rollladen",
+            "art": "markise",
             "datenpunkte": {},
         })),
     )
@@ -545,7 +545,103 @@ async fn eine_unbekannte_geraeteart_wird_abgewiesen() {
     assert!(inhalt["fehler"]
         .as_str()
         .unwrap_or_default()
-        .contains("rollladen"));
+        .contains("markise"));
+}
+
+/// Ein Rollladen entsteht aus zwei Ausgaengen in den Rollen `auf` und `ab`.
+///
+/// Geprueft wird hier der Weg durch die API bis in die Datenbank — die
+/// Verriegelung selbst liegt in `ha-sicherheit` und hat dort ihre Tests.
+#[tokio::test]
+async fn ein_rollladen_entsteht_aus_zwei_ausgaengen() {
+    let aufbau = aufbauen();
+
+    for (kanal, name) in [(AUSGANG, "rollladen.sued.auf"),
+        (ANDERER_AUSGANG, "rollladen.sued.ab"),] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+
+    let (kode, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": {
+                "auf": "rollladen.sued.auf",
+                "ab": "rollladen.sued.ab",
+            },
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+
+    // Er laesst sich nicht schalten: ein Antrieb kennt kein „an".
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/geraete/{}/schalten", geraet["id"]),
+        Some(json!({ "an": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Die Laufzeitbegrenzung ist konfigurierbar — und ein Wert, der einen Antrieb
+/// stillstellen wuerde, wird abgewiesen.
+#[tokio::test]
+async fn die_laufzeitbegrenzung_laesst_sich_setzen() {
+    let aufbau = aufbauen();
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+    let (_, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Deckenlicht",
+            "art": "licht",
+            "datenpunkte": { "schalten": "licht.kueche" },
+        })),
+    )
+    .await;
+    let id = geraet["id"].clone();
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PATCH",
+        &format!("/api/geraete/{id}"),
+        Some(json!({ "laufzeit_ms": 28000 })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "PATCH",
+        &format!("/api/geraete/{id}"),
+        Some(json!({ "laufzeit_ms": 0 })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert!(inhalt["fehler"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Laufzeitbegrenzung"));
 }
 
 // ----- Sicherung -----------------------------------------------------------

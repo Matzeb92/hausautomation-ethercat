@@ -474,6 +474,45 @@ Angel.
 
 ---
 
+## Die Laufzeitbegrenzung eines Antriebs einstellen
+
+Jeder Rollladen hat eine Hoechstdauer je Fahrt (`geraet.laufzeit_ms`, Vorgabe
+zwei Minuten). Sie ist eine der drei Sicherheitsregeln fuer gegenlaeufige
+Antriebe und wird in der Sicherheitsschicht erzwungen.
+
+### Wogegen sie schuetzt — und wogegen nicht
+
+Sie faengt einen **haengenden Fahrbefehl** ab: einen Fehler in dieser Software,
+eine Bedienung, die den Halt nie schickt, einen Befehl, den niemand
+zuruecknimmt. Ohne sie liefe der Antrieb, bis jemand es bemerkt.
+
+Sie schuetzt **nicht** vor einem klemmenden Behang und nicht vor einem
+ueberlasteten Motor. Dafuer hat der Rohrmotor seine eigene Endabschaltung und
+einen Thermoschutz, und beide sitzen naeher am Geschehen als jede Steuerung.
+Wer die Laufzeit knapp einstellt in der Hoffnung, damit den Antrieb zu schuetzen,
+verwechselt die beiden.
+
+### Wie der Wert ermittelt wird
+
+1. Den Rollladen in eine Endlage fahren — ganz oben oder ganz unten.
+2. In die andere Endlage fahren und die Zeit stoppen, vom Anfahren bis zum
+   Stillstand. Das ist die **echte Fahrzeit**, typisch zwanzig bis dreissig
+   Sekunden.
+3. Einen Zuschlag aufschlagen: rund die Haelfte, mindestens zehn Sekunden. Ein
+   Rohrmotor wird im Winter langsamer, ein Behang mit den Jahren schwergaengig,
+   und die Grenze darf im Alltag **nie** greifen.
+4. Den Wert in Millisekunden eintragen — 25 s gemessen, also etwa `40000`.
+
+Der Wert gehoert also **ueber** die echte Fahrzeit, nicht darunter. Eine
+Grenze, die mitten in der Fahrt greift, macht das Geraet unbenutzbar, und die
+naechste Handlung des Nutzers ist, sie wegzudrehen. Eine Sicherheitsregel, die
+sich wie ein Defekt anfuehlt, wird umgangen.
+
+Beide Fahrtrichtungen teilen sich einen Wert. Aufwaerts dauert bei schwerem
+Behang laenger als abwaerts; gemessen wird deshalb die **langsamere** Richtung.
+
+---
+
 ## Sicherung der Konfiguration
 
 Die SQLite-Datei enthaelt die gesamte Einpflegearbeit: jeden benannten Kanal,

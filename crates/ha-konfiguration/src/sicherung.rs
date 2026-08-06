@@ -85,6 +85,19 @@ pub struct GeraetSicherung {
     /// Name des Raums, nicht seine Nummer.
     pub raum: Option<String>,
     pub reihenfolge: i64,
+    /// Hoechstdauer einer Fahrt in Millisekunden.
+    ///
+    /// `#[serde(default)]`, damit eine Sicherung aus einem Stand ohne diese
+    /// Spalte lesbar bleibt: sie bekommt dann die Vorgabe des Schemas. Was der
+    /// Wert begrenzt, steht an der Spalte in `schema.rs`.
+    #[serde(default = "laufzeit_vorgabe")]
+    pub laufzeit_ms: i64,
     /// Rolle auf Datenpunktnamen, etwa `{"schalten": "licht.kueche"}`.
     pub rollen: BTreeMap<String, String>,
+}
+
+/// Dieselbe Vorgabe wie im Schema — eine Sicherung ohne Angabe fuehrt zu
+/// derselben Anlage wie eine Datenbank, die die Spalte gerade erst bekommen hat.
+fn laufzeit_vorgabe() -> i64 {
+    120_000
 }

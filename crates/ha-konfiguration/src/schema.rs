@@ -35,7 +35,7 @@ use crate::KonfigFehler;
 /// **Eine gelaufene Migration wird nie geaendert.** Wer das Schema anpassen
 /// will, haengt eine neue an — sonst haben bestehende Anlagen ein anderes
 /// Schema als neue.
-const MIGRATIONEN: &[&str] = &[MIGRATION_1, MIGRATION_2];
+const MIGRATIONEN: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3];
 
 /// Schemaversion, die dieser Programmstand herstellt.
 pub const SCHEMA_VERSION: u32 = MIGRATIONEN.len() as u32;
@@ -170,6 +170,35 @@ CREATE TABLE verknuepfung (
 
 CREATE INDEX verknuepfung_nach_eingang ON verknuepfung (eingang_id);
 CREATE INDEX verknuepfung_nach_ausgang ON verknuepfung (ausgang_id);
+"#;
+
+/// Laufzeitbegrenzung fuer Antriebe — der erste Geraeteparameter.
+///
+/// So, wie es der Kopf dieser Datei vorgesehen hat: eine Spalte in einer
+/// spaeteren Migration, keine Schluessel-Wert-Tabelle auf Vorrat.
+const MIGRATION_3: &str = r#"
+-- Wie lange ein Antrieb laengstens am Stueck fahren darf, in Millisekunden.
+--
+-- # Wogegen das schuetzt — und wogegen nicht
+--
+-- Gegen einen **haengenden Fahrbefehl**: einen Fehler in dieser Software, eine
+-- Bedienung, die den Halt nie schickt, einen Befehl, den niemand zuruecknimmt.
+-- Dagegen laeuft der Antrieb sonst, bis jemand es bemerkt.
+--
+-- **Nicht** gegen einen klemmenden Behang und nicht gegen einen ueberlasteten
+-- Motor. Dafuer hat der Rohrmotor seine eigene Endabschaltung und einen
+-- Thermoschutz, und beide sitzen naeher am Geschehen als jede Steuerung.
+--
+-- Daraus folgt der Wert: er gehoert **ueber** die echte Fahrzeit von Endlage zu
+-- Endlage, nicht darunter. Eine Grenze, die im Alltag mitten in der Fahrt
+-- greift, macht das Geraet unbenutzbar, und der Nutzer schaltet sie weg.
+-- Ermitteln laesst er sich durch Messen; siehe `docs/betrieb.md`.
+--
+-- Die Vorgabe von zwei Minuten ist bewusst grosszuegig: sie ist eine Grenze
+-- gegen den Dauerlauf, keine Einstellung. Fuer die Geraetearten ohne Antrieb
+-- steht sie da und wird nie gelesen — eine eigene Tabelle dafuer waere mehr
+-- Schema, als der eine Wert wert ist.
+ALTER TABLE geraet ADD COLUMN laufzeit_ms INTEGER NOT NULL DEFAULT 120000;
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

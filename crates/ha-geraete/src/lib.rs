@@ -20,15 +20,15 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
-use ha_kern::befehl::Befehl;
+use ha_kern::befehl::{Befehl, Fahrt};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 
 /// Was fuer ein Geraet das ist.
 ///
-/// Bewusst **nicht** `non_exhaustive`: kommt `Rollladen` dazu, sollen alle
-/// Stellen brechen, die heute nur zwei Arten kennen — allen voran die
-/// Sicherheitsschicht, die dann ueber Verriegelung, Umschaltpause und
-/// Laufzeitbegrenzung entscheiden muss.
+/// Bewusst **nicht** `non_exhaustive`: eine neue Art soll alle Stellen brechen,
+/// die heute nur die vorhandenen kennen — allen voran die Sicherheitsschicht,
+/// die dann ueber Verriegelung, Umschaltpause und Laufzeitbegrenzung
+/// entscheiden muss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Geraeteart {
     /// Eine schaltbare Leuchte an einem digitalen Ausgang.
@@ -36,6 +36,16 @@ pub enum Geraeteart {
     /// Ein Melder an einem digitalen Eingang: Taster, Fensterkontakt,
     /// Bewegungsmelder.
     Sensor,
+    /// Ein Antrieb an zwei gegenlaeufigen Ausgaengen.
+    ///
+    /// Er wird **gefahren, nicht geschaltet**: seine beiden Ausgaenge sind
+    /// keine zwei Lampen, sondern zwei Richtungen desselben Motors. Was daraus
+    /// folgt — Verriegelung, Umschaltpause, Laufzeitbegrenzung —, erzwingt die
+    /// Sicherheitsschicht ueber das
+    /// [`Fahrpaar`](ha_kern::fahrpaar::Fahrpaar), das aus diesem Geraet
+    /// entsteht. Hier steht davon nichts: die Fachlogik erzeugt Befehle, sie
+    /// begrenzt nicht.
+    Rollladen,
 }
 
 impl Geraeteart {
@@ -47,6 +57,7 @@ impl Geraeteart {
         match self {
             Self::Licht => "licht",
             Self::Sensor => "sensor",
+            Self::Rollladen => "rollladen",
         }
     }
 
@@ -54,6 +65,7 @@ impl Geraeteart {
         match text {
             "licht" => Ok(Self::Licht),
             "sensor" => Ok(Self::Sensor),
+            "rollladen" => Ok(Self::Rollladen),
             sonst => Err(Geraetefehler::UnbekannteArt(sonst.to_owned())),
         }
     }
@@ -63,6 +75,7 @@ impl Geraeteart {
         match self {
             Self::Licht => &[Rolle::Schalten],
             Self::Sensor => &[Rolle::Messwert],
+            Self::Rollladen => &[Rolle::Auf, Rolle::Ab],
         }
     }
 
@@ -71,6 +84,17 @@ impl Geraeteart {
         match self {
             Self::Licht => true,
             Self::Sensor => false,
+            // Ein Antrieb kennt kein „an": er faehrt, und irgendwann steht er
+            // wieder. Siehe [`Geraeteart::fahrbar`].
+            Self::Rollladen => false,
+        }
+    }
+
+    /// Ob ein Geraet dieser Art sich fahren laesst.
+    pub fn fahrbar(self) -> bool {
+        match self {
+            Self::Licht | Self::Sensor => false,
+            Self::Rollladen => true,
         }
     }
 }
@@ -86,6 +110,16 @@ pub enum Rolle {
     Schalten,
     /// Der Eingang, den das Geraet meldet.
     Messwert,
+    /// Der Ausgang, der den Antrieb aufwaerts fahren laesst.
+    Auf,
+    /// Der Ausgang, der den Antrieb abwaerts fahren laesst.
+    ///
+    /// Zusammen mit [`Rolle::Auf`] das gegenlaeufige Paar. Dass sie nie
+    /// zugleich bestromt werden duerfen, weiss dieses Crate **nicht** — es
+    /// erzeugt nur Befehle. Erzwungen wird es in `ha-sicherheit`, und zwar
+    /// ueber Datenpunkte statt ueber Rollen: die Sicherheitsschicht kennt keine
+    /// Geraete.
+    Ab,
 }
 
 impl Rolle {
@@ -93,6 +127,8 @@ impl Rolle {
         match self {
             Self::Schalten => "schalten",
             Self::Messwert => "messwert",
+            Self::Auf => "auf",
+            Self::Ab => "ab",
         }
     }
 
@@ -100,6 +136,8 @@ impl Rolle {
         match text {
             "schalten" => Ok(Self::Schalten),
             "messwert" => Ok(Self::Messwert),
+            "auf" => Ok(Self::Auf),
+            "ab" => Ok(Self::Ab),
             sonst => Err(Geraetefehler::UnbekannteRolle(sonst.to_owned())),
         }
     }
@@ -111,7 +149,7 @@ impl Rolle {
     /// Nutzer sofort sehen — nicht erst, wenn beim Druecken nichts passiert.
     pub fn richtung(self) -> Leserichtung {
         match self {
-            Self::Schalten => Leserichtung::Ausgang,
+            Self::Schalten | Self::Auf | Self::Ab => Leserichtung::Ausgang,
             Self::Messwert => Leserichtung::Eingang,
         }
     }
@@ -158,6 +196,34 @@ impl Geraet {
         })
     }
 
+    /// Der Befehl, mit dem dieses Geraet faehrt oder anhaelt.
+    ///
+    /// Erzeugt **nur** den Befehl, wie [`Geraet::schaltbefehl`]. Ob er
+    /// ausgefuehrt wird und wann, entscheidet die Sicherheitsschicht: sie
+    /// verriegelt die Richtungen gegeneinander, haelt die Umschaltpause ein und
+    /// begrenzt die Laufzeit. Hier steht keine dieser Regeln, und sie liesse
+    /// sich hier auch nicht umgehen — dieses Crate besitzt kein `Schreibrecht`.
+    ///
+    /// Als Kennung des Paares geht der **Auf**-Datenpunkt hinunter. Die Wahl
+    /// ist eine Festlegung und keine Bedeutung: die Sicherheitsschicht nimmt
+    /// jeden der beiden Datenpunkte als Namen des Paares an, und die Richtung
+    /// steht in `fahrt`.
+    pub fn fahrbefehl(&self, fahrt: Fahrt) -> Result<Befehl, Geraetefehler> {
+        if !self.art.fahrbar() {
+            return Err(Geraetefehler::NichtFahrbar(self.art));
+        }
+
+        let datenpunkt = self
+            .datenpunkte
+            .get(&Rolle::Auf)
+            .ok_or(Geraetefehler::RolleFehlt(Rolle::Auf))?;
+
+        Ok(Befehl::Fahren {
+            datenpunkt: datenpunkt.clone(),
+            fahrt,
+        })
+    }
+
     /// Prueft, ob alle Rollen der Art besetzt sind und keine fremde dabei ist.
     pub fn rollen_pruefen(&self) -> Result<(), Geraetefehler> {
         for rolle in self.art.rollen() {
@@ -184,6 +250,8 @@ pub enum Geraetefehler {
     UnbekannteRolle(String),
     /// Diese Geraeteart laesst sich nicht schalten — ein Sensor etwa.
     NichtSchaltbar(Geraeteart),
+    /// Diese Geraeteart laesst sich nicht fahren — alles ohne Antrieb.
+    NichtFahrbar(Geraeteart),
     /// Dem Geraet fehlt ein Datenpunkt, den seine Art braucht.
     RolleFehlt(Rolle),
     /// Diese Rolle gehoert nicht zu dieser Geraeteart.
@@ -207,6 +275,11 @@ impl fmt::Display for Geraetefehler {
             Self::NichtSchaltbar(art) => write!(
                 f,
                 "ein Gerät der Art {} lässt sich nicht schalten",
+                art.als_text()
+            ),
+            Self::NichtFahrbar(art) => write!(
+                f,
+                "ein Gerät der Art {} lässt sich nicht fahren",
                 art.als_text()
             ),
             Self::RolleFehlt(rolle) => write!(f, "dem Gerät fehlt der Datenpunkt für {rolle}"),
@@ -302,7 +375,7 @@ mod tests {
     /// nach einem Neustart nicht wieder.
     #[test]
     fn arten_und_rollen_ueberstehen_die_datenbank() {
-        for art in [Geraeteart::Licht, Geraeteart::Sensor] {
+        for art in [Geraeteart::Licht, Geraeteart::Sensor, Geraeteart::Rollladen] {
             assert_eq!(Geraeteart::aus_text(art.als_text()), Ok(art));
             for rolle in art.rollen() {
                 assert_eq!(Rolle::aus_text(rolle.als_text()), Ok(*rolle));
@@ -310,8 +383,76 @@ mod tests {
         }
 
         assert_eq!(
-            Geraeteart::aus_text("rollladen"),
-            Err(Geraetefehler::UnbekannteArt(String::from("rollladen")))
+            Geraeteart::aus_text("markise"),
+            Err(Geraetefehler::UnbekannteArt(String::from("markise")))
         );
+    }
+
+    fn rollladen() -> Geraet {
+        Geraet {
+            id: 2,
+            name: String::from("Südfenster"),
+            art: Geraeteart::Rollladen,
+            raum: Some(1),
+            reihenfolge: 0,
+            datenpunkte: BTreeMap::from([
+                (Rolle::Auf, DatenpunktId::neu("rollladen.sued.auf")),
+                (Rolle::Ab, DatenpunktId::neu("rollladen.sued.ab")),
+            ]),
+        }
+    }
+
+    #[test]
+    fn ein_rollladen_erzeugt_fahrbefehle() {
+        for fahrt in [Fahrt::Auf, Fahrt::Ab, Fahrt::Halt] {
+            assert_eq!(
+                rollladen().fahrbefehl(fahrt),
+                Ok(Befehl::Fahren {
+                    // Immer derselbe Datenpunkt: er benennt das Paar, die
+                    // Richtung steht daneben.
+                    datenpunkt: DatenpunktId::neu("rollladen.sued.auf"),
+                    fahrt,
+                })
+            );
+        }
+    }
+
+    /// Ein Rollladen hat zwei Richtungen und kein „an". Wer ihn schalten will,
+    /// meint einen seiner Ausgaenge einzeln — und genau das darf nicht gehen.
+    #[test]
+    fn ein_rollladen_laesst_sich_nicht_schalten_und_ein_licht_nicht_fahren() {
+        assert_eq!(
+            rollladen().schaltbefehl(true),
+            Err(Geraetefehler::NichtSchaltbar(Geraeteart::Rollladen))
+        );
+        assert_eq!(
+            licht().fahrbefehl(Fahrt::Ab),
+            Err(Geraetefehler::NichtFahrbar(Geraeteart::Licht))
+        );
+    }
+
+    #[test]
+    fn einem_rollladen_fehlt_eine_richtung() {
+        let halb = Geraet {
+            datenpunkte: BTreeMap::from([(Rolle::Ab, DatenpunktId::neu("rollladen.sued.ab"))]),
+            ..rollladen()
+        };
+
+        assert_eq!(
+            halb.rollen_pruefen(),
+            Err(Geraetefehler::RolleFehlt(Rolle::Auf))
+        );
+        assert_eq!(
+            halb.fahrbefehl(Fahrt::Auf),
+            Err(Geraetefehler::RolleFehlt(Rolle::Auf))
+        );
+    }
+
+    /// Beide Richtungen sind Ausgaenge. Ein Rollladen an einem Eingang ist ein
+    /// Konfigurationsfehler, und die Pruefung dafuer haengt an dieser Zuordnung.
+    #[test]
+    fn beide_fahrrichtungen_verlangen_einen_ausgang() {
+        assert_eq!(Rolle::Auf.richtung(), Leserichtung::Ausgang);
+        assert_eq!(Rolle::Ab.richtung(), Leserichtung::Ausgang);
     }
 }

@@ -136,7 +136,7 @@ davon laesst den Zyklus warten:
 1. den **Zustandsverteiler** — der Zyklus legt Abschriften hin
 2. die **Befehlsqueue** — der Zyklus holt ab, ohne zu warten
 3. die **Konfigurationspost** — eine geaenderte Konfiguration kommt als Ganzes,
-   und zwar Zuordnung und Verknuepfungen zusammen in einem
+   und zwar Zuordnung, Verknuepfungen und Fahrpaare zusammen in einem
    `Konfigurationsstand`
 
 Grund: Faellt der Bus-Zyklus laenger als etwa 100 ms aus, schalten die Klemmen
@@ -254,6 +254,41 @@ einer Busstoerung wird nicht ausgewertet, weil es keine frischen Eingangswerte
 gibt. Da sind die Ausgaenge ueber den Klemmen-Watchdog ohnehin abgefallen. Ein
 Schalter, der wirklich immer geht, muesste an der Steuerung vorbei verdrahtet
 sein.
+
+## Fahrpaare: woher die Sicherheitsschicht von zwei Richtungen weiss
+
+Die Richtungsverriegelung muss beim Schreiben ins Prozessabbild greifen, also
+in `ha-sicherheit`. Diese Schicht kennt aber keine Geraete — das Geraetemodell
+liegt ueber ihr, und `ha-sicherheit` haengt allein von `ha-kern` ab. Woher weiss
+sie dann, dass zwei bestimmte Datenpunkte gegenlaeufig sind?
+
+**Die Paare reisen im Konfigurationsstand mit**, wie die Verknuepfungen. Ein
+`Fahrpaar` (`ha_kern::fahrpaar`) ist genau das, was von einem Rollladen uebrig
+bleibt, wenn man abzieht, was die Sicherheitsschicht nichts angeht: zwei
+`DatenpunktId` und eine Hoechstdauer. Keine Geraeteart, keine Rolle, kein Raum.
+Gebaut werden sie in `ha-api`, wo Geraetemodell und Konfiguration ohnehin
+zusammenkommen — `ha-konfiguration` fuehrt Art und Rollen nur als Text und
+deutet ihn nicht.
+
+Der naheliegende Gegenentwurf — der **Fahrbefehl** bringt beide Datenpunkte
+selbst mit — traegt nicht: dann kennte die Schicht das Paar nur, solange ein
+Fahrbefehl vorliegt, und ein gewoehnliches `Befehl::Schalten` auf einen der
+beiden Ausgaenge ginge an der Verriegelung vorbei. Vom Panel, aus einer
+Verknuepfung, beim Einmessen unter der Kanaladresse. Die Verriegelung muss eine
+Eigenschaft der **Datenpunkte** sein, bekannt bevor irgendein Befehl eintrifft.
+Deshalb weist die Schicht `Schalten` und `Umschalten` auf einem Datenpunkt, der
+zu einem Paar gehoert, ausdruecklich ab.
+
+Verriegelt wird nicht durch eine Pruefung, sondern durch einen Typ: je Paar
+fuehrt die Schicht **eine** befohlene Richtung und keine zwei Sollwerte. „Beide
+zugleich" ist damit kein Fehler, den ein Test finden muesste, sondern ein
+Zustand, der sich nicht hinschreiben laesst.
+
+Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
+und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand
+fortschreiben muesste. Die Gegenwart kommt dabei als **Argument** herein: der
+Zyklus misst einmal je Takt und reicht denselben Augenblick weiter. Sonst
+liesse sich keine der beiden Fristen pruefen, ohne sie abzuwarten.
 
 ## Abhaengigkeitsregeln
 
@@ -567,11 +602,17 @@ der Sicherheitsregeln.
   einem Umbau scheitert der Zyklus, bis einmal gescannt wurde. Ein Mock, der
   hier grosszuegiger waere als die Wirklichkeit, machte die Tests wertlos, die
   auf ihm aufsetzen
+- bewegt ueber ein `Fahrmodell` einen simulierten Antrieb an zwei
+  gegenlaeufigen Ausgaengen. Gerechnet wird in **Takten** und nicht an einer
+  Uhr: eine zwanzig Sekunden lange Fahrt laeuft im Test in Millisekunden ab und
+  geht bei jedem Lauf gleich aus. Die Position meldet er **nicht** zurueck — eine
+  EL2008 hat keine; sie ist allein fuer den Test ablesbar. Zusaetzlich zaehlt
+  er jeden Takt mit, in dem beide Richtungen bestromt waren, und ist damit der
+  Zeuge dafuer, dass die Richtungsverriegelung im Prozessabbild ankommt und
+  nicht nur im Sollzustand
 
 **Noch nicht gebaut,** kommt mit der Phase, die es braucht:
 
-- simulierte Fahrzeiten von Rollladen — Phase 2, zusammen mit der
-  Rollladenlogik, die sie auswertet
 - einzelne ausgefallene Klemmen statt eines ganzen Strangs, und ein Watchdog,
   der zuschlaegt — mit der Diagnoseansicht, die sie sichtbar macht
 

@@ -133,6 +133,21 @@ Neuere Sicherungen bleiben abgewiesen. Das ist richtig so.
 
 **Eigener Auftrag.**
 
+### Ein abgelehnter Befehl wird nur gezaehlt, nicht erklaert
+
+Mit den Fahrregeln kann die Sicherheitsschicht Befehle ablehnen — etwa den
+Versuch, einen einzelnen Rollladenausgang zu schalten. Der Zyklus zaehlt das in
+`Betriebszaehler::abgelehnte_befehle` und laeuft weiter; **der Grund geht dabei
+verloren.** Der Zaehler wohnt im Kern, und der kennt `ha-sicherheit` nicht.
+
+Solange es keine Bedienung fuer Rollladen gibt, faellt das niemandem auf. Sobald
+es sie gibt, fehlt dem Nutzer die Antwort auf „warum ist nichts passiert" —
+und genau dann wird zweimal gedrueckt.
+
+**Zu schliessen mit dem strukturierten Logging** (naechster Abschnitt) und mit
+der Bedienung, die den Fahrbefehl absetzt: die Ablehnung gehoert in den
+Meldungsstapel der Oberflaeche, wie jede andere Fehlermeldung aus der API.
+
 ### Kein strukturiertes Logging
 
 Die Projektregeln verlangen Logging mit Ebenen. Gemeldet wird heute ueber
