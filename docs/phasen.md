@@ -135,18 +135,23 @@ Neuere Sicherungen bleiben abgewiesen. Das ist richtig so.
 
 ### Ein abgelehnter Befehl wird nur gezaehlt, nicht erklaert
 
-Mit den Fahrregeln kann die Sicherheitsschicht Befehle ablehnen — etwa den
-Versuch, einen einzelnen Rollladenausgang zu schalten. Der Zyklus zaehlt das in
-`Betriebszaehler::abgelehnte_befehle` und laeuft weiter; **der Grund geht dabei
-verloren.** Der Zaehler wohnt im Kern, und der kennt `ha-sicherheit` nicht.
+Mit den Fahrregeln kann die Sicherheitsschicht Befehle ablehnen. Der Zyklus
+zaehlt das in `Betriebszaehler::abgelehnte_befehle` und laeuft weiter; **der
+Grund geht dabei verloren.** Der Zaehler wohnt im Kern, und der kennt
+`ha-sicherheit` nicht.
 
-Solange es keine Bedienung fuer Rollladen gibt, faellt das niemandem auf. Sobald
-es sie gibt, fehlt dem Nutzer die Antwort auf „warum ist nichts passiert" —
-und genau dann wird zweimal gedrueckt.
+Die Faelle, die den Nutzer heute treffen koennten, sind deshalb **vorverlegt**:
+einen Fahrausgang einzeln zu schalten, ihn mit einem Taster zu verknuepfen oder
+ihn zu einem Licht zu machen, weist `ha-api` schon beim Anlegen ab — mit einer
+Meldung, die im Meldungsstapel steht. Was die Anlage im Betrieb nicht ausfuehren
+wird, entsteht gar nicht erst. Beide Seiten fragen dieselbe Auskunft
+(`Fahrpaare::gebunden`) und koennen nicht auseinanderlaufen.
+
+Was bleibt, ist der Rest: eine Ablehnung, die **zur Laufzeit** entsteht — etwa
+weil zwei Bedienstellen sich ueberholen. Sie ist heute nur eine Zahl.
 
 **Zu schliessen mit dem strukturierten Logging** (naechster Abschnitt) und mit
-der Bedienung, die den Fahrbefehl absetzt: die Ablehnung gehoert in den
-Meldungsstapel der Oberflaeche, wie jede andere Fehlermeldung aus der API.
+der Bedienung, die den Fahrbefehl absetzt.
 
 ### Kein strukturiertes Logging
 

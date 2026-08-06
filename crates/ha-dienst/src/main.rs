@@ -209,6 +209,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         abgleich,
         zuordnung,
         verknuepfungen,
+        fahrpaare,
         fehler: _,
     } = anlauf;
 
@@ -222,6 +223,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         eigene_befehle: absender.clone(),
         zuordnung: zuordnung.clone(),
         verknuepfungen,
+        fahrpaare: fahrpaare.clone(),
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
@@ -243,6 +245,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
             quellen_id: kennung.text().to_owned(),
         },
         zuordnung,
+        fahrpaare,
         funde,
         abgleich,
     );

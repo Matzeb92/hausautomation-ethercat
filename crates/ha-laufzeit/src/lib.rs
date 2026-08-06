@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use ha_kern::befehl::{Absender, Empfaenger};
 use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::verteilung::{Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::{Standposteingang, Zuordnung};
@@ -117,6 +118,13 @@ pub struct Ausstattung {
     pub eigene_befehle: Absender,
     pub zuordnung: Zuordnung,
     pub verknuepfungen: Verknuepfungen,
+    /// Die gegenlaeufigen Paare, wie sie beim Start in der Datenbank stehen.
+    ///
+    /// Als Pflichtfeld und nicht ueber die Konfigurationspost nachgereicht:
+    /// sonst haette die Sicherheitsschicht nach jedem Neustart **keine**
+    /// Verriegelung, bis der Nutzer zufaellig etwas an der Konfiguration
+    /// aendert. Wer einen Zyklus baut, muss sie hinstellen.
+    pub fahrpaare: Fahrpaare,
     pub konfigurationspost: Standposteingang,
     pub veroeffentlicher: Veroeffentlicher,
     pub zaehler: Arc<Betriebszaehler>,
@@ -127,9 +135,16 @@ pub struct Ausstattung {
 
 impl Zyklus {
     pub fn neu(ausstattung: Ausstattung) -> Self {
+        let mut sicherheit = ausstattung.sicherheit;
+        // Die Verriegelung gilt ab dem **ersten** Takt, nicht erst ab der
+        // ersten Umkonfiguration. Sicherheitsregel 4 sagt ohnehin, dass alle
+        // Ausgaenge aus starten — das Anhalten in `fahrpaare_gewechselt` ist
+        // hier also folgenlos und trotzdem derselbe Weg.
+        sicherheit.fahrpaare_gewechselt(ausstattung.fahrpaare, Instant::now());
+
         Self {
             quelle: ausstattung.quelle,
-            sicherheit: ausstattung.sicherheit,
+            sicherheit,
             abbild: ausstattung.abbild,
             befehle: ausstattung.befehle,
             eigene_befehle: ausstattung.eigene_befehle,
@@ -605,7 +620,6 @@ mod tests {
 
     use ha_kern::befehl::{befehlsqueue, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
-    use ha_kern::fahrpaar::Fahrpaare;
     use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quellenzustand};
     use ha_kern::verknuepfung::{Eingangsart, Verknuepfung};
     use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
@@ -831,6 +845,7 @@ mod tests {
             eigene_befehle: absender.clone(),
             zuordnung,
             verknuepfungen,
+            fahrpaare: Fahrpaare::leer(),
             konfigurationspost: posteingang,
             veroeffentlicher,
             zaehler: Arc::new(Betriebszaehler::default()),

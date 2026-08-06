@@ -39,6 +39,7 @@
 
 use ha_kern::datenpunkt::QuellenId;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::zuordnung::Zuordnung;
 use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
@@ -55,6 +56,14 @@ pub struct Anlauf {
     /// Damit gilt der Wandschalter ab dem ersten Takt — auch nach einem
     /// Stromausfall, bei dem der Rechner vor den Klemmen oben ist.
     pub verknuepfungen: Verknuepfungen,
+    /// Die gegenlaeufigen Paare aus der Datenbank.
+    ///
+    /// Ebenfalls unabhaengig vom Scan, und hier wiegt das schwerer als bei den
+    /// Verknuepfungen: die Richtungsverriegelung muss ab dem **ersten** Takt
+    /// gelten. Kaemen die Paare erst mit der ersten Umkonfiguration, waere ein
+    /// frisch gestartetes System genau so lange unverriegelt, bis jemand
+    /// zufaellig etwas speichert.
+    pub fahrpaare: Fahrpaare,
     /// Gesetzt, wenn der Bus beim Start nicht erreichbar war. Dann sind `funde`
     /// eine Erinnerung aus der Datenbank und kein Messergebnis.
     pub fehler: Option<QuellenFehler>,
@@ -107,6 +116,7 @@ pub fn anlaufen(
                 abgleich,
                 zuordnung,
                 verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
+                fahrpaare: ha_api::fahrpaare_aufbauen(konfiguration)?,
                 fehler: None,
             });
         }
@@ -129,6 +139,7 @@ pub fn anlaufen(
         abgleich: Abgleich::default(),
         zuordnung,
         verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
+        fahrpaare: ha_api::fahrpaare_aufbauen(konfiguration)?,
         fehler: Some(fehler),
     })
 }

@@ -22,7 +22,10 @@ use ha_kern::befehl::{Befehl, Fahrt};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 
-use gemeinsam::{aufbauen_mit_antrieb, Anlage, ANDERER_AUSGANG, AUSGANG, TAKT};
+use gemeinsam::{
+    aufbauen_mit_antrieb, aufbauen_mit_antrieb_aus_der_datenbank, Anlage, ANDERER_AUSGANG,
+    ANTRIEB_AB, ANTRIEB_AUF, AUSGANG, TAKT,
+};
 
 /// Eine volle Fahrt von Endlage zu Endlage.
 const FAHRZEIT: Duration = Duration::from_secs(20);
@@ -53,13 +56,54 @@ fn takte(anlage: &mut Anlage, jetzt: Instant, anzahl: u32) -> Instant {
 }
 
 fn fahren(anlage: &Anlage, fahrt: Fahrt) {
+    fahren_an(anlage, AUSGANG, fahrt);
+}
+
+/// `datenpunkt` benennt das Paar, nicht die Richtung — die steht in `fahrt`.
+fn fahren_an(anlage: &Anlage, datenpunkt: &str, fahrt: Fahrt) {
     anlage
         .absender
         .senden(Befehl::Fahren {
-            datenpunkt: DatenpunktId::neu(AUSGANG),
+            datenpunkt: DatenpunktId::neu(datenpunkt),
             fahrt,
         })
         .expect("Zyklus lebt");
+}
+
+/// **Die Verriegelung gilt ab dem ersten Takt**, nicht erst ab der ersten
+/// Umkonfiguration.
+///
+/// Hier wird nichts hinuntergeschickt: die Anlage baut ihre Fahrpaare beim
+/// Anlauf aus der Datenbank, genau wie `main.rs`. Ohne das waere ein frisch
+/// gestartetes System so lange unverriegelt, bis jemand zufaellig etwas
+/// speichert — und niemand haette es bemerkt, weil danach alles stimmt.
+#[test]
+fn die_verriegelung_steht_schon_vor_dem_ersten_takt() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb_aus_der_datenbank(FAHRZEIT);
+    let jetzt = Instant::now();
+
+    // Kein `stand_senden_mit` — was gilt, kommt aus dem Anlauf.
+    anlage
+        .absender
+        .senden(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu(ANTRIEB_AB),
+            wert: Wert::Digital(true),
+        })
+        .expect("Zyklus lebt");
+    let jetzt = takte(&mut anlage, jetzt, 5);
+
+    assert_eq!(anlage.zyklus.abgelehnte_befehle(), 1);
+    assert_eq!(
+        anlage.zyklus.abbild().lesen(&DatenpunktId::neu(ANTRIEB_AB)),
+        Some(Wert::Digital(false)),
+        "der Ausgang war nach dem Start noch ein gewöhnlicher Schaltausgang"
+    );
+
+    // Und gefahren wird er trotzdem — die Paare sind wirklich da.
+    fahren_an(&anlage, ANTRIEB_AUF, Fahrt::Ab);
+    takte(&mut anlage, jetzt, 200);
+    assert!(rollladen.position_promille() > 0);
+    assert_eq!(rollladen.verstoesse(), 0);
 }
 
 /// Der Alltagsfall: abwaerts fahren, mitten in der Fahrt umkehren, anhalten.

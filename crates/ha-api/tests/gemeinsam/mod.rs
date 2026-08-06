@@ -96,6 +96,8 @@ pub fn aufbauen() -> Aufbau {
         .zuordnung_aufbauen(&QuellenId::neu("mock"), &funde)
         .expect("Zuordnung");
 
+    let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare");
+
     let (abbild, recht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
     let (standgeber, _posteingang) = konfigurationspost();
@@ -119,6 +121,7 @@ pub fn aufbauen() -> Aufbau {
             quellen_id: String::from("mock"),
         },
         zuordnung,
+        fahrpaare,
         funde,
         abgleich,
     );

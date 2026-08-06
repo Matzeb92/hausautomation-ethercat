@@ -52,7 +52,7 @@ use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
-use ha_konfiguration::{Abgleich, Konfiguration};
+use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
 
 /// Abholtakt, mit dem die Bedien-Welt beim Verteiler nachsieht.
 ///
@@ -125,6 +125,14 @@ pub struct Bedienwelt {
     /// Die Zuordnung, die zuletzt an den Zyklus ging. Die Bedien-Welt baut sie,
     /// also kennt sie sie auch — der Zyklus wird dafuer nie befragt.
     zuordnung: Mutex<Arc<Zuordnung>>,
+    /// Die Fahrpaare, die zuletzt an den Zyklus gingen.
+    ///
+    /// Aus demselben Grund hier wie die Zuordnung, und mit einem zweiten dazu:
+    /// diese Schicht weist damit **beim Anlegen** ab, was die
+    /// Sicherheitsschicht spaeter zur Laufzeit ablehnen wuerde. Weil beide
+    /// dieselbe Auskunft benutzen — `Fahrpaare::gebunden` —, koennen sie nicht
+    /// auseinanderlaufen.
+    fahrpaare: Mutex<Arc<Fahrpaare>>,
     /// Das letzte Scanergebnis und der letzte Abgleich, fuer die
     /// Konfigurations- und die Diagnoseansicht.
     letzter_scan: Mutex<Vec<Kanalfund>>,
@@ -151,6 +159,7 @@ impl Bedienwelt {
         aufsicht: Arc<Busaufsicht>,
         bus: Bus,
         zuordnung: Zuordnung,
+        fahrpaare: Fahrpaare,
         funde: Vec<Kanalfund>,
         abgleich: Abgleich,
     ) -> Arc<Self> {
@@ -167,6 +176,7 @@ impl Bedienwelt {
             bus,
             verarbeiteter_scan: Mutex::new(verarbeiteter_scan),
             zuordnung: Mutex::new(Arc::new(zuordnung)),
+            fahrpaare: Mutex::new(Arc::new(fahrpaare)),
             letzter_scan: Mutex::new(funde),
             letzter_abgleich: Mutex::new(abgleich),
             live,
@@ -198,6 +208,7 @@ impl Bedienwelt {
         drop(konfiguration);
 
         *sperren(&self.zuordnung) = Arc::new(zuordnung.clone());
+        *sperren(&self.fahrpaare) = Arc::new(fahrpaare.clone());
         // Kommt der Zyklus nicht mehr an, laeuft die Bedien-Welt weiter — sie
         // kann dem Nutzer immer noch sagen, was los ist.
         let _ = self.standgeber.senden(Konfigurationsstand {
@@ -210,6 +221,10 @@ impl Bedienwelt {
 
     fn zuordnung(&self) -> Arc<Zuordnung> {
         Arc::clone(&sperren(&self.zuordnung))
+    }
+
+    fn fahrpaare(&self) -> Arc<Fahrpaare> {
+        Arc::clone(&sperren(&self.fahrpaare))
     }
 }
 
@@ -226,7 +241,10 @@ impl Bedienwelt {
 /// **Nicht gefiltert wird gegen das Scanergebnis**, aus demselben Grund wie bei
 /// den Verknuepfungen: ein Paar, dessen Kanaele gerade nicht am Bus haengen,
 /// kostet nichts — geschrieben wird ohnehin nur, was in der Zuordnung steht.
-fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, rest::Fehler> {
+///
+/// Oeffentlich, weil `ha-dienst` sie beim Anlauf braucht: die Verriegelung muss
+/// ab dem ersten Takt gelten und nicht erst ab der ersten Umkonfiguration.
+pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, KonfigFehler> {
     let mut paare = Vec::new();
 
     for zeile in konfiguration.geraete()? {

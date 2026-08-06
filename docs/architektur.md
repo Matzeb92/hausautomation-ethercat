@@ -284,6 +284,26 @@ fuehrt die Schicht **eine** befohlene Richtung und keine zwei Sollwerte. „Beid
 zugleich" ist damit kein Fehler, den ein Test finden muesste, sondern ein
 Zustand, der sich nicht hinschreiben laesst.
 
+Weil die Paare schon beim **Anlauf** aus der Datenbank kommen und nicht erst
+mit der ersten Umkonfiguration, gilt das ab dem ersten Takt.
+
+### Dieselbe Auskunft gilt schon beim Konfigurieren
+
+Eine Ablehnung im Zyklus ist eine Ablehnung, die niemand sieht: die Anlage
+nimmt den Befehl an, fuehrt ihn nicht aus, und der Bediener sucht den Fehler in
+der Verkabelung. `ha-api` weist deshalb **beim Anlegen** ab, was die
+Sicherheitsschicht spaeter ablehnen wuerde — eine Verknuepfung auf einen
+Fahrausgang, ein Licht auf einem Fahrausgang, einen Schaltbefehl aus der
+Kanalliste. Dieselbe Sorte Pruefung wie die auf Eingang und Ausgang, an
+derselben Stelle.
+
+Beide Seiten fragen dabei **dieselbe** Auskunft — `Fahrpaare::gebunden` —, und
+die Bedien-Welt haelt genau die Paare, die sie dem Zyklus geschickt hat. Zwei
+getrennt gepflegte Listen waeren zwei Wahrheiten, von denen eine irgendwann
+falsch ist. Ein Rollladen bleibt damit bedienbar und spaeter auch
+verknuepfbar — **als Geraet**, ueber einen Fahrbefehl, nicht als einzelner
+Kanal.
+
 Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand
 fortschreiben muesste. Die Gegenwart kommt dabei als **Argument** herein: der

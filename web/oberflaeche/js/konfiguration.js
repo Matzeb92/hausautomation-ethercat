@@ -204,12 +204,24 @@ function kanalzeile(kanal) {
 
   zeile.append(adresse, richtung);
 
+  // Ein Kanal, der zu einem Antrieb gehoert, wird gefahren und nicht
+  // geschaltet. Die Sicherheitsschicht weist einen Schaltbefehl auf ihn ab —
+  // eine Schaltflaeche dafuer waere eine, die nichts tut, und das ist
+  // schlechter als keine. Stattdessen sagt die Zeile, warum.
+  if (kanal.antrieb) {
+    const hinweis = document.createElement("span");
+    hinweis.className = "merkmal";
+    hinweis.textContent = "Antrieb";
+    hinweis.title = "Gehört zu einem Antrieb und wird über das Gerät gefahren";
+    zeile.append(hinweis);
+  }
+
   // Einmessen: jeder Ausgang ist hier einzeln schaltbar, auch unbenannt. Der
   // Befehl nimmt denselben Weg wie jede andere Bedienung — Befehlsqueue,
   // Sicherheitsschicht. Kein Sondermodus.
   let punkt;
   let zustandstextfeld;
-  if (kanal.richtung === "ausgang") {
+  if (kanal.richtung === "ausgang" && !kanal.antrieb) {
     const schalter = document.createElement("button");
     schalter.type = "button";
     schalter.className = "kanalschalter";
@@ -525,10 +537,12 @@ function formularFuellen() {
 /**
  * Nur Datenpunkte, die zur gewaehlten Art passen.
  *
- * Zwei Bedingungen, beide von der API vorgegeben: Ein Geraet braucht einen
- * **benannten** Kanal — ein unbenannter ist nur zum Einmessen da. Und die
- * Richtung muss zur Rolle passen; eine Lampe an einem Eingang wuerde die API
- * ohnehin ablehnen, hier steht sie gar nicht erst zur Wahl.
+ * Drei Bedingungen, alle von der API vorgegeben: Ein Geraet braucht einen
+ * **benannten** Kanal — ein unbenannter ist nur zum Einmessen da. Die Richtung
+ * muss zur Rolle passen; eine Lampe an einem Eingang wuerde die API ohnehin
+ * ablehnen, hier steht sie gar nicht erst zur Wahl. Und ein Kanal, der schon zu
+ * einem **Antrieb** gehoert, ist vergeben: eine Lampe auf einem Fahrausgang
+ * bekaeme eine Kachel, die beim Antippen nichts tut.
  */
 function datenpunktwahlFuellen() {
   const formular = document.getElementById("geraet-anlegen");
@@ -538,7 +552,8 @@ function datenpunktwahlFuellen() {
   auswahl.replaceChildren();
 
   const passend = datenpunkte.filter(
-    (punkt) => punkt.benannt && punkt.richtung === noetig.richtung && punkt.verfuegbar
+    (punkt) =>
+      punkt.benannt && punkt.richtung === noetig.richtung && punkt.verfuegbar && !punkt.antrieb
   );
 
   if (passend.length === 0) {
@@ -643,6 +658,12 @@ function verknuepfungenZeichnen() {
  * nur, was **benannt** ist, und die Richtung muss stimmen. Was die API ohnehin
  * ablehnen wuerde, steht hier gar nicht erst zur Wahl.
  *
+ * Dazu die dritte: ein Ausgang, der zu einem **Antrieb** gehoert, faellt weg.
+ * Er wird gefahren und nicht geschaltet; eine Verknuepfung darauf koennte nur
+ * einen Schaltbefehl erzeugen, und den weist die Sicherheitsschicht ab. Der
+ * Taster taete dann lautlos nichts. Ein Rollladen wird spaeter als **Geraet**
+ * verknuepfbar sein, nicht als einzelner Kanal.
+ *
  * Ein Kanal, der gerade **nicht am Bus** ist, bleibt waehlbar — anders als beim
  * Geraet. Eine Verknuepfung auf eine ausgebaute Klemme kostet nichts: ihr
  * Eingang hat dann keinen Wert, und ohne Wert gibt es keine Flanke. Sie hier zu
@@ -661,7 +682,7 @@ function verknuepfungswahlFuellen() {
     auswahl.replaceChildren();
 
     const passend = datenpunkte.filter(
-      (punkt) => punkt.benannt && punkt.richtung === richtung
+      (punkt) => punkt.benannt && punkt.richtung === richtung && !punkt.antrieb
     );
 
     if (passend.length === 0) {
@@ -670,7 +691,7 @@ function verknuepfungswahlFuellen() {
       leer.textContent =
         richtung === "eingang"
           ? "kein benannter Eingang vorhanden — Kanal zuerst benennen"
-          : "kein benannter Ausgang vorhanden — Kanal zuerst benennen";
+          : "kein schaltbarer Ausgang vorhanden — Kanal zuerst benennen";
       auswahl.append(leer);
       continue;
     }

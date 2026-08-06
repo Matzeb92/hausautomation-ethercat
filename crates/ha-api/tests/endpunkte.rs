@@ -595,6 +595,171 @@ async fn ein_rollladen_entsteht_aus_zwei_ausgaengen() {
     assert_eq!(aufbau.naechster_befehl(), None);
 }
 
+/// Ein Fahrausgang wird gefahren, nicht geschaltet — und das gilt fuer **jeden**
+/// Weg, der ihn einzeln bedienen wollte.
+///
+/// Die Sicherheitsschicht wuerde einen solchen Befehl ohnehin ablehnen, aber
+/// erst im Zyklus, wo niemand hinsieht: die Schaltflaeche taete lautlos nichts,
+/// der Wandschalter ebenso. Hier faellt es sofort auf, mit einer Begruendung.
+mod ein_fahrausgang {
+    use super::*;
+
+    /// Eine Anlage mit einem angelegten Rollladen an beiden Ausgaengen.
+    async fn mit_rollladen() -> gemeinsam::Aufbau {
+        let aufbau = aufbauen();
+
+        for (kanal, name) in [
+            (AUSGANG, "rollladen.sued.auf"),
+            (ANDERER_AUSGANG, "rollladen.sued.ab"),
+        ] {
+            anfragen(
+                &aufbau.router(),
+                "PUT",
+                &format!("/api/kanaele/{kanal}/zuordnung"),
+                Some(json!({ "datenpunkt": name })),
+            )
+            .await;
+        }
+
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Südfenster",
+                "art": "rollladen",
+                "datenpunkte": {
+                    "auf": "rollladen.sued.auf",
+                    "ab": "rollladen.sued.ab",
+                },
+            })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CREATED);
+        aufbau
+    }
+
+    /// Der Weg aus der Kanalliste beim Einmessen.
+    #[tokio::test]
+    async fn laesst_sich_nicht_einzeln_schalten() {
+        let aufbau = mit_rollladen().await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/datenpunkte/rollladen.sued.ab/schalten",
+            Some(json!({ "wert": true })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Antrieb"));
+        assert_eq!(aufbau.naechster_befehl(), None);
+    }
+
+    /// Der Weg ueber eine Verknuepfung: angenommen wuerde sie, ausgefuehrt nie.
+    #[tokio::test]
+    async fn laesst_sich_nicht_mit_einem_taster_verknuepfen() {
+        let aufbau = mit_rollladen().await;
+
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{EINGANG}/zuordnung"),
+            Some(json!({ "datenpunkt": "taster.flur" })),
+        )
+        .await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/verknuepfungen",
+            Some(json!({
+                "eingang": "taster.flur",
+                "ausgang": "rollladen.sued.ab",
+                "art": "taster",
+            })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Antrieb"));
+
+        // Und es ist wirklich keine entstanden.
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/verknuepfungen", None).await;
+        assert!(inhalt["verknuepfungen"]
+            .as_array()
+            .expect("Liste")
+            .is_empty());
+    }
+
+    /// Auch kein Licht: die Kachel taete beim Antippen nichts.
+    #[tokio::test]
+    async fn laesst_sich_nicht_zu_einem_licht_machen() {
+        let aufbau = mit_rollladen().await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Falsch",
+                "art": "licht",
+                "datenpunkte": { "schalten": "rollladen.sued.ab" },
+            })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Antrieb"));
+    }
+
+    /// Die Oberflaeche muss es sehen koennen, sonst baut sie eine
+    /// Schaltflaeche, die nichts tut.
+    #[tokio::test]
+    async fn ist_in_der_kanalliste_als_antrieb_gekennzeichnet() {
+        let aufbau = mit_rollladen().await;
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/datenpunkte", None).await;
+        let punkte = inhalt["datenpunkte"].as_array().expect("Liste");
+        let antriebe: Vec<&str> = punkte
+            .iter()
+            .filter(|punkt| punkt["antrieb"] == json!(true))
+            .filter_map(|punkt| punkt["id"].as_str())
+            .collect();
+        // Die Liste steht nach Namen sortiert.
+        assert_eq!(antriebe, ["rollladen.sued.ab", "rollladen.sued.auf"]);
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/klemmen", None).await;
+        let kanaele: Vec<&Value> = inhalt["klemmen"]
+            .as_array()
+            .expect("Liste")
+            .iter()
+            .flat_map(|klemme| klemme["kanaele"].as_array().expect("Liste"))
+            .collect();
+        assert_eq!(
+            kanaele
+                .iter()
+                .filter(|kanal| kanal["antrieb"] == json!(true))
+                .count(),
+            2
+        );
+        // Ein gewoehnlicher Eingang bleibt, was er war.
+        assert!(kanaele
+            .iter()
+            .any(|kanal| kanal["richtung"] == json!("eingang") && kanal["antrieb"] == json!(false)));
+    }
+}
+
 /// Die Laufzeitbegrenzung ist konfigurierbar — und ein Wert, der einen Antrieb
 /// stillstellen wuerde, wird abgewiesen.
 #[tokio::test]

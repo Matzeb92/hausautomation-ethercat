@@ -35,6 +35,11 @@ pub const ANDERER_AUSGANG: &str = "mock.p2.k2";
 /// in derselben Zeitrechnung bleiben.
 pub const TAKT: Duration = Duration::from_millis(5);
 
+/// Namen der beiden Fahrausgaenge, wenn der Rollladen als Geraet in der
+/// Datenbank steht.
+pub const ANTRIEB_AUF: &str = "rollladen.auf";
+pub const ANTRIEB_AB: &str = "rollladen.ab";
+
 pub struct Anlage {
     pub zyklus: Zyklus,
     pub absender: Absender,
@@ -108,6 +113,20 @@ pub fn aufbauen() -> Anlage {
 /// rechnet in Takten von [`TAKT`] — er befragt keine Uhr, und der Test tut es
 /// auch nicht.
 pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
+    antrieb_aufbauen(fahrzeit, false)
+}
+
+/// Wie `aufbauen_mit_antrieb`, aber der Rollladen steht schon **als Geraet** in
+/// der Datenbank.
+///
+/// Damit kommen die Fahrpaare denselben Weg wie im Betrieb: ueber den Anlauf
+/// aus der Konfiguration, vor dem ersten Takt. Kein Test schickt sie hier von
+/// Hand hinunter.
+pub fn aufbauen_mit_antrieb_aus_der_datenbank(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
+    antrieb_aufbauen(fahrzeit, true)
+}
+
+fn antrieb_aufbauen(fahrzeit: Duration, als_geraet: bool) -> (Anlage, Fahrbeobachter) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
     let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
@@ -131,6 +150,28 @@ pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
     konfiguration
         .scan_sichern(bus_id, &funde, 0)
         .expect("Scan sichern");
+
+    if als_geraet {
+        // Wie der Nutzer es in der Oberflaeche taete: beide Kanaele benennen,
+        // dann daraus einen Rollladen machen.
+        for (adresse, name) in [(AUSGANG, ANTRIEB_AUF), (ANDERER_AUSGANG, ANTRIEB_AB)] {
+            konfiguration
+                .zuordnung_setzen(adresse, name, None)
+                .expect("benennen");
+        }
+        konfiguration
+            .geraet_anlegen(
+                "Südfenster",
+                "rollladen",
+                None,
+                &std::collections::BTreeMap::from([
+                    (String::from("auf"), String::from(ANTRIEB_AUF)),
+                    (String::from("ab"), String::from(ANTRIEB_AB)),
+                ]),
+            )
+            .expect("Rollladen anlegen");
+    }
+
     let zuordnung = konfiguration
         .zuordnung_aufbauen(&kennung, &funde)
         .expect("Zuordnung aufbauen");
@@ -247,6 +288,8 @@ fn verdrahten(
     let verknuepfungen = konfiguration
         .verknuepfungen_aufbauen()
         .expect("Verknuepfungen aufbauen");
+    // Wie im Betrieb: die Verriegelung steht vor dem ersten Takt.
+    let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare aufbauen");
 
     let (abbild, schreibrecht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
@@ -270,6 +313,7 @@ fn verdrahten(
         eigene_befehle: absender.clone(),
         zuordnung: zuordnung.clone(),
         verknuepfungen,
+        fahrpaare,
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),

@@ -358,6 +358,7 @@ async fn klemmen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
         .collect();
     let stand = welt.verteiler.lesen();
     let zuordnung = welt.zuordnung();
+    let fahrpaare = welt.fahrpaare();
 
     let klemmen: Vec<Value> = klemmen
         .into_iter()
@@ -384,6 +385,11 @@ async fn klemmen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                         "bezeichnung": kanal.bezeichnung,
                         "am_bus": am_bus.contains(&kanal.adresse),
                         "verfuegbar": verfuegbar,
+                        // Gehoert der Kanal zu einem Antrieb, gibt es fuer ihn
+                        // keinen Schaltbefehl. Die Oberflaeche bietet dann auch
+                        // keinen an — eine Schaltflaeche, die nichts tut, ist
+                        // schlechter als keine.
+                        "antrieb": fahrpaare.gebunden(&id),
                         "wert": wert_als_json(stand.lesen(&id)),
                     })
                 })
@@ -585,6 +591,15 @@ async fn geraet_anlegen(
     State(welt): State<Arc<Bedienwelt>>,
     Json(wunsch): Json<GeraetWunsch>,
 ) -> Result<(StatusCode, Json<Value>), Fehler> {
+    // Ein Kanal, der schon zu einem Antrieb gehoert, ist vergeben. Ohne diese
+    // Pruefung liesse sich auf einem Fahrausgang ein Licht anlegen — mit einer
+    // Kachel, die beim Antippen nichts tut, weil die Sicherheitsschicht den
+    // Schaltbefehl abweist. Der eigene Rollladen faellt nicht darunter: seine
+    // Datenpunkte werden erst durch dieses Anlegen gebunden.
+    for datenpunkt in wunsch.datenpunkte.values() {
+        kein_fahrausgang(&welt, datenpunkt)?;
+    }
+
     let mut konfiguration = sperren(&welt.konfiguration);
     geraet_pruefen(&konfiguration, &wunsch.art, &wunsch.datenpunkte)?;
 
@@ -594,6 +609,15 @@ async fn geraet_anlegen(
         wunsch.raum,
         &wunsch.datenpunkte,
     )?;
+    // Vor dem Erneuern loslassen: `stand_erneuern` nimmt dieselbe Sperre.
+    drop(konfiguration);
+
+    // Ein Antrieb entsteht **hier** — vorher waren es zwei gewoehnliche
+    // Ausgaenge. Ohne diesen Anstoss bekaeme die Sicherheitsschicht ihr
+    // Fahrpaar erst bei der naechsten Aenderung an irgendetwas anderem, und
+    // bis dahin liesse sich jede Richtung einzeln schalten.
+    welt.stand_erneuern()?;
+
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
@@ -700,6 +724,9 @@ async fn geraet_loeschen(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, Fehler> {
     if sperren(&welt.konfiguration).geraet_loeschen(id)? {
+        // Mit dem Geraet faellt sein Fahrpaar weg: die beiden Ausgaenge sind
+        // danach wieder gewoehnliche Schaltausgaenge, und sie starten aus.
+        welt.stand_erneuern()?;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Fehler::NichtGefunden(format!(
@@ -790,6 +817,25 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
         }
     }
 
+    // Ein Fahrausgang wird nur ueber Fahrbefehle bedient. Die Sicherheitsschicht
+    // lehnt einen Schaltbefehl auf ihn ohnehin ab — dort aber lautlos, im
+    // Zyklus, wo niemand hinsieht. Hier bekommt der Nutzer den Grund.
+    //
+    // Der `match` ueber den Befehl ist Absicht: ein neuer Befehlstyp muss hier
+    // dieselbe Entscheidung treffen wie in `ha-sicherheit`.
+    match &befehl {
+        ha_kern::befehl::Befehl::Schalten { datenpunkt, .. }
+        | ha_kern::befehl::Befehl::Umschalten { datenpunkt } => {
+            if welt.fahrpaare().gebunden(datenpunkt) {
+                return Err(Fehler::Ungueltig(format!(
+                    "{datenpunkt} gehört zu einem Antrieb; \
+                     ein Fahrausgang wird gefahren, nicht geschaltet"
+                )));
+            }
+        }
+        ha_kern::befehl::Befehl::Fahren { .. } => {}
+    }
+
     welt.befehle
         .senden(befehl)
         .map_err(|fehler| Fehler::Zyklus(fehler.to_string()))?;
@@ -824,6 +870,32 @@ struct VerknuepfungWunsch {
     art: String,
 }
 
+/// Weist einen Datenpunkt ab, der zu einem Antrieb gehoert.
+///
+/// # Warum das schon beim Anlegen greift
+///
+/// Eine Verknuepfung auf einen Fahrausgang liesse sich anlegen, die
+/// Konfiguration naehme sie an — und zur Laufzeit wiese die Sicherheitsschicht
+/// jeden daraus entstehenden Schaltbefehl ab. Der Wandschalter taete dann
+/// lautlos nichts, und der Nutzer suchte den Fehler in der Verkabelung.
+///
+/// Dieselbe Sorte Pruefung wie die auf Eingang und Ausgang, an derselben
+/// Stelle: was die Anlage im Betrieb nicht ausfuehren wird, entsteht gar nicht
+/// erst. Ein Rollladen bleibt damit verknuepfbar — spaeter, **als Geraet**, mit
+/// einem Fahrbefehl. Nicht als einzelner Kanal.
+///
+/// Die Auskunft kommt aus denselben [`Fahrpaare`](ha_kern::fahrpaar::Fahrpaare),
+/// die auch der Zyklus hat. Beide koennen deshalb nicht auseinanderlaufen.
+fn kein_fahrausgang(welt: &Bedienwelt, datenpunkt: &str) -> Result<(), Fehler> {
+    if welt.fahrpaare().gebunden(&DatenpunktId::neu(datenpunkt)) {
+        return Err(Fehler::Ungueltig(format!(
+            "{datenpunkt} gehört zu einem Antrieb; \
+             ein Fahrausgang wird gefahren, nicht geschaltet"
+        )));
+    }
+    Ok(())
+}
+
 /// Legt eine Verknuepfung an: dieser Eingang schaltet diesen Ausgang.
 ///
 /// Danach geht der neue Stand sofort an den Zyklus — ab dem naechsten Takt
@@ -832,6 +904,9 @@ async fn verknuepfung_anlegen(
     State(welt): State<Arc<Bedienwelt>>,
     Json(wunsch): Json<VerknuepfungWunsch>,
 ) -> Result<(StatusCode, Json<Value>), Fehler> {
+    kein_fahrausgang(&welt, &wunsch.eingang)?;
+    kein_fahrausgang(&welt, &wunsch.ausgang)?;
+
     let id = sperren(&welt.konfiguration).verknuepfung_anlegen(
         &wunsch.eingang,
         &wunsch.ausgang,
@@ -880,6 +955,7 @@ async fn verknuepfung_loeschen(
 async fn datenpunkte(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
     let stand = welt.verteiler.lesen();
     let zuordnung = welt.zuordnung();
+    let fahrpaare = welt.fahrpaare();
     let benennungen: BTreeMap<String, (String, Option<String>)> = sperren(&welt.konfiguration)
         .klemmen(welt.bus.id)?
         .into_iter()
@@ -902,6 +978,11 @@ async fn datenpunkte(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>,
                 "benannt": benennungen.contains_key(id.text()),
                 "bezeichnung": benennungen.get(id.text()).and_then(|(_, text)| text.clone()),
                 "verfuegbar": true,
+                // Gehoert zu einem Antrieb: nicht schaltbar und nicht
+                // verknuepfbar. Die Verknuepfungswahl blendet ihn damit aus,
+                // statt eine Strecke anzubieten, die beim Anlegen abgewiesen
+                // wird.
+                "antrieb": fahrpaare.gebunden(id),
                 "wert": wert_als_json(stand.lesen(id)),
             })
         })
@@ -923,6 +1004,9 @@ async fn datenpunkte(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>,
                 "benannt": true,
                 "bezeichnung": bezeichnung,
                 "verfuegbar": false,
+                // Auch hier: dass die Klemme fehlt, macht aus einem
+                // Fahrausgang keinen Schaltausgang.
+                "antrieb": fahrpaare.gebunden(&DatenpunktId::neu(name.as_str())),
                 "wert": Value::Null,
             }));
         }
