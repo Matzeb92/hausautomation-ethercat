@@ -13,7 +13,7 @@
  */
 
 import { beobachten as werteBeobachten, wert } from "./verbindung.js";
-import { RUECKMELDEFRIST } from "./zustand.js";
+import { FAHR_RUECKMELDEFRIST } from "./zustand.js";
 
 /** Datenpunktname auf `{ziel, seit}`. */
 const offene = new Map();
@@ -74,10 +74,16 @@ function abgleichen() {
  * Uhr und nicht an einem Ereignis — ohne diesen Takt bliebe die Kachel auf
  * "wird geschaltet" stehen. Sobald alle offenen Befehle die Frist ueberschritten
  * haben, gibt es nichts mehr neu zu zeichnen, und der Takt hoert auf.
+ *
+ * Massgeblich ist die **laengste** Frist, also die fuers Fahren. Dieser Takt
+ * weiss nicht, wozu ein Vermerk gehoert, und soll es auch nicht wissen; hoerte
+ * er nach der kuerzeren auf, bliebe eine Antriebskachel auf "wird gefahren …"
+ * stehen, statt zur faelligen Stoerungsmeldung zu wechseln. Zu lange zu takten
+ * kostet nur ein paar Neuzeichnungen ohne Aenderung.
  */
 function taktPruefen() {
   const wartet = [...offene.values()].some(
-    (befehl) => Date.now() - befehl.seit < RUECKMELDEFRIST
+    (befehl) => Date.now() - befehl.seit < FAHR_RUECKMELDEFRIST
   );
 
   if (wartet && takt === null) {

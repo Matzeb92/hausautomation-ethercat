@@ -317,13 +317,93 @@ main {
   color: var(--stoerung);
 }
 
+/* ----- Antriebskachel ------------------------------------------------------ */
+
+/*
+ * Drei Tasten statt einer Flaeche. Die Kachel selbst ist keine Taste — bei
+ * einem Antrieb gibt es keine naheliegende Handlung, die ein Antippen meinen
+ * koennte.
+ *
+ * Bewusst ohne Schieber und ohne Fuellstand: die volle Rollladen-Gestaltung
+ * aus docs/gestaltung.md kommt mit Phase 2b/2c.
+ */
+.kachel-antrieb .fahrtasten {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.fahrtaste {
+  min-width: var(--tastenmass, 48px);
+  min-height: var(--tastenmass, 48px);
+  border-radius: var(--rundung);
+  border: var(--rand) solid var(--rollladen);
+  background: transparent;
+  color: var(--rollladen);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fahrtaste:active {
+  background: var(--rollladen);
+  color: var(--rollladen-zu-text);
+}
+
+/*
+ * Faehrt gerade: die Kachel traegt die Rollladenfarbe, damit aus zwei Metern
+ * erkennbar ist, dass sich etwas bewegt. Welche Richtung, sagt der Text.
+ */
+.kachel[data-zustand="faehrt_auf"],
+.kachel[data-zustand="faehrt_ab"] {
+  background: var(--rollladen-zu);
+  color: var(--rollladen-zu-text);
+  border-color: var(--rollladen);
+}
+
+.kachel[data-zustand="faehrt_auf"] .sinnbild,
+.kachel[data-zustand="faehrt_ab"] .sinnbild {
+  color: var(--rollladen-zu-text);
+}
+
+.kachel[data-zustand="faehrt_auf"] .fahrtaste,
+.kachel[data-zustand="faehrt_ab"] .fahrtaste {
+  border-color: var(--rollladen-zu-text);
+  color: var(--rollladen-zu-text);
+}
+
+/* Steht: ruhig wie ein ausgeschaltetes Licht. Ein Antrieb, der steht, ist der
+   Normalfall und kein Zustand, der Aufmerksamkeit verlangt. */
+.kachel[data-zustand="steht"] {
+  background: var(--aus-grund);
+  border-color: transparent;
+}
+
+.kachel[data-zustand="steht"] .sinnbild {
+  color: var(--aus-symbol);
+}
+
+/* Wird gefahren: dieselbe Strichelung wie beim Schalten — waehrend der
+   Umschaltpause ist das der richtige Zustand, nicht eine Stoerung. */
+.kachel[data-zustand="wird_gefahren"] {
+  background: var(--aus-grund);
+  border-style: dashed;
+  border-color: var(--neutral);
+  animation: puls 1.4s ease-in-out infinite;
+}
+
+.kachel[data-zustand="wird_gefahren"] .sinnbild {
+  color: var(--aus-symbol);
+}
+
 @keyframes puls {
   0%, 100% { opacity: 1; }
   50%      { opacity: 0.68; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kachel[data-zustand="wird_geschaltet"] {
+  .kachel[data-zustand="wird_geschaltet"],
+  .kachel[data-zustand="wird_gefahren"] {
     animation: none;
   }
 }
@@ -448,6 +528,12 @@ body[data-verbindung="getrennt"] .kanalschalter {
 .feld input,
 .feld select {
   min-width: 190px;
+}
+
+/* Die Datenpunktfelder eines Geraets: eines bei einem Licht, zwei bei einem
+   Antrieb. Sie stehen nebeneinander wie die uebrigen Felder der Zeile. */
+.feldgruppe {
+  display: contents;
 }
 
 .liste {

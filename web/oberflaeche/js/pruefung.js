@@ -12,8 +12,14 @@
  */
 
 import {
+  FAHRZUSTAND,
+  FAHR_RUECKMELDEFRIST,
+  fahrziele,
+  fahrzustandAbleiten,
+  fahrzustandstext,
   RUECKMELDEFRIST,
   schaltziel,
+  UMSCHALTPAUSE,
   zustandAbleiten,
   zustandstext,
   ZUSTAND,
@@ -141,6 +147,154 @@ pruefen("Jeder Zustand hat einen Text", () => {
   }
 });
 
+// ----- Antriebe --------------------------------------------------------------
+
+pruefen("Ein bestromter Auf-Ausgang heißt fährt auf", () => {
+  gleich(
+    fahrzustandAbleiten({ auf: true, ab: false, jetzt: T }),
+    FAHRZUSTAND.faehrtAuf,
+    "Zustand"
+  );
+});
+
+pruefen("Ein bestromter Ab-Ausgang heißt fährt ab", () => {
+  gleich(
+    fahrzustandAbleiten({ auf: false, ab: true, jetzt: T }),
+    FAHRZUSTAND.faehrtAb,
+    "Zustand"
+  );
+});
+
+pruefen("Beide Ausgänge aus heißt steht", () => {
+  gleich(fahrzustandAbleiten({ auf: false, ab: false, jetzt: T }), FAHRZUSTAND.steht, "Zustand");
+});
+
+pruefen("Ein nie gemeldeter Ausgang ist unbekannt und niemals steht", () => {
+  const zustand = fahrzustandAbleiten({ auf: null, ab: false, jetzt: T });
+  gleich(zustand, FAHRZUSTAND.unbekannt, "Zustand");
+  if (zustand === FAHRZUSTAND.steht) throw new Error("null wurde zu steht");
+});
+
+pruefen("Ohne Bus ist der Antrieb unbekannt", () => {
+  gleich(
+    fahrzustandAbleiten({ auf: false, ab: false, verfuegbar: false, jetzt: T }),
+    FAHRZUSTAND.unbekannt,
+    "Zustand"
+  );
+});
+
+// Darf es nicht geben — die Sicherheitsschicht laesst es nicht zu. Wenn doch,
+// ist jede Richtungsangabe eine Behauptung, die niemand pruefen kann.
+pruefen("Beide Ausgänge an ist unbekannt, keine Richtung", () => {
+  gleich(fahrzustandAbleiten({ auf: true, ab: true, jetzt: T }), FAHRZUSTAND.unbekannt, "Zustand");
+});
+
+pruefen("Nach dem Antippen erscheint der Wartezustand", () => {
+  gleich(
+    fahrzustandAbleiten({
+      auf: false,
+      ab: false,
+      befehlAuf: { ziel: true, seit: T },
+      befehlAb: { ziel: false, seit: T },
+      jetzt: T + 100,
+    }),
+    FAHRZUSTAND.wirdGefahren,
+    "Zustand"
+  );
+});
+
+/*
+ * Die Behauptung, um die es bei der Frist geht.
+ *
+ * Bei einem Richtungswechsel schaltet die Sicherheitsschicht zuerst 500 ms
+ * beide Ausgaenge aus. Waehrend dieser Pause arbeitet die Anlage korrekt — sie
+ * ist nur absichtlich langsam. Erschiene das als "keine Rueckmeldung", wuerde
+ * die Oberflaeche eine Sicherheitsregel als Stoerung ausgeben, und der Bediener
+ * drueckte noch einmal.
+ */
+pruefen("Eine korrekt arbeitende Umschaltpause ist nie keine Rückmeldung", () => {
+  // Ungünstigster Fall: die Pause laeuft voll aus, und danach kommt der Wert
+  // erst mit dem naechsten Takt und ueber den WebSocket.
+  const zustand = fahrzustandAbleiten({
+    auf: false,
+    ab: false,
+    befehlAuf: { ziel: false, seit: T },
+    befehlAb: { ziel: true, seit: T },
+    jetzt: T + UMSCHALTPAUSE,
+  });
+  gleich(zustand, FAHRZUSTAND.wirdGefahren, "Zustand am Ende der Umschaltpause");
+});
+
+pruefen("Die Fahrfrist lässt der Umschaltpause die volle Schaltfrist Luft", () => {
+  gleich(FAHR_RUECKMELDEFRIST, UMSCHALTPAUSE + RUECKMELDEFRIST, "Frist");
+  if (FAHR_RUECKMELDEFRIST <= RUECKMELDEFRIST) {
+    throw new Error("die Fahrfrist muss länger sein als die Schaltfrist");
+  }
+});
+
+pruefen("Nach der Fahrfrist wechselt der Zustand doch", () => {
+  gleich(
+    fahrzustandAbleiten({
+      auf: false,
+      ab: false,
+      befehlAb: { ziel: true, seit: T },
+      jetzt: T + FAHR_RUECKMELDEFRIST,
+    }),
+    FAHRZUSTAND.keineRueckmeldung,
+    "Zustand"
+  );
+});
+
+pruefen("Meldet die Anlage die Fahrt, zeigt die Kachel wieder das Ist", () => {
+  gleich(
+    fahrzustandAbleiten({
+      auf: false,
+      ab: true,
+      befehlAuf: { ziel: false, seit: T },
+      befehlAb: { ziel: true, seit: T },
+      jetzt: T + 5000,
+    }),
+    FAHRZUSTAND.faehrtAb,
+    "Zustand"
+  );
+});
+
+pruefen("Der älteste offene Befehl bestimmt die Frist", () => {
+  // Sonst schoebe ein spaeter nachgereichter Vermerk die Stoerungsmeldung
+  // immer weiter hinaus.
+  gleich(
+    fahrzustandAbleiten({
+      auf: false,
+      ab: false,
+      befehlAb: { ziel: true, seit: T },
+      befehlAuf: { ziel: true, seit: T + FAHR_RUECKMELDEFRIST },
+      jetzt: T + FAHR_RUECKMELDEFRIST,
+    }),
+    FAHRZUSTAND.keineRueckmeldung,
+    "Zustand"
+  );
+});
+
+pruefen("Die Fahrziele belegen immer beide Ausgänge", () => {
+  gleich(JSON.stringify(fahrziele("auf")), JSON.stringify({ auf: true, ab: false }), "auf");
+  gleich(JSON.stringify(fahrziele("ab")), JSON.stringify({ auf: false, ab: true }), "ab");
+  gleich(JSON.stringify(fahrziele("halt")), JSON.stringify({ auf: false, ab: false }), "halt");
+});
+
+pruefen("Jeder Fahrzustand hat einen Text", () => {
+  for (const zustand of Object.values(FAHRZUSTAND)) {
+    const text = fahrzustandstext(zustand);
+    if (typeof text !== "string" || text === "") {
+      throw new Error(`ohne Text: ${zustand}`);
+    }
+  }
+});
+
+pruefen("Die beiden Wege in unbekannt sind auch beim Antrieb unterscheidbar", () => {
+  gleich(fahrzustandstext(FAHRZUSTAND.unbekannt, true), "unbekannt", "Text");
+  gleich(fahrzustandstext(FAHRZUSTAND.unbekannt, false), "nicht am Bus", "Text");
+});
+
 // ----- Ergebnis zeigen -------------------------------------------------------
 
 const liste = document.getElementById("faelle");
@@ -197,6 +351,45 @@ for (const zustand of Object.values(ZUSTAND)) {
   text.append(name, unten);
 
   kachel.append(sinnbild, text);
+  schau.append(kachel);
+}
+
+// Dasselbe fuer den Antrieb. Ohne Hardware ist das die einzige Moeglichkeit,
+// die Kachel in allen Zustaenden zu sehen.
+for (const zustand of Object.values(FAHRZUSTAND)) {
+  const kachel = document.createElement("div");
+  kachel.className = "kachel kachel-antrieb";
+  kachel.dataset.schaltbar = "nein";
+  kachel.dataset.zustand = zustand;
+
+  const sinnbild = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  sinnbild.setAttribute("class", "sinnbild");
+  sinnbild.setAttribute("viewBox", "0 0 24 24");
+  const zeichen = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  zeichen.setAttribute("href", "#sinnbild-rollladen");
+  sinnbild.append(zeichen);
+
+  const text = document.createElement("span");
+  text.className = "kachel-text";
+  const name = document.createElement("span");
+  name.className = "kachel-name";
+  name.textContent = "Südfenster";
+  const unten = document.createElement("span");
+  unten.className = "kachel-zustand";
+  unten.textContent = fahrzustandstext(zustand);
+  text.append(name, unten);
+
+  const tasten = document.createElement("div");
+  tasten.className = "fahrtasten";
+  for (const zeichenText of ["▲", "■", "▼"]) {
+    const taste = document.createElement("button");
+    taste.type = "button";
+    taste.className = "fahrtaste";
+    taste.textContent = zeichenText;
+    tasten.append(taste);
+  }
+
+  kachel.append(sinnbild, text, tasten);
   schau.append(kachel);
 }
 

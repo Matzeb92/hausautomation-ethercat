@@ -195,6 +195,16 @@ Der Schieber zum Dimmen sitzt in der Detailansicht.
 
 ### Rollladen
 
+> **Stand heute:** Gebaut ist davon nur die reduzierte Fassung — drei Tasten
+> (Auf, Stop, Ab) und der Zustand als Text. Kein Schieber, keine Marken, keine
+> Prozentangabe, kein Gedruecktahlten. Alles Folgende beschreibt das Ziel und
+> setzt eine Positionsverfolgung voraus, die es noch nicht gibt (Phase 2b/2c).
+>
+> Waehrend der Umschaltpause zeigt die Kachel den Wartezustand — dieselbe
+> Strichelung wie beim Schalten. Das ist Absicht: die Anlage arbeitet dann
+> korrekt, sie ist nur absichtlich langsam. Als Stoerung darf das nie
+> erscheinen; die Frist dafuer steht in `js/zustand.js`.
+
 **Prozent-Konvention, ueberall gleich:**
 ```
 0 %   = ganz oben, Fenster frei

@@ -16,6 +16,21 @@ Drei klar getrennte Bereiche.
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
 
+### Was davon heute gebaut ist
+
+Die Rollladenkachel ist bewusst auf das Noetigste beschraenkt: **drei Tasten —
+Auf, Stop, Ab** — und darunter der Zustand (faehrt auf, faehrt ab, steht,
+unbekannt, keine Rueckmeldung).
+
+**Kein Schieber, keine Positionsanzeige, kein Gedruecktahlten.** Die volle
+Gestaltung steht in `docs/gestaltung.md` und kommt mit Phase 2b und 2c; sie
+setzt eine Positionsverfolgung voraus, die es noch nicht gibt.
+
+Der Zweck dieser kleinen Fassung ist ein anderer: Bis dahin war ein Antrieb vom
+Panel aus ueberhaupt nicht zu bewegen — es gab keinen Weg zu `Befehl::Fahren`.
+Verriegelung, Umschaltpause und Laufzeitbegrenzung waren gebaut und getestet,
+aber an echter Hardware nie erprobt.
+
 ## 2. Konfiguration
 
 Der Ort, an dem der Nutzer seine Installation einpflegt:

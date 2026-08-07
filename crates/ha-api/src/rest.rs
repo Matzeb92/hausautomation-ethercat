@@ -48,6 +48,7 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
             patch(geraet_aendern).delete(geraet_loeschen),
         )
         .route("/api/geraete/{id}/schalten", post(geraet_schalten))
+        .route("/api/geraete/{id}/fahren", post(geraet_fahren))
         .route("/api/datenpunkte", get(datenpunkte))
         .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
         .route(
@@ -565,10 +566,18 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 "name": zeile.name,
                 "art": zeile.art,
                 "art_bekannt": art.is_ok(),
-                "schaltbar": art.map(Geraeteart::schaltbar).unwrap_or(false),
+                "schaltbar": art.as_ref().map(|art| art.schaltbar()).unwrap_or(false),
+                // Die Oberflaeche soll die Kachel an einer **Eigenschaft**
+                // festmachen und nicht an `art === "rollladen"`. Sonst braucht
+                // jede neue fahrbare Art — Markise, Tor — eine Aenderung an der
+                // Oberflaeche, obwohl sich dort nichts geaendert hat.
+                "fahrbar": art.as_ref().map(|art| art.fahrbar()).unwrap_or(false),
                 "raum": zeile.raum,
                 "reihenfolge": zeile.reihenfolge,
                 "datenpunkte": zeile.rollen,
+                // Nur bei Antrieben von Bedeutung; die Konfigurationsansicht
+                // zeigt damit den geltenden Wert an, statt ihn zu raten.
+                "laufzeit_ms": zeile.laufzeit_ms,
                 "verfuegbar": verfuegbar,
                 "werte": werte,
             })
@@ -732,11 +741,11 @@ struct SchaltWunsch {
     an: bool,
 }
 
-async fn geraet_schalten(
-    State(welt): State<Arc<Bedienwelt>>,
-    Path(id): Path<i64>,
-    Json(wunsch): Json<SchaltWunsch>,
-) -> Result<StatusCode, Fehler> {
+/// Baut aus der gespeicherten Zeile das Geraet, das Befehle erzeugen kann.
+///
+/// Die Uebersetzung von Text nach Typ liegt hier, wo `ha-konfiguration` und
+/// `ha-geraete` zusammenkommen — dieselbe Grenze wie bei `fahrpaare_aufbauen`.
+fn geraet_laden(welt: &Bedienwelt, id: i64) -> Result<Geraet, Fehler> {
     let zeile = sperren(&welt.konfiguration)
         .geraet(id)?
         .ok_or_else(|| Fehler::NichtGefunden(format!("kein Gerät mit der Nummer {id}")))?;
@@ -745,16 +754,58 @@ async fn geraet_schalten(
     for (rolle, name) in &zeile.rollen {
         datenpunkte.insert(Rolle::aus_text(rolle)?, DatenpunktId::neu(name.as_str()));
     }
-    let geraet = Geraet {
+    Ok(Geraet {
         id: zeile.id,
         name: zeile.name,
         art: Geraeteart::aus_text(&zeile.art)?,
         raum: zeile.raum,
         reihenfolge: zeile.reihenfolge,
         datenpunkte,
-    };
+    })
+}
 
+async fn geraet_schalten(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<SchaltWunsch>,
+) -> Result<StatusCode, Fehler> {
+    let geraet = geraet_laden(&welt, id)?;
     befehl_senden(&welt, geraet.schaltbefehl(wunsch.an)?)
+}
+
+#[derive(Debug, Deserialize)]
+struct FahrWunsch {
+    /// `"auf"`, `"ab"` oder `"halt"`.
+    fahrt: String,
+}
+
+/// Faehrt einen Antrieb auf, ab oder haelt ihn an.
+///
+/// # Warum das ein eigener Endpunkt ist und kein Schalten
+///
+/// Ein Antrieb kennt kein „an". Er hat zwei gegenlaeufige Ausgaenge, von denen
+/// nie beide bestromt sein duerfen, und die Entscheidung darueber gehoert nicht
+/// hierher: dieser Endpunkt erzeugt einen [`Befehl::Fahren`] und legt ihn in
+/// dieselbe Queue wie jeder Schaltbefehl. Verriegelung, Umschaltpause und
+/// Laufzeitbegrenzung erzwingt `ha-sicherheit` beim Schreiben ins
+/// Prozessabbild — hier steht keine dieser Regeln, und sie liesse sich hier
+/// auch nicht umgehen.
+///
+/// [`Befehl::Fahren`]: ha_kern::befehl::Befehl::Fahren
+async fn geraet_fahren(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<FahrWunsch>,
+) -> Result<StatusCode, Fehler> {
+    let fahrt = ha_kern::befehl::Fahrt::aus_text(&wunsch.fahrt).ok_or_else(|| {
+        Fehler::Ungueltig(format!(
+            "unbekannte Fahrt: {} — möglich sind „auf“, „ab“ und „halt“",
+            wunsch.fahrt
+        ))
+    })?;
+
+    let geraet = geraet_laden(&welt, id)?;
+    befehl_senden(&welt, geraet.fahrbefehl(fahrt)?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1073,6 +1124,12 @@ pub enum Fehler {
     Konfiguration(KonfigFehler),
     Geraet(Geraetefehler),
     NichtGefunden(String),
+    /// Am **Antrag** stimmt etwas nicht: ein Wort, das es nicht gibt.
+    ///
+    /// Die Gegenprobe zu [`Fehler::Entgegenstehend`]: dort ist die Anfrage in
+    /// Ordnung und die Anlage steht ihr entgegen, hier ist schon die Anfrage
+    /// nicht zu deuten. Deshalb 400 und nicht 409.
+    Ungueltig(String),
     /// Der Antrag ist wohlgeformt — die **Konfiguration** steht ihm entgegen.
     ///
     /// Auf einen Eingang laesst sich nicht schreiben, und ein Fahrausgang wird
@@ -1112,6 +1169,7 @@ impl Fehler {
             Self::Konfiguration(fehler) => (konfig_kode(fehler), fehler.to_string()),
             Self::Geraet(fehler) => (StatusCode::BAD_REQUEST, fehler.to_string()),
             Self::NichtGefunden(text) => (StatusCode::NOT_FOUND, text.clone()),
+            Self::Ungueltig(text) => (StatusCode::BAD_REQUEST, text.clone()),
             Self::Entgegenstehend(text) => (StatusCode::CONFLICT, text.clone()),
             Self::NichtVerfuegbar(text) => (StatusCode::CONFLICT, text.clone()),
             Self::Zeitgrenze(text) => (StatusCode::GATEWAY_TIMEOUT, text.clone()),

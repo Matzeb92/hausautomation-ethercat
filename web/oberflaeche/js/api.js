@@ -94,6 +94,10 @@ export const geraetLoeschen = (id) => anfragen("DELETE", `/api/geraete/${id}`);
 
 export const geraetSchalten = (id, an) => anfragen("POST", `/api/geraete/${id}/schalten`, { an });
 
+/** `fahrt` ist „auf", „ab" oder „halt". */
+export const geraetFahren = (id, fahrt) =>
+  anfragen("POST", `/api/geraete/${id}/fahren`, { fahrt });
+
 // ----- Verknuepfungen --------------------------------------------------------
 
 export const verknuepfungen = () => holen("/api/verknuepfungen");

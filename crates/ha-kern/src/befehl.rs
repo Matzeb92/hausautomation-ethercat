@@ -32,6 +32,22 @@ impl Fahrt {
             Self::Halt => None,
         }
     }
+
+    /// Deutet den Wortlaut, mit dem die Bedien-Welt eine Fahrt anfordert.
+    ///
+    /// Hier und nicht in `ha-api`, wie [`Eingangsart::aus_text`]: der Wortlaut
+    /// gehoert zum Befehl, und wer eine vierte Moeglichkeit einfuehrt, soll sie
+    /// an derselben Stelle benennen muessen, an der er sie erfindet.
+    ///
+    /// [`Eingangsart::aus_text`]: crate::verknuepfung::Eingangsart::aus_text
+    pub fn aus_text(text: &str) -> Option<Self> {
+        match text {
+            "auf" => Some(Self::Auf),
+            "ab" => Some(Self::Ab),
+            "halt" => Some(Self::Halt),
+            _ => None,
+        }
+    }
 }
 
 /// Eine der beiden Richtungen eines gegenlaeufigen Paares.
@@ -88,7 +104,10 @@ pub enum Befehl {
     /// auf den Richtungsausgang.** Genau darin liegt die Verriegelung: den
     /// einzelnen Ausgang eines Paares kann niemand mehr schalten, weder vom
     /// Panel noch ueber eine Verknuepfung. Die Sicherheitsschicht weist das ab.
-    Fahren { datenpunkt: DatenpunktId, fahrt: Fahrt },
+    Fahren {
+        datenpunkt: DatenpunktId,
+        fahrt: Fahrt,
+    },
 }
 
 impl Befehl {

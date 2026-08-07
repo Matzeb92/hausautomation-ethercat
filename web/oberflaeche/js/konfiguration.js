@@ -13,11 +13,27 @@ import { melden, rueckfragen } from "./meldung.js";
 import { verbunden, wert } from "./verbindung.js";
 import { schaltziel, zustandAbleiten, zustandstext } from "./zustand.js";
 
-/** Die Rolle, die ein Geraet dieser Art besetzt, und die noetige Richtung. */
-const ROLLE_JE_ART = {
-  licht: { rolle: "schalten", richtung: "ausgang" },
-  sensor: { rolle: "messwert", richtung: "eingang" },
+/**
+ * Die Rollen, die ein Geraet dieser Art besetzt — alle, keine mehr.
+ *
+ * Eine **Liste**, weil ein Antrieb zwei Datenpunkte hat: `auf` und `ab`. Das
+ * Formular baut daraus je Rolle ein Feld; ob es eines oder zwei sind, steht
+ * nirgends sonst.
+ */
+const ROLLEN_JE_ART = {
+  licht: [{ rolle: "schalten", richtung: "ausgang", beschriftung: "Datenpunkt" }],
+  sensor: [{ rolle: "messwert", richtung: "eingang", beschriftung: "Datenpunkt" }],
+  rollladen: [
+    { rolle: "auf", richtung: "ausgang", beschriftung: "Ausgang „auf“" },
+    { rolle: "ab", richtung: "ausgang", beschriftung: "Ausgang „ab“" },
+  ],
 };
+
+/** Welche Arten eine Laufzeitbegrenzung brauchen. */
+const FAHRBARE_ARTEN = new Set(["rollladen"]);
+
+/** Vorgabe der Laufzeitbegrenzung in Sekunden — dieselbe wie im Schema. */
+const LAUFZEIT_VORGABE = 120;
 
 /** Kanaladresse auf die Teile ihrer Zeile — fuer das Neuzeichnen der Werte. */
 const kanalzeilen = new Map();
@@ -471,8 +487,7 @@ function geraeteZeichnen() {
 
     const angabe = document.createElement("span");
     angabe.className = "leise";
-    const punkte = Object.values(geraet.datenpunkte || {}).join(", ");
-    angabe.textContent = `${geraet.art} · ${punkte}${geraet.verfuegbar ? "" : " · nicht am Bus"}`;
+    angabe.textContent = geraeteangabe(geraet);
 
     const loeschen = document.createElement("button");
     loeschen.type = "button";
@@ -492,6 +507,31 @@ function geraeteZeichnen() {
     zeile.append(name, raumwahl, angabe, loeschen);
     liste.append(zeile);
   }
+}
+
+/**
+ * Die Zeile unter dem Namen in der Geraeteliste.
+ *
+ * Bei einem Antrieb muss dastehen, **welcher** Kanal welche Richtung fährt:
+ * „auf: … · ab: …". Die blosse Aufzaehlung beider Namen liesse den Nutzer
+ * raten, und wer die Richtungen vertauscht verkabelt hat, sieht es sonst erst
+ * an der Wand.
+ */
+function geraeteangabe(geraet) {
+  const rollen = geraet.datenpunkte || {};
+  const punkte = geraet.fahrbar
+    ? ["auf", "ab"]
+        .filter((rolle) => rollen[rolle])
+        .map((rolle) => `${rolle}: ${rollen[rolle]}`)
+        .join(" · ")
+    : Object.values(rollen).join(", ");
+
+  const teile = [geraet.art, punkte];
+  if (geraet.fahrbar && Number.isFinite(geraet.laufzeit_ms)) {
+    teile.push(`Laufzeit ${Math.round(geraet.laufzeit_ms / 1000)} s`);
+  }
+  if (!geraet.verfuegbar) teile.push("nicht am Bus");
+  return teile.filter(Boolean).join(" · ");
 }
 
 function raumauswahl(gewaehlt) {
@@ -535,44 +575,105 @@ function formularFuellen() {
 }
 
 /**
- * Nur Datenpunkte, die zur gewaehlten Art passen.
+ * Baut je Rolle der gewaehlten Art ein Auswahlfeld.
  *
- * Drei Bedingungen, alle von der API vorgegeben: Ein Geraet braucht einen
- * **benannten** Kanal — ein unbenannter ist nur zum Einmessen da. Die Richtung
- * muss zur Rolle passen; eine Lampe an einem Eingang wuerde die API ohnehin
- * ablehnen, hier steht sie gar nicht erst zur Wahl. Und ein Kanal, der schon zu
- * einem **Antrieb** gehoert, ist vergeben: eine Lampe auf einem Fahrausgang
- * bekaeme eine Kachel, die beim Antippen nichts tut.
+ * Drei Bedingungen fuer die Datenpunkte, alle von der API vorgegeben: Ein
+ * Geraet braucht einen **benannten** Kanal — ein unbenannter ist nur zum
+ * Einmessen da. Die Richtung muss zur Rolle passen; eine Lampe an einem Eingang
+ * wuerde die API ohnehin ablehnen, hier steht sie gar nicht erst zur Wahl. Und
+ * ein Kanal, der schon zu einem **Antrieb** gehoert, ist vergeben: eine Lampe
+ * auf einem Fahrausgang bekaeme eine Kachel, die beim Antippen nichts tut.
+ *
+ * Bei mehreren Rollen kommt eine vierte dazu: derselbe Kanal darf nicht zweimal
+ * genommen werden. Ein Antrieb, dessen beide Richtungen auf demselben Ausgang
+ * liegen, waere ein Paar auf sich selbst — `Fahrpaare::neu` verwirft es, und
+ * der Antrieb stuende still.
  */
 function datenpunktwahlFuellen() {
   const formular = document.getElementById("geraet-anlegen");
   const art = formular.elements.art.value;
-  const noetig = ROLLE_JE_ART[art];
-  const auswahl = formular.elements.datenpunkt;
-  auswahl.replaceChildren();
+  const rollen = ROLLEN_JE_ART[art] || [];
+  const behaelter = document.getElementById("geraet-datenpunkte");
 
-  const passend = datenpunkte.filter(
-    (punkt) =>
-      punkt.benannt && punkt.richtung === noetig.richtung && punkt.verfuegbar && !punkt.antrieb
-  );
-
-  if (passend.length === 0) {
-    const leer = document.createElement("option");
-    leer.value = "";
-    leer.textContent =
-      noetig.richtung === "ausgang"
-        ? "kein benannter Ausgang vorhanden — Kanal zuerst benennen"
-        : "kein benannter Eingang vorhanden — Kanal zuerst benennen";
-    auswahl.append(leer);
-    return;
+  // Die bisherige Wahl behalten, soweit sie zur neuen Art noch passt.
+  const vorher = new Map();
+  for (const feld of behaelter.querySelectorAll("select")) {
+    vorher.set(feld.name, feld.value);
   }
 
-  for (const punkt of passend) {
-    const eintrag = document.createElement("option");
-    eintrag.value = punkt.id;
-    eintrag.textContent = punkt.bezeichnung ? `${punkt.id} — ${punkt.bezeichnung}` : punkt.id;
-    auswahl.append(eintrag);
+  behaelter.replaceChildren();
+
+  for (const { rolle, richtung, beschriftung } of rollen) {
+    const label = document.createElement("label");
+    label.className = "feld";
+    const titel = document.createElement("span");
+    titel.textContent = beschriftung;
+
+    const auswahl = document.createElement("select");
+    auswahl.name = `rolle-${rolle}`;
+    auswahl.dataset.rolle = rolle;
+    auswahl.required = true;
+
+    const passend = datenpunkte.filter(
+      (punkt) =>
+        punkt.benannt && punkt.richtung === richtung && punkt.verfuegbar && !punkt.antrieb
+    );
+
+    if (passend.length === 0) {
+      const leer = document.createElement("option");
+      leer.value = "";
+      leer.textContent =
+        richtung === "ausgang"
+          ? "kein benannter Ausgang vorhanden — Kanal zuerst benennen"
+          : "kein benannter Eingang vorhanden — Kanal zuerst benennen";
+      auswahl.append(leer);
+    } else {
+      for (const punkt of passend) {
+        const eintrag = document.createElement("option");
+        eintrag.value = punkt.id;
+        eintrag.textContent = punkt.bezeichnung ? `${punkt.id} — ${punkt.bezeichnung}` : punkt.id;
+        auswahl.append(eintrag);
+      }
+      const behalten = vorher.get(auswahl.name);
+      if (behalten && passend.some((punkt) => punkt.id === behalten)) {
+        auswahl.value = behalten;
+      }
+    }
+
+    auswahl.addEventListener("change", doppelwahlAufloesen);
+    label.append(titel, auswahl);
+    behaelter.append(label);
   }
+
+  laufzeitfeldZeigen(art);
+  doppelwahlAufloesen();
+}
+
+/**
+ * Sorgt dafuer, dass kein Kanal in zwei Rollen desselben Geraets steht.
+ *
+ * Statt die Wahl abzuweisen, wird das andere Feld weitergeschoben — der Nutzer
+ * hat gerade gesagt, was er will, und soll nicht raten muessen, warum es nicht
+ * geht.
+ */
+function doppelwahlAufloesen() {
+  const felder = [...document.querySelectorAll("#geraet-datenpunkte select")];
+  if (felder.length < 2) return;
+
+  const belegt = new Set();
+  for (const feld of felder) {
+    if (belegt.has(feld.value) && feld.value !== "") {
+      const frei = [...feld.options].find((eintrag) => !belegt.has(eintrag.value));
+      feld.value = frei ? frei.value : "";
+    }
+    if (feld.value !== "") belegt.add(feld.value);
+  }
+}
+
+/** Die Laufzeitbegrenzung gibt es nur, wo etwas faehrt. */
+function laufzeitfeldZeigen(art) {
+  const feld = document.getElementById("geraet-laufzeit-feld");
+  feld.hidden = !FAHRBARE_ARTEN.has(art);
 }
 
 // ----- Verknuepfungen --------------------------------------------------------
@@ -769,22 +870,42 @@ export function aufsetzen(beiAenderung) {
   geraetformular.addEventListener("submit", async (ereignis) => {
     ereignis.preventDefault();
     const art = geraetformular.elements.art.value;
-    const datenpunkt = geraetformular.elements.datenpunkt.value;
-    if (datenpunkt === "") {
-      melden("Gerät anlegen: Kein passender Datenpunkt gewählt.", "fehler");
-      return;
+
+    const rollen = {};
+    for (const feld of document.querySelectorAll("#geraet-datenpunkte select")) {
+      if (feld.value === "") {
+        melden("Gerät anlegen: Kein passender Datenpunkt gewählt.", "fehler");
+        return;
+      }
+      rollen[feld.dataset.rolle] = feld.value;
     }
 
     const raum = geraetformular.elements.raum.value;
-    const { ok } = await vorgang("Gerät anlegen", () =>
-      api.geraetAnlegen(
-        geraetformular.elements.name.value.trim(),
-        art,
-        raum === "" ? null : Number(raum),
-        { [ROLLE_JE_ART[art].rolle]: datenpunkt }
-      )
+    const name = geraetformular.elements.name.value.trim();
+    const { ok, ergebnis: angelegt } = await vorgang("Gerät anlegen", () =>
+      api.geraetAnlegen(name, art, raum === "" ? null : Number(raum), rollen)
     );
-    if (ok) geraetformular.elements.name.value = "";
+    if (!ok) return;
+    geraetformular.elements.name.value = "";
+
+    // Die Laufzeit kennt der Anlege-Endpunkt nicht; sie kommt ueber denselben
+    // PATCH, mit dem sie sich spaeter aendern laesst. Zwei Schritte heissen:
+    // der zweite kann fehlschlagen, waehrend der erste steht. Dann bleibt ein
+    // Geraet mit der Vorgabe zurueck — und das wird gesagt, nicht verschluckt.
+    const sekunden = Number(geraetformular.elements.laufzeit.value);
+    if (!FAHRBARE_ARTEN.has(art) || !angelegt?.id) return;
+    if (!Number.isFinite(sekunden) || sekunden <= 0 || sekunden === LAUFZEIT_VORGABE) return;
+
+    try {
+      await api.geraetAendern(angelegt.id, { laufzeit_ms: Math.round(sekunden * 1000) });
+      await listenLaden();
+    } catch (fehler) {
+      melden(
+        `${name} ist angelegt, aber die Laufzeitbegrenzung blieb bei ` +
+          `${LAUFZEIT_VORGABE} s: ${fehler.message}`,
+        "fehler"
+      );
+    }
   });
 
   const verknuepfungsformular = document.getElementById("verknuepfung-anlegen");

@@ -15,7 +15,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use ha_kern::befehl::Befehl;
+use ha_kern::befehl::{Befehl, Fahrt};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
 
 use gemeinsam::{aufbauen, ANDERER_AUSGANG, AUSGANG, EINGANG};
@@ -1023,6 +1023,69 @@ mod ein_fahrausgang {
             .filter_map(|punkt| punkt["id"].as_str())
             .collect();
         assert_eq!(antriebe, ["rollladen.sued.ab", "rollladen.sued.auf"]);
+    }
+
+    /// Gefahren wird ueber einen eigenen Endpunkt — und der Befehl landet in
+    /// derselben Queue wie jeder Schaltbefehl.
+    ///
+    /// Ohne ihn gab es vom Panel aus gar keinen Weg zu `Befehl::Fahren`: die
+    /// Verriegelung war gebaut und getestet, aber an echter Hardware nicht
+    /// erreichbar.
+    #[tokio::test]
+    async fn laesst_sich_fahren_und_anhalten() {
+        let aufbau = mit_rollladen().await;
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
+        assert_eq!(inhalt["geraete"][0]["fahrbar"], json!(true));
+        assert_eq!(inhalt["geraete"][0]["schaltbar"], json!(false));
+
+        for (wort, erwartet) in [
+            ("auf", Fahrt::Auf),
+            ("ab", Fahrt::Ab),
+            ("halt", Fahrt::Halt),
+        ] {
+            let (kode, _) = anfragen(
+                &aufbau.router(),
+                "POST",
+                &format!("/api/geraete/{id}/fahren"),
+                Some(json!({ "fahrt": wort })),
+            )
+            .await;
+            assert_eq!(kode, StatusCode::ACCEPTED, "Fahrt {wort}");
+            assert_eq!(
+                aufbau.naechster_befehl(),
+                Some(Befehl::Fahren {
+                    // Als Kennung des Paares geht der Auf-Datenpunkt hinunter.
+                    datenpunkt: DatenpunktId::neu("rollladen.sued.auf"),
+                    fahrt: erwartet,
+                }),
+                "Fahrt {wort}"
+            );
+        }
+    }
+
+    /// Ein Wort, das es nicht gibt, ist ein Fehler im **Antrag** — 400, nicht
+    /// 409. Und es geht nichts auf die Reise.
+    #[tokio::test]
+    async fn eine_unbekannte_fahrt_wird_abgewiesen() {
+        let aufbau = mit_rollladen().await;
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            &format!("/api/geraete/{id}/fahren"),
+            Some(json!({ "fahrt": "seitwärts" })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("unbekannte Fahrt"));
+        assert_eq!(aufbau.naechster_befehl(), None);
     }
 
     /// Die Oberflaeche muss geduldete Altlasten zeigen koennen — sonst liegt ein

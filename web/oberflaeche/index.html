@@ -139,6 +139,7 @@
             <select name="art">
               <option value="licht">Licht</option>
               <option value="sensor">Sensor</option>
+              <option value="rollladen">Rollladen</option>
             </select>
           </label>
           <label class="feld">
@@ -147,9 +148,13 @@
               <option value="">ohne Raum</option>
             </select>
           </label>
-          <label class="feld">
-            <span>Datenpunkt</span>
-            <select name="datenpunkt" required></select>
+          <!-- Je Rolle der gewaehlten Art ein Feld. Ein Licht hat eines, ein
+               Antrieb zwei; gebaut wird das in konfiguration.js. -->
+          <div id="geraet-datenpunkte" class="feldgruppe"></div>
+          <label class="feld" id="geraet-laufzeit-feld" hidden>
+            <span>Laufzeit (s)</span>
+            <input name="laufzeit" type="number" min="1" step="1" value="120"
+                   inputmode="numeric" autocomplete="off">
           </label>
           <button class="taste" type="submit">Anlegen</button>
         </form>
@@ -242,6 +247,10 @@
         d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2Zm2 14h-4v-1.8l-.86-.62a5 5 0 1 1 5.72 0l-.86.62Zm-5 4h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1Z" />
       <path id="sinnbild-melder" fill="currentColor"
         d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" />
+      <!-- Rollladen: Kasten mit Behang. Die Lamellen zeigen den Behang, nicht
+           seine Stellung — eine Positionsanzeige kommt mit Phase 2b. -->
+      <path id="sinnbild-rollladen" fill="currentColor"
+        d="M3 3h18v2H3Zm0 4h18v2H3Zm0 4h18v2H3Zm0 4h18v2H3Zm2 4h14v2H5Z" />
     </defs>
   </svg>
 </body>
