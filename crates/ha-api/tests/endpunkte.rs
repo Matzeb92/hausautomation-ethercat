@@ -112,7 +112,7 @@ async fn auf_einen_eingang_laesst_sich_nicht_schreiben() {
     )
     .await;
 
-    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert_eq!(kode, StatusCode::CONFLICT);
     assert!(inhalt["fehler"]
         .as_str()
         .unwrap_or_default()
@@ -556,8 +556,10 @@ async fn eine_unbekannte_geraeteart_wird_abgewiesen() {
 async fn ein_rollladen_entsteht_aus_zwei_ausgaengen() {
     let aufbau = aufbauen();
 
-    for (kanal, name) in [(AUSGANG, "rollladen.sued.auf"),
-        (ANDERER_AUSGANG, "rollladen.sued.ab"),] {
+    for (kanal, name) in [
+        (AUSGANG, "rollladen.sued.auf"),
+        (ANDERER_AUSGANG, "rollladen.sued.ab"),
+    ] {
         anfragen(
             &aufbau.router(),
             "PUT",
@@ -652,7 +654,7 @@ mod ein_fahrausgang {
         )
         .await;
 
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert!(inhalt["fehler"]
             .as_str()
             .unwrap_or_default()
@@ -685,7 +687,7 @@ mod ein_fahrausgang {
         )
         .await;
 
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert!(inhalt["fehler"]
             .as_str()
             .unwrap_or_default()
@@ -716,7 +718,7 @@ mod ein_fahrausgang {
         )
         .await;
 
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert!(inhalt["fehler"]
             .as_str()
             .unwrap_or_default()
@@ -754,9 +756,12 @@ mod ein_fahrausgang {
             2
         );
         // Ein gewoehnlicher Eingang bleibt, was er war.
-        assert!(kanaele
-            .iter()
-            .any(|kanal| kanal["richtung"] == json!("eingang") && kanal["antrieb"] == json!(false)));
+        assert!(
+            kanaele
+                .iter()
+                .any(|kanal| kanal["richtung"] == json!("eingang")
+                    && kanal["antrieb"] == json!(false))
+        );
     }
 
     /// Der vierte Weg — und der wahrscheinlichste von allen.
@@ -800,7 +805,7 @@ mod ein_fahrausgang {
         )
         .await;
 
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert!(inhalt["fehler"]
             .as_str()
             .unwrap_or_default()
@@ -839,7 +844,7 @@ mod ein_fahrausgang {
         )
         .await;
 
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert!(inhalt["fehler"]
             .as_str()
             .unwrap_or_default()
@@ -875,7 +880,7 @@ mod ein_fahrausgang {
         )
         .await;
 
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert!(inhalt["fehler"]
             .as_str()
             .unwrap_or_default()
@@ -911,9 +916,185 @@ mod ein_fahrausgang {
             Some(json!({ "wert": true })),
         )
         .await;
-        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(kode, StatusCode::CONFLICT);
         assert_eq!(andere.naechster_befehl(), None);
     }
+
+    /// Der fuenfte Weg, und der erste, den keine Einzelpruefung je abgedeckt
+    /// hat: nicht die Verknuepfung kommt auf den Antrieb, sondern der Antrieb
+    /// unter die Verknuepfung.
+    ///
+    /// Vorher liess sich das anlegen. Die Verknuepfung blieb als Leiche stehen,
+    /// der Taster tat lautlos nichts — und ein Backup dieser Anlage enthielt
+    /// genau die Konstellation, die der Import abweist.
+    #[tokio::test]
+    async fn entsteht_nicht_unter_einer_vorhandenen_verknuepfung() {
+        let aufbau = aufbauen();
+
+        for (kanal, name) in [
+            (AUSGANG, "rollladen.sued.auf"),
+            (ANDERER_AUSGANG, "rollladen.sued.ab"),
+            (EINGANG, "taster.flur"),
+        ] {
+            anfragen(
+                &aufbau.router(),
+                "PUT",
+                &format!("/api/kanaele/{kanal}/zuordnung"),
+                Some(json!({ "datenpunkt": name })),
+            )
+            .await;
+        }
+
+        // Solange es ein gewoehnlicher Ausgang ist, ist das in Ordnung.
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/verknuepfungen",
+            Some(json!({
+                "eingang": "taster.flur",
+                "ausgang": "rollladen.sued.ab",
+                "art": "taster",
+            })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CREATED);
+
+        // Jetzt soll aus demselben Ausgang eine Fahrtrichtung werden.
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Südfenster",
+                "art": "rollladen",
+                "datenpunkte": {
+                    "auf": "rollladen.sued.auf",
+                    "ab": "rollladen.sued.ab",
+                },
+            })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::CONFLICT);
+        let meldung = inhalt["fehler"].as_str().unwrap_or_default();
+        // Genannt wird, was im Weg steht — wie bei „Namen lösen".
+        assert!(meldung.contains("taster.flur"), "Meldung: {meldung}");
+        assert!(meldung.contains("Antrieb"), "Meldung: {meldung}");
+
+        // Und der Antrieb ist nicht entstanden: nichts halb Gebautes.
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        assert!(inhalt["geraete"].as_array().expect("Liste").is_empty());
+    }
+
+    /// Der siebte Weg — den niemand gesucht hat.
+    ///
+    /// `geraet_datenpunkt` verweist mit `ON DELETE CASCADE` auf `zuordnung`.
+    /// Einem Rollladenausgang den Namen zu loesen loeschte damit stillschweigend
+    /// eine Fahrtrichtung: das Geraet bliebe halb konfiguriert stehen, sein
+    /// Fahrpaar verschwaende, und der verbliebene Ausgang waere wieder ein
+    /// gewoehnlicher Schaltausgang.
+    ///
+    /// Fuer diesen Weg wurde keine Regel geschrieben. Er faellt auf, weil der
+    /// Trichter den **Zustand** abnimmt.
+    #[tokio::test]
+    async fn ueberlebt_das_loesen_seines_namens_nicht_stillschweigend() {
+        let aufbau = mit_rollladen().await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "DELETE",
+            &format!("/api/kanaele/{ANDERER_AUSGANG}/zuordnung"),
+            None,
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::CONFLICT);
+        let meldung = inhalt["fehler"].as_str().unwrap_or_default();
+        assert!(meldung.contains("Südfenster"), "Meldung: {meldung}");
+
+        // Der Name steht noch, das Gerät ist vollständig, und der Ausgang ist
+        // weiterhin ein Antrieb.
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/datenpunkte", None).await;
+        let antriebe: Vec<&str> = inhalt["datenpunkte"]
+            .as_array()
+            .expect("Liste")
+            .iter()
+            .filter(|punkt| punkt["antrieb"] == json!(true))
+            .filter_map(|punkt| punkt["id"].as_str())
+            .collect();
+        assert_eq!(antriebe, ["rollladen.sued.ab", "rollladen.sued.auf"]);
+    }
+
+    /// Die Oberflaeche muss geduldete Altlasten zeigen koennen — sonst liegt ein
+    /// Verstoss jahrelang herum und faellt erst auf, wenn ein Backup daran
+    /// scheitert.
+    #[tokio::test]
+    async fn eine_stimmige_anlage_meldet_keine_verstoesse() {
+        let aufbau = mit_rollladen().await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "GET",
+            "/api/konfiguration/stimmigkeit",
+            None,
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::OK);
+        assert_eq!(inhalt["stimmig"], json!(true));
+        assert!(inhalt["verstoesse"].as_array().expect("Liste").is_empty());
+    }
+}
+
+/// Dieselbe Kaskade, dieselbe Zusage — auch ohne Antrieb.
+///
+/// `zuordnung_loesen` wies bisher nur ab, wenn **Verknuepfungen** am Namen
+/// hingen. Ein Geraet hing genauso daran, nur ungeschuetzt: `geraet_datenpunkt`
+/// verweist mit `ON DELETE CASCADE` auf `zuordnung`. Das Licht waere danach ein
+/// Geraet ohne Datenpunkt gewesen — eine Kachel, die auf nichts zeigt.
+///
+/// Dass das jetzt auffaellt, hat niemand fuer Lichter geschrieben. Es faellt
+/// auf, weil der Trichter den Stand abnimmt und ein Geraet ohne die Rollen
+/// seiner Art keiner ist.
+#[tokio::test]
+async fn einen_namen_zu_loesen_wird_abgewiesen_solange_ein_geraet_daran_haengt() {
+    let aufbau = aufbauen();
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+    anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Deckenlicht",
+            "art": "licht",
+            "datenpunkte": { "schalten": "licht.kueche" },
+        })),
+    )
+    .await;
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "DELETE",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        None,
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    let meldung = inhalt["fehler"].as_str().unwrap_or_default();
+    assert!(meldung.contains("Deckenlicht"), "Meldung: {meldung}");
+
+    // Nichts wurde stillschweigend gelöscht.
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+    let geraete = inhalt["geraete"].as_array().expect("Liste");
+    assert_eq!(geraete.len(), 1);
+    assert_eq!(geraete[0]["verfuegbar"], json!(true));
 }
 
 /// Die Laufzeitbegrenzung ist konfigurierbar — und ein Wert, der einen Antrieb

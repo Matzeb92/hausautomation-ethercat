@@ -291,33 +291,85 @@ mit der ersten Umkonfiguration, gilt das ab dem ersten Takt.
 
 Eine Ablehnung im Zyklus ist eine Ablehnung, die niemand sieht: die Anlage
 nimmt den Befehl an, fuehrt ihn nicht aus, und der Bediener sucht den Fehler in
-der Verkabelung. `ha-api` weist deshalb **beim Anlegen** ab, was die
-Sicherheitsschicht spaeter ablehnen wuerde — eine Verknuepfung auf einen
-Fahrausgang, ein Licht auf einem Fahrausgang, einen Schaltbefehl aus der
-Kanalliste. Dieselbe Sorte Pruefung wie die auf Eingang und Ausgang, an
-derselben Stelle.
+der Verkabelung. Was die Sicherheitsschicht spaeter ablehnen wuerde, soll
+deshalb gar nicht erst entstehen.
 
-Beide Seiten fragen dabei **dieselbe** Auskunft — `Fahrpaare::gebunden` —, und
-die Bedien-Welt haelt genau die Paare, die sie dem Zyklus geschickt hat. Zwei
-getrennt gepflegte Listen waeren zwei Wahrheiten, von denen eine irgendwann
-falsch ist. Ein Rollladen bleibt damit bedienbar und spaeter auch
-verknuepfbar — **als Geraet**, ueber einen Fahrbefehl, nicht als einzelner
-Kanal.
+Der erste Anlauf dazu waren Einzelpruefungen an den Stellen, an denen es
+auffiel: die Verknuepfung auf einen Fahrausgang, das Licht auf einem
+Fahrausgang, der Schaltbefehl aus der Kanalliste, der Import einer Sicherung.
+Vier Tueren, vier Fundstellen — und zwei weitere, die noch offen standen: einen
+Antrieb auf einem schon verknuepften Ausgang anlegen, und einem Antriebsausgang
+den Namen loesen (`geraet_datenpunkt` haengt mit `ON DELETE CASCADE` an
+`zuordnung`, der Antrieb verlor dabei stillschweigend eine Richtung).
 
-Der vierte Weg ist der **Import einer Sicherung**, und er ist der
-wahrscheinlichste von allen: eine unveraenderte Sicherung aus einem aelteren
-Stand kann eine Verknuepfung auf einen Kanal enthalten, der damals ein
-gewoehnlicher Ausgang war und in derselben Datei inzwischen zu einem Antrieb
-gehoert. Ein Backup von vor drei Wochen einzuspielen ist beabsichtigt und
-dokumentiert — es stellte ohne diese Pruefung genau den Zustand her, den die
-drei anderen verhindern.
+Sieben Wege in denselben Zustand, jeder einzeln gefunden. Der achte waere auch
+vergessen worden.
 
-Gefragt wird dabei die **Sicherung selbst**, nicht der laufende Stand: der
-Import ersetzt die gesamte Konfiguration, also entscheiden allein die Geraete
-aus der Datei, was danach ein Fahrausgang ist. Gegen die gerade laufenden
-Antriebe zu pruefen wiese ein stimmiges Backup ab und liesse ein unstimmiges
-durch. Die **Regel** dahinter — welches Geraet ein Fahrpaar beschreibt — steht
-trotzdem nur einmal da (`fahrpaar_aus`); nur die Quelle ist eine andere.
+### Der Stimmigkeitstrichter
+
+Stattdessen prueft eine Regel den **Zustand**, der nach einem Schreibvorgang
+dasteht — nicht den Vorgang. `ha_konfiguration::Konfiguration::schreiben` ist
+der einzige schreibende Weg, und er laeuft immer gleich ab:
+
+```
+SAVEPOINT → Aenderung → Stand abnehmen → RELEASE | ROLLBACK
+```
+
+Damit gilt die Regel auch fuer den Schreibweg, den noch niemand geschrieben
+hat. Der Import ist kein Sonderweg mehr, sondern derselbe Weg wie jeder andere.
+
+Geprueft wird in `ha_api::stimmigkeit`: keine Verknuepfung auf einem
+Fahrausgang, kein Geraet auf dem Ausgang eines fremden Antriebs, kein Ausgang in
+zwei Antrieben, kein Geraet ohne die Rollen seiner Art. Die letzte Regel hat
+niemand fuer das Loesen eines Namens geschrieben — sie faengt es trotzdem, und
+das ist der ganze Punkt.
+
+**Warum die Regel oben liegt.** Sie muss Geraeteart und Rolle deuten;
+`ha-konfiguration` fuehrt beide als Text und kennt `ha-geraete` nach dem
+Abhaengigkeitsgraphen unten nicht. Sie kommt deshalb beim Oeffnen als
+**Pflichtangabe** herein — aus demselben Grund wie die Fahrpaare in der
+Ausstattung des Zyklus: was optional ist, wird vergessen.
+
+**Warum roher Sicherungspunkt statt `Transaction`.** Ein `Transaction` von
+rusqlite leiht die Verbindung aus, und dann liesse sich der Aenderungsschritt
+nicht mehr aufrufen. Als reines SQL haelt niemand eine Ausleihe, und jeder
+vorhandene Methodenrumpf bleibt unveraendert: `self.verbindung.execute(...)`
+nimmt am offenen Sicherungspunkt teil, ohne davon zu wissen.
+
+**Warum nur neue Verstoesse abgewiesen werden.** Ein Stand aus einem aelteren
+Programmstand kann bereits einen Verstoss enthalten. Wiese der Trichter ihn hart
+ab, schluege jeder weitere Schreibvorgang fehl — der Nutzer benennt einen Raum
+um und bekommt eine Meldung ueber eine Verknuepfung, mit der er nichts zu tun
+hat. Er kaeme aus seiner Konfiguration nicht mehr heraus, auch nicht, um die
+Altlast aufzuraeumen. Verglichen wird ueber `Verstoss::kennung` aus den
+beteiligten Zeilennummern, **nie** ueber den Meldungstext: sonst gaelte eine
+Altlast nach einer Umbenennung als neu.
+
+Geduldete Verstoesse stehen unter `GET /api/konfiguration/stimmigkeit`. Einer,
+den niemand sieht, liegt jahrelang herum und faellt erst auf, wenn ein Backup
+daran scheitert.
+
+**Was ausserhalb bleibt.** Der Schaltbefehl auf einen Fahrausgang, geprueft in
+`rest::befehl_senden`. Ein Befehl schreibt nichts in die Konfiguration; er
+stellt keinen Zustand her, den man abnehmen koennte. Was der Trichter prueft,
+ist der Bestand — was dort geprueft wird, ist ein Vorgang.
+
+Nach aussen ist das trotzdem **dieselbe Sorte Antwort**: der Antrag ist
+wohlgeformt, und was ihm entgegensteht, ist die Konfiguration. Beides
+beantwortet die API mit **409**, der Trichter ueber
+`KonfigFehler::StandUnstimmig` und der Befehlsweg ueber
+`rest::Fehler::Entgegenstehend`. Fuer die Oberflaeche ist „geht wegen deiner
+Konfiguration nicht" eine Lage und nicht zwei; sie darf nicht mal 400 und mal
+409 sein. Dass der Kode am Typ haengt und nicht an der Aufmerksamkeit des
+naechsten Aufrufers, ist Absicht.
+
+400 bleibt dem vorbehalten, was am **Antrag** selbst nicht stimmt: eine
+unbekannte Geraeteart, eine Rolle, die es nicht gibt, eine Laufzeit von null.
+
+Ein Rollladen bleibt bedienbar und spaeter auch verknuepfbar — **als Geraet**,
+ueber einen Fahrbefehl, nicht als einzelner Kanal. Welches Geraet ein Fahrpaar
+beschreibt, steht dabei nur einmal da (`fahrpaar_aus`): der laufende Stand und
+die Stimmigkeitsregel fragen dieselbe Funktion.
 
 Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand

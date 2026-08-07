@@ -1,0 +1,217 @@
+//! Ob ein Konfigurationsstand stimmig ist.
+//!
+//! # Warum eine Regel und nicht sieben Pruefungen
+//!
+//! Es gab sieben Wege in denselben verbotenen Zustand — ein Fahrausgang, der
+//! wie ein Schaltausgang benutzt wird: die Verknuepfung, der Schaltbefehl aus
+//! der Kanalliste, das Licht auf dem Fahrausgang, der Import einer Sicherung,
+//! das Anlegen eines Antriebs auf einem schon verknuepften Ausgang, das Loesen
+//! eines Namens, an dem ein Antrieb haengt. Jeder wurde einzeln gefunden und
+//! einzeln geschlossen, und der achte waere auch vergessen worden.
+//!
+//! Hier steht die Regel deshalb **einmal**, und sie prueft nicht den Vorgang,
+//! sondern den Zustand, der danach dasteht. `ha_konfiguration::Konfiguration`
+//! laesst jeden Schreibweg hindurchlaufen, bevor die Transaktion steht — auch
+//! den, den noch niemand geschrieben hat.
+//!
+//! # Warum sie hier liegt und nicht bei der Konfiguration
+//!
+//! Sie muss Geraeteart und Rolle **deuten**. `ha-konfiguration` fuehrt beide
+//! nur als Text und kennt `ha-geraete` nach dem Abhaengigkeitsgraphen in
+//! `docs/architektur.md` nicht. `ha-api` ist die Stelle, an der beide
+//! zusammenkommen — dieselbe wie bei `fahrpaare_aufbauen` und
+//! `rest::geraet_pruefen`.
+
+use std::collections::BTreeMap;
+
+use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle};
+use ha_kern::datenpunkt::DatenpunktId;
+use ha_konfiguration::{Stand, StandGeraet, Verstoss};
+
+use crate::fahrpaar_aus;
+
+/// Nimmt einen Konfigurationsstand ab.
+///
+/// Leer heisst stimmig. Nicht leer heisst nicht zwingend „abgewiesen": ein
+/// Verstoss, der schon vorher dastand, wird geduldet, damit eine Altlast sich
+/// noch aufraeumen laesst. Das entscheidet
+/// [`Konfiguration::schreiben`](ha_konfiguration::Konfiguration), nicht diese
+/// Funktion — sie sagt nur, was sie sieht.
+pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
+    let mut verstoesse = Vec::new();
+    let antriebe = antriebe_sammeln(stand, &mut verstoesse);
+
+    rollen_pruefen(stand, &mut verstoesse);
+    geraete_gegen_antriebe(stand, &antriebe, &mut verstoesse);
+    verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
+
+    verstoesse
+}
+
+/// Welcher Ausgang zu welchem Antrieb gehoert.
+///
+/// Der Schluessel ist die **Zeilennummer** der Zuordnung, nicht der Name: eine
+/// Umbenennung darf keine Kennung wechseln, sonst gaelte eine geduldete Altlast
+/// hinterher als neuer Verstoss.
+fn antriebe_sammeln<'a>(
+    stand: &'a Stand,
+    verstoesse: &mut Vec<Verstoss>,
+) -> BTreeMap<i64, &'a StandGeraet> {
+    let mut antriebe: BTreeMap<i64, &StandGeraet> = BTreeMap::new();
+
+    for geraet in &stand.geraete {
+        if fahrpaar_von(geraet).is_none() {
+            continue;
+        }
+        for rolle in [Rolle::Auf, Rolle::Ab] {
+            let Some(punkt) = geraet.rollen.get(rolle.als_text()) else {
+                continue;
+            };
+            // Ein Ausgang in zwei Antrieben haette zwei Sollzustaende. Beim
+            // Bauen der Fahrpaare faellt das zweite Paar weg, und **beide**
+            // Antriebe stehen dann still — die Verriegelung waere eine Frage
+            // der Reihenfolge, und das darf sie nie sein.
+            if let Some(erster) = antriebe.get(&punkt.zuordnung_id) {
+                if erster.id != geraet.id {
+                    verstoesse.push(Verstoss {
+                        kennung: format!(
+                            "antrieb-doppelt:{}:{}:{}",
+                            punkt.zuordnung_id, erster.id, geraet.id
+                        ),
+                        meldung: format!(
+                            "{} wird von „{}“ und „{}“ zugleich beansprucht; ein Ausgang gehört \
+                             zu höchstens einem Antrieb",
+                            punkt.name, erster.name, geraet.name
+                        ),
+                    });
+                }
+                continue;
+            }
+            antriebe.insert(punkt.zuordnung_id, geraet);
+        }
+    }
+
+    antriebe
+}
+
+/// Kein Geraet darf den Ausgang eines **fremden** Antriebs belegen.
+///
+/// Die eigenen beiden Richtungen sind erlaubt — sie *sind* das Paar.
+/// Unterschieden wird ueber die Nummer des Geraets, nicht ueber den Namen: zwei
+/// Geraete duerfen gleich heissen.
+fn geraete_gegen_antriebe(
+    stand: &Stand,
+    antriebe: &BTreeMap<i64, &StandGeraet>,
+    verstoesse: &mut Vec<Verstoss>,
+) {
+    for geraet in &stand.geraete {
+        for (rolle, punkt) in &geraet.rollen {
+            let Some(antrieb) = antriebe.get(&punkt.zuordnung_id) else {
+                continue;
+            };
+            if antrieb.id == geraet.id {
+                continue;
+            }
+            verstoesse.push(Verstoss {
+                kennung: format!("geraet-auf-antrieb:{}:{rolle}:{}", geraet.id, antrieb.id),
+                meldung: format!(
+                    "„{}“ benutzt {} als {rolle}, aber der Ausgang gehört zum Antrieb „{}“ — \
+                     ein Fahrausgang wird gefahren, nicht geschaltet",
+                    geraet.name, punkt.name, antrieb.name
+                ),
+            });
+        }
+    }
+}
+
+/// Keine Verknuepfung darf auf einem Fahrausgang liegen.
+///
+/// Weder mit dem Ausgang noch mit dem Eingang: die Sicherheitsschicht wiese den
+/// entstehenden Schaltbefehl ab, und der Wandschalter taete lautlos nichts.
+fn verknuepfungen_gegen_antriebe(
+    stand: &Stand,
+    antriebe: &BTreeMap<i64, &StandGeraet>,
+    verstoesse: &mut Vec<Verstoss>,
+) {
+    for verknuepfung in &stand.verknuepfungen {
+        for seite in [&verknuepfung.eingang, &verknuepfung.ausgang] {
+            let Some(antrieb) = antriebe.get(&seite.zuordnung_id) else {
+                continue;
+            };
+            verstoesse.push(Verstoss {
+                kennung: format!(
+                    "verknuepfung-auf-antrieb:{}:{}",
+                    verknuepfung.id, antrieb.id
+                ),
+                meldung: format!(
+                    "die Verknüpfung {} → {} liegt auf {}, einem Ausgang des Antriebs „{}“ — \
+                     ein Fahrausgang wird gefahren, nicht geschaltet",
+                    verknuepfung.eingang.name, verknuepfung.ausgang.name, seite.name, antrieb.name
+                ),
+            });
+        }
+    }
+}
+
+/// Jedes Geraet muss die Rollen seiner Art besetzen — alle, keine fremde.
+///
+/// # Warum das hier steht und nicht nur beim Anlegen
+///
+/// Beim Anlegen wird es laengst geprueft. Kaputtgehen kann es trotzdem
+/// **danach**: `geraet_datenpunkt` verweist mit `ON DELETE CASCADE` auf
+/// `zuordnung`, und wer einem Rollladenausgang den Namen loest, loescht damit
+/// stillschweigend eine Richtung. Das Geraet bliebe halb konfiguriert stehen,
+/// sein Fahrpaar verschwaende — und der verbliebene Ausgang waere wieder ein
+/// gewoehnlicher Schaltausgang.
+///
+/// Diese Regel hat niemand fuer jenen Weg geschrieben. Sie faengt ihn, weil sie
+/// den Zustand prueft und nicht den Vorgang.
+fn rollen_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+    for geraet in &stand.geraete {
+        // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
+        // statt geraten — sie kann nur aus einer neueren Konfiguration stammen.
+        let Ok(art) = Geraeteart::aus_text(&geraet.art) else {
+            continue;
+        };
+        let mut datenpunkte = BTreeMap::new();
+        for (rolle, punkt) in &geraet.rollen {
+            let Ok(rolle) = Rolle::aus_text(rolle) else {
+                continue;
+            };
+            datenpunkte.insert(rolle, DatenpunktId::neu(punkt.name.as_str()));
+        }
+
+        let pruefling = Geraet {
+            id: geraet.id,
+            name: geraet.name.clone(),
+            art,
+            raum: None,
+            reihenfolge: 0,
+            datenpunkte,
+        };
+        let (kennung, meldung) = match pruefling.rollen_pruefen() {
+            Ok(()) => continue,
+            Err(Geraetefehler::RolleFehlt(rolle)) => (
+                format!("rolle-fehlt:{}:{rolle}", geraet.id),
+                format!(
+                    "„{}“ fehlt der Datenpunkt für {rolle} — ohne ihn ist es kein vollständiges \
+                     Gerät seiner Art",
+                    geraet.name
+                ),
+            ),
+            Err(fehler) => (
+                format!("rolle-unpassend:{}", geraet.id),
+                format!("„{}“: {fehler}", geraet.name),
+            ),
+        };
+        verstoesse.push(Verstoss { kennung, meldung });
+    }
+}
+
+/// Ob dieses Geraet einen Antrieb beschreibt — dieselbe Regel, aus der auch der
+/// laufende Stand entsteht.
+fn fahrpaar_von(geraet: &StandGeraet) -> Option<ha_kern::fahrpaar::Fahrpaar> {
+    fahrpaar_aus(&geraet.art, &geraet.rollen, geraet.laufzeit_ms, |punkt| {
+        punkt.name.as_str()
+    })
+}

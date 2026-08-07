@@ -5,6 +5,8 @@
 //! zwischen Konfiguration und Bus haelt die Anlage nicht an und loescht nichts**.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
@@ -37,7 +39,8 @@ fn bestueckung() -> Vec<Kanalfund> {
 }
 
 fn frisch_gescannt() -> (Konfiguration, i64) {
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
     let bus_id = konfiguration
         .bus_sichern("mock", "Schaltschrank", "mock", None)
         .expect("Bus anlegen");
@@ -53,7 +56,8 @@ fn quelle() -> QuellenId {
 
 #[test]
 fn eine_frische_datenbank_ist_auf_der_aktuellen_schemaversion() {
-    let konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
     assert_eq!(
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
@@ -244,7 +248,8 @@ fn gedrehte_richtung_nimmt_den_datenpunkt_aus_dem_betrieb() {
 
 #[test]
 fn raeume_lassen_sich_anlegen_und_sortieren() {
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank");
 
     let kueche = konfiguration.raum_anlegen("Kueche").expect("Raum");
     let flur = konfiguration.raum_anlegen("Flur").expect("Raum");
@@ -435,7 +440,8 @@ fn der_letzte_scan_kommt_unveraendert_zurueck() {
 /// kein Fehler, sondern der Zustand einer frisch eingerichteten Anlage.
 #[test]
 fn ein_bus_ohne_scan_erinnert_sich_an_nichts() {
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
     let bus_id = konfiguration
         .bus_sichern("mock", "Schaltschrank", "mock", None)
         .expect("Bus anlegen");
@@ -665,7 +671,8 @@ fn verknuepfungen_ueberstehen_export_und_import() {
     let sicherung = konfiguration.exportieren().expect("exportieren");
     assert_eq!(sicherung.verknuepfungen.len(), 2);
 
-    let mut andere = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
     andere.importieren(&sicherung).expect("einspielen");
 
     let zeilen = andere.verknuepfungen().expect("lesen");
@@ -691,7 +698,8 @@ fn eine_sicherung_mit_falscher_richtung_wird_abgewiesen() {
             art: String::from("taster"),
         });
 
-    let mut andere = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
     let fehler = andere
         .importieren(&sicherung)
         .expect_err("ein Ausgang ist kein Taster");
@@ -784,7 +792,8 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .expect("ändern"));
 
     let sicherung = konfiguration.exportieren().expect("exportieren");
-    let mut andere = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
     andere.importieren(&sicherung).expect("einspielen");
 
     let geraet = andere
@@ -795,4 +804,154 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .expect("der Rollladen ist mitgekommen");
     assert_eq!(geraet.laufzeit_ms, 28_000);
     assert_eq!(geraet.rollen.len(), 2);
+}
+
+// ----- Der Stimmigkeitstrichter --------------------------------------------
+
+/// Eine Pruefung, die sich zur Laufzeit scharf schalten laesst.
+///
+/// Damit laesst sich nachstellen, was in der Wirklichkeit ein aelterer
+/// Programmstand tut: er legt einen Stand an, den die heutige Regel beanstandet.
+/// Ueber den Trichter selbst geht das nicht mehr — genau das ist ja sein Zweck.
+///
+/// Die **Meldung** traegt absichtlich eine Zahl, die sich mit jeder Aenderung
+/// bewegt; die **Kennung** bleibt fest. Wuerde ueber den Text verglichen, gaelte
+/// dieselbe Altlast nach einer harmlosen Aenderung als neuer Verstoss.
+fn schaltbare_pruefung() -> (ha_konfiguration::Stimmigkeitspruefung, Arc<AtomicBool>) {
+    let scharf = Arc::new(AtomicBool::new(false));
+    let mitleser = Arc::clone(&scharf);
+    let pruefung: ha_konfiguration::Stimmigkeitspruefung = Box::new(move |stand| {
+        if !mitleser.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        stand
+            .geraete
+            .iter()
+            .filter(|geraet| geraet.name.starts_with('!'))
+            .map(|geraet| ha_konfiguration::Verstoss {
+                kennung: format!("beanstandet:{}", geraet.id),
+                meldung: format!(
+                    "„{}“ ist beanstandet (gerade {} Geräte)",
+                    geraet.name,
+                    stand.geraete.len()
+                ),
+            })
+            .collect()
+    });
+    (pruefung, scharf)
+}
+
+fn mit_pruefung(pruefung: ha_konfiguration::Stimmigkeitspruefung) -> Konfiguration {
+    let mut konfiguration = Konfiguration::im_speicher(pruefung).expect("Datenbank im Speicher");
+    let bus = konfiguration
+        .bus_sichern("mock", "Mock", "mock", None)
+        .expect("Bus");
+    konfiguration
+        .scan_sichern(bus, &bestueckung(), JETZT)
+        .expect("Scan");
+    konfiguration
+}
+
+/// Ein Schreibvorgang, der einen Verstoss hinzufuegt, wird abgewiesen — und
+/// nimmt dabei alles zurueck, was er schon geschrieben hatte.
+#[test]
+fn ein_neuer_verstoss_wird_abgewiesen_und_zurueckgenommen() {
+    let (pruefung, scharf) = schaltbare_pruefung();
+    let mut konfiguration = mit_pruefung(pruefung);
+    scharf.store(true, Ordering::Relaxed);
+
+    let fehler = konfiguration
+        .geraet_anlegen("!schlecht", "licht", None, &BTreeMap::new())
+        .expect_err("der Stand wäre unstimmig");
+    match fehler {
+        KonfigFehler::StandUnstimmig(verstoesse) => {
+            assert_eq!(verstoesse.len(), 1);
+            assert!(verstoesse[0].meldung.contains("!schlecht"));
+        }
+        sonst => panic!("unerwarteter Fehler: {sonst:?}"),
+    }
+
+    // Zurueckgenommen heisst zurueckgenommen: die Zeile ist nicht da.
+    assert!(konfiguration.geraete().expect("lesen").is_empty());
+}
+
+/// Eine Altlast blockiert nicht jede weitere Aenderung.
+///
+/// Ohne diese Duldung kaeme ein Nutzer aus einer einmal unstimmigen
+/// Konfiguration nicht mehr heraus — auch nicht, um sie aufzuraeumen.
+#[test]
+fn eine_altlast_wird_geduldet_und_laesst_sich_aufraeumen() {
+    let (pruefung, scharf) = schaltbare_pruefung();
+    let mut konfiguration = mit_pruefung(pruefung);
+
+    // So, wie ein älterer Programmstand sie hinterlassen hätte.
+    let altlast = konfiguration
+        .geraet_anlegen("!alt", "licht", None, &BTreeMap::new())
+        .expect("anlegen, solange niemand hinsieht");
+    scharf.store(true, Ordering::Relaxed);
+
+    assert_eq!(konfiguration.verstoesse().expect("prüfen").len(), 1);
+
+    // Etwas völlig anderes zu ändern bleibt möglich.
+    konfiguration.raum_anlegen("Küche").expect("Raum anlegen");
+
+    // Und die Altlast selbst lässt sich beseitigen.
+    assert!(konfiguration.geraet_loeschen(altlast).expect("löschen"));
+    assert!(konfiguration.verstoesse().expect("prüfen").is_empty());
+}
+
+/// Verglichen wird die Kennung, nie der Meldungstext.
+///
+/// Der Text der Altlast aendert sich hier durch die neue Zeile — die Kennung
+/// nicht. Wuerde ueber den Text verglichen, gaelte dieselbe Altlast als neuer
+/// Verstoss und blockierte genau die Aenderung, die man braucht.
+#[test]
+fn eine_altlast_bleibt_dieselbe_auch_wenn_ihre_meldung_sich_aendert() {
+    let (pruefung, scharf) = schaltbare_pruefung();
+    let mut konfiguration = mit_pruefung(pruefung);
+
+    konfiguration
+        .geraet_anlegen("!alt", "licht", None, &BTreeMap::new())
+        .expect("anlegen");
+    scharf.store(true, Ordering::Relaxed);
+    let vorher = konfiguration.verstoesse().expect("prüfen");
+
+    // Ein zweites, unbeanstandetes Gerät — es verschiebt die Zahl in der
+    // Meldung der Altlast.
+    konfiguration
+        .geraet_anlegen("Deckenlicht", "licht", None, &BTreeMap::new())
+        .expect("ein unbeanstandetes Gerät bleibt möglich");
+
+    let nachher = konfiguration.verstoesse().expect("prüfen");
+    assert_ne!(
+        vorher[0].meldung, nachher[0].meldung,
+        "die Meldung sollte sich für diesen Test bewegen"
+    );
+    assert_eq!(
+        vorher[0].kennung, nachher[0].kennung,
+        "die Kennung darf sich nicht bewegen"
+    );
+}
+
+/// Ein zweiter Verstoss neben einer geduldeten Altlast wird trotzdem abgewiesen.
+#[test]
+fn neben_einer_altlast_faellt_ein_neuer_verstoss_trotzdem_auf() {
+    let (pruefung, scharf) = schaltbare_pruefung();
+    let mut konfiguration = mit_pruefung(pruefung);
+
+    konfiguration
+        .geraet_anlegen("!alt", "licht", None, &BTreeMap::new())
+        .expect("anlegen");
+    scharf.store(true, Ordering::Relaxed);
+
+    let fehler = konfiguration
+        .geraet_anlegen("!neu", "licht", None, &BTreeMap::new())
+        .expect_err("der zweite Verstoß ist neu");
+    match fehler {
+        KonfigFehler::StandUnstimmig(verstoesse) => {
+            assert_eq!(verstoesse.len(), 1, "nur der neue, nicht die Altlast");
+            assert!(verstoesse[0].meldung.contains("!neu"));
+        }
+        sonst => panic!("unerwarteter Fehler: {sonst:?}"),
+    }
 }

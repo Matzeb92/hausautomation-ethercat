@@ -22,6 +22,7 @@
 
 mod oberflaeche;
 mod rest;
+pub mod stimmigkeit;
 mod ws;
 
 /// Der Router mit allen Endpunkten.
@@ -248,7 +249,9 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
     let paare = konfiguration
         .geraete()?
         .iter()
-        .filter_map(|zeile| fahrpaar_aus(&zeile.art, &zeile.rollen, zeile.laufzeit_ms))
+        .filter_map(|zeile| {
+            fahrpaar_aus(&zeile.art, &zeile.rollen, zeile.laufzeit_ms, String::as_str)
+        })
         .collect();
 
     Ok(Fahrpaare::neu(paare))
@@ -266,13 +269,15 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
 /// Backup durch, das die andere im Betrieb nicht ausfuehrt.
 ///
 /// Absichtlich ueber die **Textfelder** statt ueber einen gemeinsamen Typ:
-/// `GeraetZeile` und `GeraetSicherung` sind zwei Sichten auf dieselben drei
+/// `GeraetZeile` und `StandGeraet` sind zwei Sichten auf dieselben drei
 /// Angaben, und einen dritten Typ dazwischen zu erfinden waere mehr Bau als
-/// Nutzen.
-pub(crate) fn fahrpaar_aus(
+/// Nutzen. Wie man aus einem Rolleneintrag den Namen bekommt, sagt `name` —
+/// die eine Stelle, an der sich die beiden Sichten unterscheiden.
+pub(crate) fn fahrpaar_aus<W>(
     art: &str,
-    rollen: &std::collections::BTreeMap<String, String>,
+    rollen: &std::collections::BTreeMap<String, W>,
     laufzeit_ms: i64,
+    name: impl Fn(&W) -> &str,
 ) -> Option<Fahrpaar> {
     // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen statt
     // geraten — sie kann nur aus einer neueren Konfiguration stammen.
@@ -287,8 +292,8 @@ pub(crate) fn fahrpaar_aus(
     let ab = rollen.get(Rolle::Ab.als_text())?;
 
     Some(Fahrpaar {
-        auf: DatenpunktId::neu(auf.as_str()),
-        ab: DatenpunktId::neu(ab.as_str()),
+        auf: DatenpunktId::neu(name(auf)),
+        ab: DatenpunktId::neu(name(ab)),
         // Ein unsinniger Wert kann hier nicht mehr ankommen — `geraet_aendern`
         // weist ihn ab —, und faende sich doch einer in der Datenbank, hiesse
         // `0` schlicht: dieser Antrieb faehrt nicht.

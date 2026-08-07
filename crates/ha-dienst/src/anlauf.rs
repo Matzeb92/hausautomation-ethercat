@@ -38,8 +38,8 @@
 //! Neustart kommt.
 
 use ha_kern::datenpunkt::QuellenId;
-use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::fahrpaar::Fahrpaare;
+use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::zuordnung::Zuordnung;
 use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
@@ -157,7 +157,9 @@ mod tests {
         let kennung = quelle.kennung();
         let funde = quelle.scannen().expect("der Mock scannt");
 
-        let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+        let mut konfiguration =
+            Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+                .expect("Datenbank im Speicher");
         let bus_id = konfiguration
             .bus_sichern("mock", "Hausbus", "mock", None)
             .expect("Bus anlegen");

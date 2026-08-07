@@ -62,6 +62,7 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
             "/api/konfiguration",
             get(konfiguration_holen).put(konfiguration_einspielen),
         )
+        .route("/api/konfiguration/stimmigkeit", get(stimmigkeit))
         .route("/api/gesundheit", get(gesundheit))
         .route("/ws", get(ws::verbinden))
         .with_state(bedienwelt)
@@ -591,15 +592,6 @@ async fn geraet_anlegen(
     State(welt): State<Arc<Bedienwelt>>,
     Json(wunsch): Json<GeraetWunsch>,
 ) -> Result<(StatusCode, Json<Value>), Fehler> {
-    // Ein Kanal, der schon zu einem Antrieb gehoert, ist vergeben. Ohne diese
-    // Pruefung liesse sich auf einem Fahrausgang ein Licht anlegen — mit einer
-    // Kachel, die beim Antippen nichts tut, weil die Sicherheitsschicht den
-    // Schaltbefehl abweist. Der eigene Rollladen faellt nicht darunter: seine
-    // Datenpunkte werden erst durch dieses Anlegen gebunden.
-    for datenpunkt in wunsch.datenpunkte.values() {
-        kein_fahrausgang(&welt, datenpunkt)?;
-    }
-
     let mut konfiguration = sperren(&welt.konfiguration);
     geraet_pruefen(&konfiguration, &wunsch.art, &wunsch.datenpunkte)?;
 
@@ -811,7 +803,7 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
     match eintrag.richtung {
         Leserichtung::Ausgang => {}
         Leserichtung::Eingang => {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Entgegenstehend(format!(
                 "{id} ist ein Eingang; auf einen Eingang lässt sich nicht schreiben"
             )))
         }
@@ -823,11 +815,17 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
     //
     // Der `match` ueber den Befehl ist Absicht: ein neuer Befehlstyp muss hier
     // dieselbe Entscheidung treffen wie in `ha-sicherheit`.
+    //
+    // **Die eine Pruefung, die der Stimmigkeitstrichter nicht abdeckt**, und
+    // zwar aus einem strukturellen Grund: ein Befehl schreibt nichts in die
+    // Konfiguration. Er stellt keinen Zustand her, den man abnehmen koennte —
+    // er wird abgesetzt oder nicht. Was der Trichter prueft, ist der Bestand;
+    // was hier geprueft wird, ist ein Vorgang.
     match &befehl {
         ha_kern::befehl::Befehl::Schalten { datenpunkt, .. }
         | ha_kern::befehl::Befehl::Umschalten { datenpunkt } => {
             if welt.fahrpaare().gebunden(datenpunkt) {
-                return Err(Fehler::Ungueltig(format!(
+                return Err(Fehler::Entgegenstehend(format!(
                     "{datenpunkt} gehört zu einem Antrieb; \
                      ein Fahrausgang wird gefahren, nicht geschaltet"
                 )));
@@ -870,32 +868,6 @@ struct VerknuepfungWunsch {
     art: String,
 }
 
-/// Weist einen Datenpunkt ab, der zu einem Antrieb gehoert.
-///
-/// # Warum das schon beim Anlegen greift
-///
-/// Eine Verknuepfung auf einen Fahrausgang liesse sich anlegen, die
-/// Konfiguration naehme sie an — und zur Laufzeit wiese die Sicherheitsschicht
-/// jeden daraus entstehenden Schaltbefehl ab. Der Wandschalter taete dann
-/// lautlos nichts, und der Nutzer suchte den Fehler in der Verkabelung.
-///
-/// Dieselbe Sorte Pruefung wie die auf Eingang und Ausgang, an derselben
-/// Stelle: was die Anlage im Betrieb nicht ausfuehren wird, entsteht gar nicht
-/// erst. Ein Rollladen bleibt damit verknuepfbar — spaeter, **als Geraet**, mit
-/// einem Fahrbefehl. Nicht als einzelner Kanal.
-///
-/// Die Auskunft kommt aus denselben [`Fahrpaare`](ha_kern::fahrpaar::Fahrpaare),
-/// die auch der Zyklus hat. Beide koennen deshalb nicht auseinanderlaufen.
-fn kein_fahrausgang(welt: &Bedienwelt, datenpunkt: &str) -> Result<(), Fehler> {
-    if welt.fahrpaare().gebunden(&DatenpunktId::neu(datenpunkt)) {
-        return Err(Fehler::Ungueltig(format!(
-            "{datenpunkt} gehört zu einem Antrieb; \
-             ein Fahrausgang wird gefahren, nicht geschaltet"
-        )));
-    }
-    Ok(())
-}
-
 /// Legt eine Verknuepfung an: dieser Eingang schaltet diesen Ausgang.
 ///
 /// Danach geht der neue Stand sofort an den Zyklus — ab dem naechsten Takt
@@ -904,9 +876,6 @@ async fn verknuepfung_anlegen(
     State(welt): State<Arc<Bedienwelt>>,
     Json(wunsch): Json<VerknuepfungWunsch>,
 ) -> Result<(StatusCode, Json<Value>), Fehler> {
-    kein_fahrausgang(&welt, &wunsch.eingang)?;
-    kein_fahrausgang(&welt, &wunsch.ausgang)?;
-
     let id = sperren(&welt.konfiguration).verknuepfung_anlegen(
         &wunsch.eingang,
         &wunsch.ausgang,
@@ -1034,87 +1003,28 @@ async fn konfiguration_holen(
     Ok(Json(sperren(&welt.konfiguration).exportieren()?))
 }
 
-/// Weist eine Sicherung ab, in der ein Fahrausgang wie ein Schaltausgang benutzt
-/// wird.
+/// Was am gespeicherten Stand gerade nicht stimmt.
 ///
-/// # Warum der Import dieselbe Tuer braucht wie das Anlegen
+/// Im Regelfall eine leere Liste. Nicht leer heisst: eine **Altlast** wird
+/// geduldet — abgewiesen wird nur, was neu hinzukommt, sonst kaeme der Nutzer
+/// aus einer einmal unstimmigen Konfiguration nicht mehr heraus.
 ///
-/// Drei Wege weist `ha-api` beim Anlegen ab — Verknuepfung, Schaltbefehl,
-/// Geraet (siehe [`kein_fahrausgang`]). Der Import ist der vierte, und er ist
-/// der **wahrscheinlichste**: eine unveraenderte Sicherung aus einem aelteren
-/// Stand kann eine Verknuepfung auf einen Kanal enthalten, der damals ein
-/// gewoehnlicher Ausgang war und in derselben Datei inzwischen zu einem Antrieb
-/// gehoert. Ein Backup von vor drei Wochen einzuspielen ist beabsichtigt und
-/// dokumentiert — und stellte ohne diese Pruefung genau den Zustand her, den
-/// die anderen drei verhindern.
-///
-/// # Warum gegen die Sicherung gefragt wird und nicht gegen den laufenden Stand
-///
-/// Der Import ersetzt die **gesamte** Konfiguration. Was danach ein Fahrausgang
-/// ist, entscheiden allein die Geraete aus der Datei; die Antriebe, die gerade
-/// laufen, sind eine Sekunde spaeter fort. Gegen `Bedienwelt::fahrpaare` zu
-/// pruefen wiese ein stimmiges Backup ab und liesse ein unstimmiges durch —
-/// beides falsch herum.
-///
-/// Die Regel selbst kommt aus [`crate::fahrpaar_aus`], derselben, aus der auch
-/// der laufende Stand entsteht.
-fn sicherung_ohne_fahrausgaenge(sicherung: &Sicherung) -> Result<(), Fehler> {
-    // Welcher Datenpunkt gehoert zu welchem Antrieb — die Nummer statt des
-    // Namens, weil zwei Geraete denselben Namen tragen koennen.
-    let mut antriebe: BTreeMap<DatenpunktId, usize> = BTreeMap::new();
-    for (nummer, geraet) in sicherung.geraete.iter().enumerate() {
-        let Some(paar) = crate::fahrpaar_aus(&geraet.art, &geraet.rollen, geraet.laufzeit_ms)
-        else {
-            continue;
-        };
-        for seite in [paar.auf, paar.ab] {
-            // Ein Ausgang in zwei Antrieben haette zwei Sollzustaende. Beim
-            // Bauen der `Fahrpaare` faellt das zweite Paar weg und der Antrieb
-            // stuende still — eingespielt wird so eine Datei gar nicht erst.
-            if let Some(erster) = antriebe.insert(seite.clone(), nummer) {
-                return Err(Fehler::Ungueltig(format!(
-                    "die Sicherung gibt {seite} sowohl an Gerät {:?} als auch an Gerät {:?}; \
-                     ein Ausgang gehört zu höchstens einem Antrieb",
-                    sicherung.geraete[erster].name, geraet.name
-                )));
-            }
-        }
-    }
-
-    let besitzer = |datenpunkt: &str| {
-        antriebe
-            .get(&DatenpunktId::neu(datenpunkt))
-            .map(|nummer| sicherung.geraete[*nummer].name.as_str())
-    };
-
-    for (nummer, geraet) in sicherung.geraete.iter().enumerate() {
-        for datenpunkt in geraet.rollen.values() {
-            // Die eigenen beiden Richtungen sind erlaubt — sie *sind* das Paar.
-            match antriebe.get(&DatenpunktId::neu(datenpunkt)) {
-                Some(eigner) if *eigner != nummer => {
-                    return Err(Fehler::Ungueltig(format!(
-                        "Gerät {:?} nennt {datenpunkt}, der in dieser Sicherung zum Antrieb {:?} \
-                         gehört; ein Fahrausgang wird gefahren, nicht geschaltet",
-                        geraet.name, sicherung.geraete[*eigner].name
-                    )));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    for verknuepfung in &sicherung.verknuepfungen {
-        for seite in [&verknuepfung.eingang, &verknuepfung.ausgang] {
-            if let Some(antrieb) = besitzer(seite) {
-                return Err(Fehler::Ungueltig(format!(
-                    "eine Verknüpfung nennt {seite}, der in dieser Sicherung zum Antrieb \
-                     {antrieb:?} gehört; ein Fahrausgang wird gefahren, nicht geschaltet"
-                )));
-            }
-        }
-    }
-
-    Ok(())
+/// Herausgereicht wird sie, damit die Oberflaeche sie zeigen kann. Ein
+/// geduldeter Verstoss, den niemand sieht, liegt jahrelang herum und faellt
+/// erst auf, wenn ein Backup daran scheitert — und dann im ungeeignetsten
+/// Moment, naemlich beim Wiederherstellen.
+async fn stimmigkeit(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let verstoesse = sperren(&welt.konfiguration).verstoesse()?;
+    Ok(Json(json!({
+        "stimmig": verstoesse.is_empty(),
+        "verstoesse": verstoesse
+            .iter()
+            .map(|verstoss| json!({
+                "kennung": verstoss.kennung,
+                "meldung": verstoss.meldung,
+            }))
+            .collect::<Vec<_>>(),
+    })))
 }
 
 async fn konfiguration_einspielen(
@@ -1140,8 +1050,12 @@ async fn konfiguration_einspielen(
         }
         .rollen_pruefen()?;
     }
-    sicherung_ohne_fahrausgaenge(&sicherung)?;
 
+    // Ob die Sicherung einen Fahrausgang wie einen Schaltausgang benutzt, wird
+    // hier **nicht** mehr geprueft: `importieren` laeuft durch denselben
+    // Trichter wie jeder andere Schreibweg und nimmt den Stand ab, der danach
+    // dasteht. Der Import war einmal der vierte Sonderweg — jetzt ist er keiner
+    // mehr.
     sperren(&welt.konfiguration).importieren(&sicherung)?;
     welt.stand_erneuern()?;
 
@@ -1159,7 +1073,19 @@ pub enum Fehler {
     Konfiguration(KonfigFehler),
     Geraet(Geraetefehler),
     NichtGefunden(String),
-    Ungueltig(String),
+    /// Der Antrag ist wohlgeformt — die **Konfiguration** steht ihm entgegen.
+    ///
+    /// Auf einen Eingang laesst sich nicht schreiben, und ein Fahrausgang wird
+    /// gefahren, nicht geschaltet. Beides sagt nichts ueber die Anfrage aus,
+    /// sondern etwas ueber die Anlage, an die sie geht.
+    ///
+    /// Eigene Variante und nicht `Ungueltig`, damit der Kode am Typ haengt und
+    /// nicht an der Aufmerksamkeit des naechsten Aufrufers: „geht wegen deiner
+    /// Konfiguration nicht" ist fuer die Oberflaeche **eine** Sorte Antwort und
+    /// darf nicht mal 400 und mal 409 sein. Dieselbe Sorte wie
+    /// `KonfigFehler::StandUnstimmig`, nur fuer einen Vorgang statt fuer den
+    /// Bestand.
+    Entgegenstehend(String),
     /// Der Datenpunkt gibt es, aber sein Kanal ist nicht am Bus.
     NichtVerfuegbar(String),
     Zeitgrenze(String),
@@ -1186,7 +1112,7 @@ impl Fehler {
             Self::Konfiguration(fehler) => (konfig_kode(fehler), fehler.to_string()),
             Self::Geraet(fehler) => (StatusCode::BAD_REQUEST, fehler.to_string()),
             Self::NichtGefunden(text) => (StatusCode::NOT_FOUND, text.clone()),
-            Self::Ungueltig(text) => (StatusCode::BAD_REQUEST, text.clone()),
+            Self::Entgegenstehend(text) => (StatusCode::CONFLICT, text.clone()),
             Self::NichtVerfuegbar(text) => (StatusCode::CONFLICT, text.clone()),
             Self::Zeitgrenze(text) => (StatusCode::GATEWAY_TIMEOUT, text.clone()),
             Self::Zyklus(text) => (StatusCode::SERVICE_UNAVAILABLE, text.clone()),
@@ -1228,6 +1154,10 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::DatenpunktUnbenannt(_)
         | KonfigFehler::RichtungFalsch { .. }
         | KonfigFehler::VerknuepfungAufSichSelbst(_) => StatusCode::BAD_REQUEST,
+        // Kein Fehler im Antrag selbst, sondern im Stand, den er hergestellt
+        // haette — dieselbe Sorte wie `DatenpunktInVerknuepfung` und deshalb
+        // derselbe Kode.
+        KonfigFehler::StandUnstimmig(_) => StatusCode::CONFLICT,
         KonfigFehler::Datenbank(_) | KonfigFehler::SchemaZuNeu { .. } => {
             StatusCode::INTERNAL_SERVER_ERROR
         }

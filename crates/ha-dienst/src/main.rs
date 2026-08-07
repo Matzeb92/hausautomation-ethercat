@@ -140,7 +140,10 @@ fn starten() -> Result<(), Box<dyn Error>> {
     // angelegt, keine Migration gelaufen, kein Rahmen auf dem Bus.
     let horcher = ha_api::adresse_belegen(argumente.adresse)?;
 
-    let mut konfiguration = Konfiguration::oeffnen(&argumente.datenbank)?;
+    let mut konfiguration = Konfiguration::oeffnen(
+        &argumente.datenbank,
+        Box::new(ha_api::stimmigkeit::stand_pruefen),
+    )?;
     println!(
         "Konfiguration: {} (Schemaversion {})",
         argumente.datenbank.display(),

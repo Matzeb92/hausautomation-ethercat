@@ -43,6 +43,93 @@ pub use sicherung::Sicherung;
 /// Die geoeffnete Konfigurationsdatenbank.
 pub struct Konfiguration {
     verbindung: Connection,
+    /// Die Regel, die jeden Schreibvorgang abnimmt. Siehe
+    /// [`Stimmigkeitspruefung`].
+    pruefung: Stimmigkeitspruefung,
+    /// Wie tief die Sicherungspunkte gerade geschachtelt sind. Nur damit jeder
+    /// einen eigenen Namen bekommt.
+    tiefe: u32,
+}
+
+/// Ein Befund ueber einen Konfigurationsstand, den es so nicht geben darf.
+///
+/// # Warum die Kennung getrennt vom Text steht
+///
+/// Ein Schreibvorgang wird abgewiesen, wenn er einen **neuen** Verstoss
+/// hinzufuegt — nicht, wenn ohnehin schon einer dasteht (siehe
+/// [`Konfiguration::schreiben`]). Verglichen wird dafuer die `kennung`, und die
+/// muss aus den beteiligten **Zeilennummern** gebaut sein, nicht aus Namen: eine
+/// Altlast, deren Meldung sich durch eine harmlose Umbenennung aendert, gaelte
+/// sonst als neu — und blockierte genau die Aenderung, mit der man sie
+/// aufraeumen wollte.
+///
+/// Die `meldung` ist fuer den Menschen und darf sich jederzeit aendern.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Verstoss {
+    /// Vergleichbar ueber Umbenennungen hinweg.
+    pub kennung: String,
+    /// Was im Weg steht, in ganzen Saetzen.
+    pub meldung: String,
+}
+
+/// Die Regel, die entscheidet, ob ein Konfigurationsstand stimmig ist.
+///
+/// # Warum sie hereingereicht wird und nicht hier steht
+///
+/// Sie muss Geraetearten und Rollen **deuten** — „gehoert dieser Ausgang zu
+/// einem Antrieb" ist eine Frage an `ha-geraete`. Dieses Crate kennt
+/// `ha-geraete` nicht und darf es nach dem Abhaengigkeitsgraphen in
+/// `docs/architektur.md` auch nicht kennen; hier stehen Art und Rolle als Text.
+///
+/// Also kommt die Regel von oben herein — als **Pflichtangabe** beim Oeffnen,
+/// aus demselben Grund wie die Fahrpaare in der Ausstattung des Zyklus: was
+/// optional ist, wird irgendwann vergessen, und dann laeuft ein Schreibweg
+/// ungeprueft.
+pub type Stimmigkeitspruefung = Box<dyn Fn(&Stand) -> Vec<Verstoss> + Send>;
+
+/// Der gesamte Konfigurationsstand, soweit die Stimmigkeit ihn braucht.
+///
+/// # Warum nicht die [`Sicherung`]
+///
+/// Die traegt bewusst **keine** Zeilennummern, nur Namen — sie soll sich nach
+/// zwei Jahren von Hand lesen lassen. Fuer den Vergleich „war dieser Verstoss
+/// vorher schon da" ist das genau das Falsche: eine Umbenennung wechselte jede
+/// Kennung. Hier stehen deshalb die Nummern, und die Namen nur fuer die
+/// Meldung.
+///
+/// Enthalten ist nur, was die Regeln brauchen: Geraete und Verknuepfungen.
+/// Klemmen und Kanaele bleiben draussen — der Stand entsteht bei **jedem**
+/// Schreibvorgang zweimal, und was niemand liest, soll auch niemand laden.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Stand {
+    pub geraete: Vec<StandGeraet>,
+    pub verknuepfungen: Vec<StandVerknuepfung>,
+}
+
+/// Ein Datenpunkt im [`Stand`]: Nummer zum Vergleichen, Name zum Melden.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StandPunkt {
+    /// Die Zeile in `zuordnung`. Sie ueberlebt eine Umbenennung.
+    pub zuordnung_id: i64,
+    pub name: String,
+}
+
+/// Ein Geraet im [`Stand`]. `art` und die Rollen wieder als Text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandGeraet {
+    pub id: i64,
+    pub name: String,
+    pub art: String,
+    pub laufzeit_ms: i64,
+    /// Rolle auf Datenpunkt.
+    pub rollen: BTreeMap<String, StandPunkt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandVerknuepfung {
+    pub id: i64,
+    pub eingang: StandPunkt,
+    pub ausgang: StandPunkt,
 }
 
 /// Ein Bus, wie er gespeichert ist.
@@ -125,23 +212,197 @@ pub struct GeraetZeile {
 
 impl Konfiguration {
     /// Oeffnet die Datenbankdatei und bringt sie auf den aktuellen Stand.
-    pub fn oeffnen(pfad: &Path) -> Result<Self, KonfigFehler> {
-        Self::aus_verbindung(Connection::open(pfad)?)
+    pub fn oeffnen(pfad: &Path, pruefung: Stimmigkeitspruefung) -> Result<Self, KonfigFehler> {
+        Self::aus_verbindung(Connection::open(pfad)?, pruefung)
     }
 
     /// Eine Datenbank nur im Arbeitsspeicher. Fuer Tests.
-    pub fn im_speicher() -> Result<Self, KonfigFehler> {
-        Self::aus_verbindung(Connection::open_in_memory()?)
+    pub fn im_speicher(pruefung: Stimmigkeitspruefung) -> Result<Self, KonfigFehler> {
+        Self::aus_verbindung(Connection::open_in_memory()?, pruefung)
     }
 
-    fn aus_verbindung(mut verbindung: Connection) -> Result<Self, KonfigFehler> {
+    /// Eine Pruefung, die alles durchlaesst.
+    ///
+    /// **Nicht fuer den Betrieb.** Sie ist fuer Tests, die das Verhalten der
+    /// Datenbank selbst pruefen und dafuer keine Fachregel brauchen — dieses
+    /// Crate kann die echte Regel gar nicht bilden, es kennt `ha-geraete`
+    /// nicht. Wer eine Anlage baut, reicht die echte herein; welche das ist,
+    /// steht in `ha_api::stimmigkeit`.
+    pub fn ohne_pruefung() -> Stimmigkeitspruefung {
+        Box::new(|_| Vec::new())
+    }
+
+    fn aus_verbindung(
+        mut verbindung: Connection,
+        pruefung: Stimmigkeitspruefung,
+    ) -> Result<Self, KonfigFehler> {
         // Ausserhalb jeder Transaktion zu setzen, sonst wirkt es nicht.
         verbindung.pragma_update(None, "foreign_keys", true)?;
         // Schreiber und Leser behindern einander nicht — die Bedien-Welt greift
         // aus mehreren Anfragen gleichzeitig zu.
         verbindung.pragma_update(None, "journal_mode", "WAL")?;
         schema::migrieren(&mut verbindung)?;
-        Ok(Self { verbindung })
+        Ok(Self {
+            verbindung,
+            pruefung,
+            tiefe: 0,
+        })
+    }
+
+    // ----- Stimmigkeit -----------------------------------------------------
+
+    /// Der Konfigurationsstand, wie die Stimmigkeitsregel ihn sieht.
+    pub fn stand(&self) -> Result<Stand, KonfigFehler> {
+        let mut geraete: Vec<StandGeraet> = self
+            .verbindung
+            .prepare("SELECT id, name, art, laufzeit_ms FROM geraet ORDER BY id")?
+            .query_map([], |zeile| {
+                Ok(StandGeraet {
+                    id: zeile.get(0)?,
+                    name: zeile.get(1)?,
+                    art: zeile.get(2)?,
+                    laufzeit_ms: zeile.get(3)?,
+                    rollen: BTreeMap::new(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut rollen = self.verbindung.prepare(
+            "SELECT gd.rolle, z.id, z.datenpunkt
+             FROM geraet_datenpunkt gd
+             JOIN zuordnung z ON z.id = gd.zuordnung_id
+             WHERE gd.geraet_id = ?1",
+        )?;
+        for geraet in &mut geraete {
+            geraet.rollen = rollen
+                .query_map(params![geraet.id], |zeile| {
+                    Ok((
+                        zeile.get::<_, String>(0)?,
+                        StandPunkt {
+                            zuordnung_id: zeile.get(1)?,
+                            name: zeile.get(2)?,
+                        },
+                    ))
+                })?
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
+        }
+
+        let verknuepfungen = self
+            .verbindung
+            .prepare(
+                "SELECT v.id, ein.id, ein.datenpunkt, aus.id, aus.datenpunkt
+                 FROM verknuepfung v
+                 JOIN zuordnung ein ON ein.id = v.eingang_id
+                 JOIN zuordnung aus ON aus.id = v.ausgang_id
+                 ORDER BY v.id",
+            )?
+            .query_map([], |zeile| {
+                Ok(StandVerknuepfung {
+                    id: zeile.get(0)?,
+                    eingang: StandPunkt {
+                        zuordnung_id: zeile.get(1)?,
+                        name: zeile.get(2)?,
+                    },
+                    ausgang: StandPunkt {
+                        zuordnung_id: zeile.get(3)?,
+                        name: zeile.get(4)?,
+                    },
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Stand {
+            geraete,
+            verknuepfungen,
+        })
+    }
+
+    /// Was am gespeicherten Stand gerade nicht stimmt.
+    ///
+    /// Im Regelfall leer. Nicht leer heisst: eine Altlast wird **geduldet** —
+    /// abgewiesen wird nur, was neu hinzukommt. Die Oberflaeche soll sie zeigen
+    /// koennen, denn ein geduldeter Verstoss, den niemand sieht, liegt jahrelang
+    /// herum und faellt erst auf, wenn ein Backup daran scheitert.
+    pub fn verstoesse(&self) -> Result<Vec<Verstoss>, KonfigFehler> {
+        Ok((self.pruefung)(&self.stand()?))
+    }
+
+    /// Der einzige Weg, der schreibt.
+    ///
+    /// Fuehrt `schritt` aus und nimmt danach den Stand ab, der dasteht. Kommt
+    /// dabei ein Verstoss hinzu, den es vorher nicht gab, wird alles
+    /// zurueckgenommen — die Datenbank steht dann unveraendert da.
+    ///
+    /// # Warum der Zustand geprueft wird und nicht der Vorgang
+    ///
+    /// Es gab sieben Wege in denselben verbotenen Zustand, und jeder wurde
+    /// einzeln gefunden und einzeln geschlossen. Der achte wuerde auch
+    /// vergessen. Eine Regel, die den **Stand** abnimmt, gilt fuer jeden
+    /// Schreibweg, auch fuer den, den noch niemand geschrieben hat.
+    ///
+    /// # Warum nur neue Verstoesse abgewiesen werden
+    ///
+    /// Ein Stand aus einem aelteren Programmstand kann bereits einen Verstoss
+    /// enthalten. Wiese diese Pruefung ihn hart ab, schluege **jeder** weitere
+    /// Schreibvorgang fehl: der Nutzer benennt einen Raum um und bekommt eine
+    /// Meldung ueber eine Verknuepfung, mit der er nichts zu tun hat. Er kaeme
+    /// aus seiner Konfiguration nicht mehr heraus — auch nicht, um die Altlast
+    /// aufzuraeumen.
+    ///
+    /// Verglichen wird ueber [`Verstoss::kennung`], nie ueber den Meldungstext.
+    ///
+    /// # Warum roher Sicherungspunkt statt `Transaction`
+    ///
+    /// Ein `Transaction` von rusqlite leiht die Verbindung aus, und dann liesse
+    /// sich `schritt` nicht mehr aufrufen — der braucht sie selbst. Als reines
+    /// SQL haelt niemand eine Ausleihe, und **jeder vorhandene Methodenrumpf
+    /// bleibt, wie er ist**: `self.verbindung.execute(...)` nimmt am offenen
+    /// Sicherungspunkt teil, ohne davon zu wissen. `SAVEPOINT` statt `BEGIN`,
+    /// damit Schachtelung nicht scheitert.
+    fn schreiben<T>(
+        &mut self,
+        schritt: impl FnOnce(&mut Self) -> Result<T, KonfigFehler>,
+    ) -> Result<T, KonfigFehler> {
+        let punkt = format!("stimmig{}", self.tiefe);
+        self.verbindung
+            .execute_batch(&format!("SAVEPOINT {punkt}"))?;
+        self.tiefe += 1;
+
+        let ergebnis = (|| {
+            let vorher: Vec<String> = self
+                .verstoesse()?
+                .into_iter()
+                .map(|verstoss| verstoss.kennung)
+                .collect();
+            let wert = schritt(self)?;
+            let neue: Vec<Verstoss> = self
+                .verstoesse()?
+                .into_iter()
+                .filter(|verstoss| !vorher.contains(&verstoss.kennung))
+                .collect();
+            if neue.is_empty() {
+                Ok(wert)
+            } else {
+                Err(KonfigFehler::StandUnstimmig(neue))
+            }
+        })();
+
+        self.tiefe -= 1;
+        match ergebnis {
+            Ok(wert) => {
+                self.verbindung.execute_batch(&format!("RELEASE {punkt}"))?;
+                Ok(wert)
+            }
+            Err(fehler) => {
+                // Der Rueckweg darf den eigentlichen Fehler nicht verdecken:
+                // scheitert er auch noch, ist die Meldung darueber die
+                // uninteressantere von beiden.
+                let _ = self
+                    .verbindung
+                    .execute_batch(&format!("ROLLBACK TO {punkt}; RELEASE {punkt}"));
+                Err(fehler)
+            }
+        }
     }
 
     pub fn schema_version(&self) -> Result<u32, KonfigFehler> {
@@ -154,6 +415,16 @@ impl Konfiguration {
 
     /// Legt den Bus an oder aktualisiert seine Stammdaten. Liefert seine Id.
     pub fn bus_sichern(
+        &mut self,
+        quellen_id: &str,
+        name: &str,
+        art: &str,
+        schnittstelle: Option<&str>,
+    ) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| k.bus_sichern_ungeprueft(quellen_id, name, art, schnittstelle))
+    }
+
+    fn bus_sichern_ungeprueft(
         &mut self,
         quellen_id: &str,
         name: &str,
@@ -266,7 +537,18 @@ impl Konfiguration {
         funde: &[Kanalfund],
         zeitpunkt: i64,
     ) -> Result<(), KonfigFehler> {
-        let transaktion = self.verbindung.transaction()?;
+        self.schreiben(|k| k.scan_sichern_ungeprueft(bus_id, funde, zeitpunkt))
+    }
+
+    fn scan_sichern_ungeprueft(
+        &mut self,
+        bus_id: i64,
+        funde: &[Kanalfund],
+        zeitpunkt: i64,
+    ) -> Result<(), KonfigFehler> {
+        // Keine eigene Transaktion mehr: `schreiben` haelt bereits einen
+        // Sicherungspunkt, und SQLite laesst darin kein zweites BEGIN zu.
+        let transaktion = &self.verbindung;
 
         for fund in funde {
             let position = i64::from(fund.klemme.position);
@@ -312,7 +594,6 @@ impl Konfiguration {
             "UPDATE bus SET zuletzt_gescannt = ?2 WHERE id = ?1",
             params![bus_id, zeitpunkt],
         )?;
-        transaktion.commit()?;
         Ok(())
     }
 
@@ -420,6 +701,15 @@ impl Konfiguration {
         datenpunkt: &str,
         bezeichnung: Option<&str>,
     ) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| k.zuordnung_setzen_ungeprueft(adresse, datenpunkt, bezeichnung))
+    }
+
+    fn zuordnung_setzen_ungeprueft(
+        &mut self,
+        adresse: &str,
+        datenpunkt: &str,
+        bezeichnung: Option<&str>,
+    ) -> Result<(), KonfigFehler> {
         let name = datenpunkt.trim();
         if name.is_empty() {
             return Err(KonfigFehler::NameLeer);
@@ -510,6 +800,10 @@ impl Konfiguration {
     /// **Umbenennen ist davon nicht betroffen** — es behaelt die Zeile und
     /// damit die Verknuepfung, siehe [`Konfiguration::zuordnung_setzen`].
     pub fn zuordnung_loesen(&mut self, adresse: &str) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| k.zuordnung_loesen_ungeprueft(adresse))
+    }
+
+    fn zuordnung_loesen_ungeprueft(&mut self, adresse: &str) -> Result<bool, KonfigFehler> {
         let name: Option<String> = self
             .verbindung
             .query_row(
@@ -645,6 +939,15 @@ impl Konfiguration {
         ausgang: &str,
         art: &str,
     ) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| k.verknuepfung_anlegen_ungeprueft(eingang, ausgang, art))
+    }
+
+    fn verknuepfung_anlegen_ungeprueft(
+        &mut self,
+        eingang: &str,
+        ausgang: &str,
+        art: &str,
+    ) -> Result<i64, KonfigFehler> {
         if Eingangsart::aus_text(art).is_none() {
             return Err(KonfigFehler::EingangsartUnbekannt(art.to_owned()));
         }
@@ -683,22 +986,26 @@ impl Konfiguration {
     /// Art laesst sich aendern — wer die Strecke aendern will, meint eine
     /// andere Verknuepfung und legt sie an.
     pub fn verknuepfung_art_setzen(&mut self, id: i64, art: &str) -> Result<bool, KonfigFehler> {
-        if Eingangsart::aus_text(art).is_none() {
-            return Err(KonfigFehler::EingangsartUnbekannt(art.to_owned()));
-        }
-        let betroffen = self.verbindung.execute(
-            "UPDATE verknuepfung SET art = ?2 WHERE id = ?1",
-            params![id, art],
-        )?;
-        Ok(betroffen > 0)
+        self.schreiben(|k| {
+            if Eingangsart::aus_text(art).is_none() {
+                return Err(KonfigFehler::EingangsartUnbekannt(art.to_owned()));
+            }
+            let betroffen = k.verbindung.execute(
+                "UPDATE verknuepfung SET art = ?2 WHERE id = ?1",
+                params![id, art],
+            )?;
+            Ok(betroffen > 0)
+        })
     }
 
     /// Loescht eine Verknuepfung. `false` heisst: es gab keine mit dieser Nummer.
     pub fn verknuepfung_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
-        let betroffen = self
-            .verbindung
-            .execute("DELETE FROM verknuepfung WHERE id = ?1", params![id])?;
-        Ok(betroffen > 0)
+        self.schreiben(|k| {
+            let betroffen = k
+                .verbindung
+                .execute("DELETE FROM verknuepfung WHERE id = ?1", params![id])?;
+            Ok(betroffen > 0)
+        })
     }
 
     /// Baut die Verknuepfungen, die der Buszyklus auswertet.
@@ -819,6 +1126,10 @@ impl Konfiguration {
     }
 
     pub fn raum_anlegen(&mut self, name: &str) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| k.raum_anlegen_ungeprueft(name))
+    }
+
+    fn raum_anlegen_ungeprueft(&mut self, name: &str) -> Result<i64, KonfigFehler> {
         let name = name.trim();
         if name.is_empty() {
             return Err(KonfigFehler::NameLeer);
@@ -840,24 +1151,28 @@ impl Konfiguration {
     }
 
     pub fn raum_umbenennen(&mut self, id: i64, name: &str) -> Result<bool, KonfigFehler> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(KonfigFehler::NameLeer);
-        }
-        let betroffen = self
-            .verbindung
-            .execute("UPDATE raum SET name = ?2 WHERE id = ?1", params![id, name])
-            .map_err(|fehler| {
-                eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
-            })?;
-        Ok(betroffen > 0)
+        self.schreiben(|k| {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            let betroffen = k
+                .verbindung
+                .execute("UPDATE raum SET name = ?2 WHERE id = ?1", params![id, name])
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(betroffen > 0)
+        })
     }
 
     pub fn raum_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
-        let betroffen = self
-            .verbindung
-            .execute("DELETE FROM raum WHERE id = ?1", params![id])?;
-        Ok(betroffen > 0)
+        self.schreiben(|k| {
+            let betroffen = k
+                .verbindung
+                .execute("DELETE FROM raum WHERE id = ?1", params![id])?;
+            Ok(betroffen > 0)
+        })
     }
 
     /// Bringt die Raeume in die angegebene Reihenfolge.
@@ -866,6 +1181,10 @@ impl Konfiguration {
     /// die haeufigste Fehlerquelle beim Sortieren: was nicht genannt ist, haette
     /// eine Reihenfolge, die niemand bestimmt hat.
     pub fn raeume_sortieren(&mut self, ids: &[i64]) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| k.raeume_sortieren_ungeprueft(ids))
+    }
+
+    fn raeume_sortieren_ungeprueft(&mut self, ids: &[i64]) -> Result<(), KonfigFehler> {
         let vorhanden: Vec<i64> = self.raeume()?.into_iter().map(|raum| raum.id).collect();
         let mut sortiert = ids.to_vec();
         sortiert.sort_unstable();
@@ -879,14 +1198,14 @@ impl Konfiguration {
             });
         }
 
-        let transaktion = self.verbindung.transaction()?;
+        // Keine eigene Transaktion: `schreiben` haelt bereits einen
+        // Sicherungspunkt.
         for (rang, id) in ids.iter().enumerate() {
-            transaktion.execute(
+            self.verbindung.execute(
                 "UPDATE raum SET reihenfolge = ?2 WHERE id = ?1",
                 params![id, rang as i64],
             )?;
         }
-        transaktion.commit()?;
         Ok(())
     }
 
@@ -947,6 +1266,16 @@ impl Konfiguration {
         raum: Option<i64>,
         rollen: &BTreeMap<String, String>,
     ) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| k.geraet_anlegen_ungeprueft(name, art, raum, rollen))
+    }
+
+    fn geraet_anlegen_ungeprueft(
+        &mut self,
+        name: &str,
+        art: &str,
+        raum: Option<i64>,
+        rollen: &BTreeMap<String, String>,
+    ) -> Result<i64, KonfigFehler> {
         let name = name.trim();
         if name.is_empty() {
             return Err(KonfigFehler::NameLeer);
@@ -958,7 +1287,9 @@ impl Konfiguration {
             |zeile| zeile.get(0),
         )?;
 
-        let transaktion = self.verbindung.transaction()?;
+        // Keine eigene Transaktion: `schreiben` haelt bereits einen
+        // Sicherungspunkt.
+        let transaktion = &self.verbindung;
         transaktion
             .execute(
                 "INSERT INTO geraet (name, art, raum_id, reihenfolge) VALUES (?1, ?2, ?3, ?4)",
@@ -985,7 +1316,6 @@ impl Konfiguration {
             )?;
         }
 
-        transaktion.commit()?;
         Ok(geraet_id)
     }
 
@@ -997,6 +1327,17 @@ impl Konfiguration {
     /// Sicherheitsregel ein Geraet lahmlegt, soll niemand aus Versehen
     /// einstellen koennen.
     pub fn geraet_aendern(
+        &mut self,
+        id: i64,
+        name: Option<&str>,
+        raum: Option<Option<i64>>,
+        reihenfolge: Option<i64>,
+        laufzeit_ms: Option<i64>,
+    ) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| k.geraet_aendern_ungeprueft(id, name, raum, reihenfolge, laufzeit_ms))
+    }
+
+    fn geraet_aendern_ungeprueft(
         &mut self,
         id: i64,
         name: Option<&str>,
@@ -1034,10 +1375,12 @@ impl Konfiguration {
     }
 
     pub fn geraet_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
-        let betroffen = self
-            .verbindung
-            .execute("DELETE FROM geraet WHERE id = ?1", params![id])?;
-        Ok(betroffen > 0)
+        self.schreiben(|k| {
+            let betroffen = k
+                .verbindung
+                .execute("DELETE FROM geraet WHERE id = ?1", params![id])?;
+            Ok(betroffen > 0)
+        })
     }
 
     // ----- Sicherung -------------------------------------------------------
@@ -1130,6 +1473,10 @@ impl Konfiguration {
     /// zurechtgebogen. Lieber eine klare Absage als eine Konfiguration, von der
     /// niemand weiss, was von ihr angekommen ist.
     pub fn importieren(&mut self, sicherung: &Sicherung) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| k.importieren_ungeprueft(sicherung))
+    }
+
+    fn importieren_ungeprueft(&mut self, sicherung: &Sicherung) -> Result<(), KonfigFehler> {
         if sicherung.schema_version != SCHEMA_VERSION {
             return Err(KonfigFehler::SicherungVersion {
                 gefunden: sicherung.schema_version,
@@ -1137,7 +1484,9 @@ impl Konfiguration {
             });
         }
 
-        let transaktion = self.verbindung.transaction()?;
+        // Keine eigene Transaktion: `schreiben` haelt bereits einen
+        // Sicherungspunkt.
+        let transaktion = &self.verbindung;
 
         // Die Fremdschluessel raeumen mit: Klemmen, Kanaele, Zuordnungen und
         // Geraete-Rollen haengen an Bus, Raum und Geraet.
@@ -1313,7 +1662,6 @@ impl Konfiguration {
             )?;
         }
 
-        transaktion.commit()?;
         Ok(())
     }
 }
@@ -1416,6 +1764,13 @@ pub enum KonfigFehler {
         datenpunkt: String,
         verknuepfungen: Vec<String>,
     },
+    /// Der Schreibvorgang haette einen Konfigurationsstand hergestellt, den es
+    /// so nicht geben darf. Er wurde zurueckgenommen; siehe
+    /// [`Konfiguration::schreiben`].
+    ///
+    /// Enthaelt nur die **neu** hinzugekommenen Verstoesse — was schon vorher
+    /// dastand, wird geduldet und steht in [`Konfiguration::verstoesse`].
+    StandUnstimmig(Vec<Verstoss>),
 }
 
 impl fmt::Display for KonfigFehler {
@@ -1499,6 +1854,17 @@ impl fmt::Display for KonfigFehler {
                 "an {datenpunkt} hängen noch Verknüpfungen ({}) — sie zuerst löschen. \
                  Zum Ändern des Namens genügt Umbenennen; das erhält die Verknüpfungen.",
                 verknuepfungen.join(", ")
+            ),
+            // Wie bei „Namen lösen": genannt wird, was im Weg steht, nicht was
+            // verboten war. Gelöscht wird nichts.
+            Self::StandUnstimmig(verstoesse) => write!(
+                f,
+                "so bliebe die Konfiguration nicht stimmig: {}",
+                verstoesse
+                    .iter()
+                    .map(|verstoss| verstoss.meldung.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
             ),
         }
     }

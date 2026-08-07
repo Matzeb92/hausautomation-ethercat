@@ -143,7 +143,9 @@ fn antrieb_aufbauen(fahrzeit: Duration, als_geraet: bool) -> (Anlage, Fahrbeobac
         )
         .expect("beide sind Ausgaenge der Beispielbestueckung");
 
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+            .expect("Datenbank im Speicher");
     let bus_id = konfiguration
         .bus_sichern("mock", "Hausbus", "mock", None)
         .expect("Bus anlegen");
@@ -196,7 +198,9 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
     let kennung = quelle.kennung();
     let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
 
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+            .expect("Datenbank im Speicher");
     let bus_id = konfiguration
         .bus_sichern("mock", "Hausbus", "mock", None)
         .expect("Bus anlegen");
@@ -233,7 +237,9 @@ pub fn aufbauen_ohne_bus(regeln: Busregeln) -> Anlage {
     // findet ein Rechner nach dem Stromausfall in seiner Datenbank vor.
     let mut vorlauf = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = vorlauf.kennung();
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+            .expect("Datenbank im Speicher");
     let bus_id = konfiguration
         .bus_sichern("mock", "Hausbus", "mock", None)
         .expect("Bus anlegen");

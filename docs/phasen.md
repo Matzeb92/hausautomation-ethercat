@@ -141,17 +141,17 @@ Grund geht dabei verloren.** Der Zaehler wohnt im Kern, und der kennt
 `ha-sicherheit` nicht.
 
 Die Faelle, die den Nutzer heute treffen koennten, sind deshalb **vorverlegt**:
-einen Fahrausgang einzeln zu schalten, ihn mit einem Taster zu verknuepfen, ihn
-zu einem Licht zu machen oder eine Sicherung einzuspielen, die eines davon
-enthaelt — alle vier weist `ha-api` schon beim Anlegen ab, mit einer Meldung,
-die im Meldungsstapel steht. Was die Anlage im Betrieb nicht ausfuehren wird,
-entsteht gar nicht erst. Beide Seiten fragen dieselbe Auskunft
-(`Fahrpaare::gebunden`) und koennen nicht auseinanderlaufen.
+jeder Schreibvorgang an der Konfiguration laeuft durch den Stimmigkeitstrichter
+und wird zurueckgenommen, wenn er einen Fahrausgang zu einem Schaltausgang
+machen wuerde — die Meldung landet im Meldungsstapel und nennt, was im Weg
+steht. Was die Anlage im Betrieb nicht ausfuehren wird, entsteht gar nicht erst.
+Naeheres in `docs/architektur.md`.
 
-Der Import ist dabei kein Sonderweg, sondern der wahrscheinlichste: ein Backup
-von vor drei Wochen ist unveraendert, sein Einspielen ist beabsichtigt, und es
-kann eine Verknuepfung auf einen Kanal enthalten, der inzwischen zu einem
-Antrieb gehoert. Naeheres in `docs/architektur.md`.
+Nicht vorverlegt ist der **Schaltbefehl** auf einen Fahrausgang: er schreibt
+nichts und kann deshalb nicht ueber den Stand abgenommen werden. Er wird in
+`rest::befehl_senden` einzeln geprueft und dort auch begruendet — nach aussen
+mit demselben Kode wie der Trichter, weil es fuer den Bediener dieselbe Lage
+ist.
 
 Was bleibt, ist der Rest: eine Ablehnung, die **zur Laufzeit** entsteht — etwa
 weil zwei Bedienstellen sich ueberholen. Sie ist heute nur eine Zahl.

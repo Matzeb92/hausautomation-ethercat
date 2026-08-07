@@ -86,7 +86,9 @@ impl Aufbau {
 
 pub fn aufbauen() -> Aufbau {
     let funde = bestueckung();
-    let mut konfiguration = Konfiguration::im_speicher().expect("Datenbank im Speicher");
+    let mut konfiguration =
+        Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+            .expect("Datenbank im Speicher");
     let bus_id = konfiguration
         .bus_sichern("mock", "Hausbus", "mock", None)
         .expect("Bus");
