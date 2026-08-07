@@ -304,6 +304,21 @@ falsch ist. Ein Rollladen bleibt damit bedienbar und spaeter auch
 verknuepfbar — **als Geraet**, ueber einen Fahrbefehl, nicht als einzelner
 Kanal.
 
+Der vierte Weg ist der **Import einer Sicherung**, und er ist der
+wahrscheinlichste von allen: eine unveraenderte Sicherung aus einem aelteren
+Stand kann eine Verknuepfung auf einen Kanal enthalten, der damals ein
+gewoehnlicher Ausgang war und in derselben Datei inzwischen zu einem Antrieb
+gehoert. Ein Backup von vor drei Wochen einzuspielen ist beabsichtigt und
+dokumentiert — es stellte ohne diese Pruefung genau den Zustand her, den die
+drei anderen verhindern.
+
+Gefragt wird dabei die **Sicherung selbst**, nicht der laufende Stand: der
+Import ersetzt die gesamte Konfiguration, also entscheiden allein die Geraete
+aus der Datei, was danach ein Fahrausgang ist. Gegen die gerade laufenden
+Antriebe zu pruefen wiese ein stimmiges Backup ab und liesse ein unstimmiges
+durch. Die **Regel** dahinter — welches Geraet ein Fahrpaar beschreibt — steht
+trotzdem nur einmal da (`fahrpaar_aus`); nur die Quelle ist eine andere.
+
 Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand
 fortschreiben muesste. Die Gegenwart kommt dabei als **Argument** herein: der

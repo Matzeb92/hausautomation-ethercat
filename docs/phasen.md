@@ -141,11 +141,17 @@ Grund geht dabei verloren.** Der Zaehler wohnt im Kern, und der kennt
 `ha-sicherheit` nicht.
 
 Die Faelle, die den Nutzer heute treffen koennten, sind deshalb **vorverlegt**:
-einen Fahrausgang einzeln zu schalten, ihn mit einem Taster zu verknuepfen oder
-ihn zu einem Licht zu machen, weist `ha-api` schon beim Anlegen ab — mit einer
-Meldung, die im Meldungsstapel steht. Was die Anlage im Betrieb nicht ausfuehren
-wird, entsteht gar nicht erst. Beide Seiten fragen dieselbe Auskunft
+einen Fahrausgang einzeln zu schalten, ihn mit einem Taster zu verknuepfen, ihn
+zu einem Licht zu machen oder eine Sicherung einzuspielen, die eines davon
+enthaelt — alle vier weist `ha-api` schon beim Anlegen ab, mit einer Meldung,
+die im Meldungsstapel steht. Was die Anlage im Betrieb nicht ausfuehren wird,
+entsteht gar nicht erst. Beide Seiten fragen dieselbe Auskunft
 (`Fahrpaare::gebunden`) und koennen nicht auseinanderlaufen.
+
+Der Import ist dabei kein Sonderweg, sondern der wahrscheinlichste: ein Backup
+von vor drei Wochen ist unveraendert, sein Einspielen ist beabsichtigt, und es
+kann eine Verknuepfung auf einen Kanal enthalten, der inzwischen zu einem
+Antrieb gehoert. Naeheres in `docs/architektur.md`.
 
 Was bleibt, ist der Rest: eine Ablehnung, die **zur Laufzeit** entsteht — etwa
 weil zwei Bedienstellen sich ueberholen. Sie ist heute nur eine Zahl.

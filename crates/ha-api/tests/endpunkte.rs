@@ -758,6 +758,162 @@ mod ein_fahrausgang {
             .iter()
             .any(|kanal| kanal["richtung"] == json!("eingang") && kanal["antrieb"] == json!(false)));
     }
+
+    /// Der vierte Weg — und der wahrscheinlichste von allen.
+    ///
+    /// Nicht die von Hand veraenderte Datei ist der Anlass, sondern der
+    /// Normalfall: eine unveraenderte Sicherung aus einem aelteren Stand kann
+    /// eine Verknuepfung auf einen Kanal enthalten, der damals ein gewoehnlicher
+    /// Ausgang war und in derselben Datei inzwischen zu einem Antrieb gehoert.
+    /// Ein Backup von vor drei Wochen einzuspielen ist beabsichtigt und
+    /// dokumentiert — und stellte ohne diese Pruefung genau den Zustand her, den
+    /// die drei Tueren darueber verhindern.
+    #[tokio::test]
+    async fn kommt_auch_ueber_eine_sicherung_in_keine_verknuepfung() {
+        let aufbau = mit_rollladen().await;
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{EINGANG}/zuordnung"),
+            Some(json!({ "datenpunkt": "taster.flur" })),
+        )
+        .await;
+
+        let (_, mut sicherung) =
+            anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+        // So sah die Datei aus, als der Ausgang noch eine Lampe schaltete.
+        sicherung["verknuepfungen"]
+            .as_array_mut()
+            .expect("Liste")
+            .push(json!({
+                "eingang": "taster.flur",
+                "ausgang": "rollladen.sued.ab",
+                "art": "taster",
+            }));
+
+        let andere = aufbauen();
+        let (kode, inhalt) = anfragen(
+            &andere.router(),
+            "PUT",
+            "/api/konfiguration",
+            Some(sicherung),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Antrieb"));
+
+        // Abgewiesen heisst: gar nichts ist angekommen. Der Import ist eine
+        // Transaktion, und diese Pruefung liegt davor.
+        let (_, danach) = anfragen(&andere.router(), "GET", "/api/geraete", None).await;
+        assert!(danach["geraete"].as_array().expect("Liste").is_empty());
+    }
+
+    /// Dieselbe Klasse, dieselbe Begruendung: ein Licht auf einem Fahrausgang.
+    #[tokio::test]
+    async fn kommt_auch_ueber_eine_sicherung_zu_keinem_licht() {
+        let aufbau = mit_rollladen().await;
+        let (_, mut sicherung) =
+            anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+        sicherung["geraete"]
+            .as_array_mut()
+            .expect("Liste")
+            .push(json!({
+                "name": "Falsch",
+                "art": "licht",
+                "raum": null,
+                "reihenfolge": 1,
+                "laufzeit_ms": 120_000,
+                "rollen": { "schalten": "rollladen.sued.ab" },
+            }));
+
+        let andere = aufbauen();
+        let (kode, inhalt) = anfragen(
+            &andere.router(),
+            "PUT",
+            "/api/konfiguration",
+            Some(sicherung),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Antrieb"));
+    }
+
+    /// Ein Ausgang in zwei Antrieben haette zwei Sollzustaende. Beim Bauen der
+    /// Fahrpaare faellt das zweite Paar weg, und beide Antriebe stuenden still —
+    /// eine solche Datei wird gar nicht erst eingespielt.
+    #[tokio::test]
+    async fn eine_sicherung_mit_zwei_antrieben_auf_einem_ausgang_wird_abgewiesen() {
+        let aufbau = mit_rollladen().await;
+        let (_, mut sicherung) =
+            anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+        sicherung["geraete"]
+            .as_array_mut()
+            .expect("Liste")
+            .push(json!({
+                "name": "Nordfenster",
+                "art": "rollladen",
+                "raum": null,
+                "reihenfolge": 1,
+                "laufzeit_ms": 120_000,
+                "rollen": { "auf": "rollladen.sued.ab", "ab": "rollladen.sued.auf" },
+            }));
+
+        let andere = aufbauen();
+        let (kode, inhalt) = anfragen(
+            &andere.router(),
+            "PUT",
+            "/api/konfiguration",
+            Some(sicherung),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("höchstens einem Antrieb"));
+    }
+
+    /// Die Gegenprobe, ohne die die Pruefung darueber jedes Backup mit Rollladen
+    /// abwiese: die beiden Richtungen eines Antriebs sind sein **eigenes** Paar.
+    /// Und was eingespielt wurde, ist danach sofort ein Antrieb — nicht erst
+    /// nach der naechsten Aenderung an irgendetwas anderem.
+    #[tokio::test]
+    async fn eine_stimmige_sicherung_mit_antrieb_geht_durch() {
+        let aufbau = mit_rollladen().await;
+        let (_, sicherung) = anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+
+        let andere = aufbauen();
+        let (kode, _) = anfragen(
+            &andere.router(),
+            "PUT",
+            "/api/konfiguration",
+            Some(sicherung.clone()),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+
+        let (_, danach) = anfragen(&andere.router(), "GET", "/api/konfiguration", None).await;
+        assert_eq!(danach, sicherung);
+
+        let (kode, _) = anfragen(
+            &andere.router(),
+            "POST",
+            "/api/datenpunkte/rollladen.sued.ab/schalten",
+            Some(json!({ "wert": true })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert_eq!(andere.naechster_befehl(), None);
+    }
 }
 
 /// Die Laufzeitbegrenzung ist konfigurierbar — und ein Wert, der einen Antrieb

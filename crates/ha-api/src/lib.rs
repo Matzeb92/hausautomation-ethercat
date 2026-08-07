@@ -245,38 +245,55 @@ impl Bedienwelt {
 /// Oeffentlich, weil `ha-dienst` sie beim Anlauf braucht: die Verriegelung muss
 /// ab dem ersten Takt gelten und nicht erst ab der ersten Umkonfiguration.
 pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, KonfigFehler> {
-    let mut paare = Vec::new();
-
-    for zeile in konfiguration.geraete()? {
-        // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
-        // statt geraten — sie kann nur aus einer neueren Konfiguration stammen.
-        let Ok(art) = Geraeteart::aus_text(&zeile.art) else {
-            continue;
-        };
-        if !art.fahrbar() {
-            continue;
-        }
-        // Ein Antrieb, dem eine Richtung fehlt, bekommt kein Paar. Anlegen
-        // laesst er sich so nicht (`rollen_pruefen`); wer ihn an der
-        // Oberflaeche vorbei herstellt, soll ihn stillstehen sehen.
-        let (Some(auf), Some(ab)) = (
-            zeile.rollen.get(Rolle::Auf.als_text()),
-            zeile.rollen.get(Rolle::Ab.als_text()),
-        ) else {
-            continue;
-        };
-
-        paare.push(Fahrpaar {
-            auf: DatenpunktId::neu(auf.as_str()),
-            ab: DatenpunktId::neu(ab.as_str()),
-            // Ein unsinniger Wert kann hier nicht mehr ankommen —
-            // `geraet_aendern` weist ihn ab —, und faende sich doch einer in
-            // der Datenbank, hiesse `0` schlicht: dieser Antrieb faehrt nicht.
-            laufzeit: Duration::from_millis(zeile.laufzeit_ms.max(0) as u64),
-        });
-    }
+    let paare = konfiguration
+        .geraete()?
+        .iter()
+        .filter_map(|zeile| fahrpaar_aus(&zeile.art, &zeile.rollen, zeile.laufzeit_ms))
+        .collect();
 
     Ok(Fahrpaare::neu(paare))
+}
+
+/// Das Fahrpaar, das ein einzelnes Geraet beschreibt — oder `None`, wenn es
+/// keinen Antrieb beschreibt.
+///
+/// # Warum das eine eigene Funktion ist und nicht in der Schleife steht
+///
+/// Zwei Stellen brauchen dieselbe Antwort auf „gehoert dieser Datenpunkt zu
+/// einem Antrieb": der laufende Stand ueber [`fahrpaare_aufbauen`] — und der
+/// Import einer Sicherung, deren Geraete noch gar nicht in der Datenbank
+/// stehen. Stuende die Regel zweimal da, liesse die eine Fassung irgendwann ein
+/// Backup durch, das die andere im Betrieb nicht ausfuehrt.
+///
+/// Absichtlich ueber die **Textfelder** statt ueber einen gemeinsamen Typ:
+/// `GeraetZeile` und `GeraetSicherung` sind zwei Sichten auf dieselben drei
+/// Angaben, und einen dritten Typ dazwischen zu erfinden waere mehr Bau als
+/// Nutzen.
+pub(crate) fn fahrpaar_aus(
+    art: &str,
+    rollen: &std::collections::BTreeMap<String, String>,
+    laufzeit_ms: i64,
+) -> Option<Fahrpaar> {
+    // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen statt
+    // geraten — sie kann nur aus einer neueren Konfiguration stammen.
+    let art = Geraeteart::aus_text(art).ok()?;
+    if !art.fahrbar() {
+        return None;
+    }
+    // Ein Antrieb, dem eine Richtung fehlt, bekommt kein Paar. Anlegen laesst
+    // er sich so nicht (`rollen_pruefen`); wer ihn an der Oberflaeche vorbei
+    // herstellt, soll ihn stillstehen sehen.
+    let auf = rollen.get(Rolle::Auf.als_text())?;
+    let ab = rollen.get(Rolle::Ab.als_text())?;
+
+    Some(Fahrpaar {
+        auf: DatenpunktId::neu(auf.as_str()),
+        ab: DatenpunktId::neu(ab.as_str()),
+        // Ein unsinniger Wert kann hier nicht mehr ankommen — `geraet_aendern`
+        // weist ihn ab —, und faende sich doch einer in der Datenbank, hiesse
+        // `0` schlicht: dieser Antrieb faehrt nicht.
+        laufzeit: Duration::from_millis(laufzeit_ms.max(0) as u64),
+    })
 }
 
 /// Belegt die Adresse, auf der bedient wird.

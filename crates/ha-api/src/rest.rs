@@ -1034,6 +1034,89 @@ async fn konfiguration_holen(
     Ok(Json(sperren(&welt.konfiguration).exportieren()?))
 }
 
+/// Weist eine Sicherung ab, in der ein Fahrausgang wie ein Schaltausgang benutzt
+/// wird.
+///
+/// # Warum der Import dieselbe Tuer braucht wie das Anlegen
+///
+/// Drei Wege weist `ha-api` beim Anlegen ab — Verknuepfung, Schaltbefehl,
+/// Geraet (siehe [`kein_fahrausgang`]). Der Import ist der vierte, und er ist
+/// der **wahrscheinlichste**: eine unveraenderte Sicherung aus einem aelteren
+/// Stand kann eine Verknuepfung auf einen Kanal enthalten, der damals ein
+/// gewoehnlicher Ausgang war und in derselben Datei inzwischen zu einem Antrieb
+/// gehoert. Ein Backup von vor drei Wochen einzuspielen ist beabsichtigt und
+/// dokumentiert — und stellte ohne diese Pruefung genau den Zustand her, den
+/// die anderen drei verhindern.
+///
+/// # Warum gegen die Sicherung gefragt wird und nicht gegen den laufenden Stand
+///
+/// Der Import ersetzt die **gesamte** Konfiguration. Was danach ein Fahrausgang
+/// ist, entscheiden allein die Geraete aus der Datei; die Antriebe, die gerade
+/// laufen, sind eine Sekunde spaeter fort. Gegen `Bedienwelt::fahrpaare` zu
+/// pruefen wiese ein stimmiges Backup ab und liesse ein unstimmiges durch —
+/// beides falsch herum.
+///
+/// Die Regel selbst kommt aus [`crate::fahrpaar_aus`], derselben, aus der auch
+/// der laufende Stand entsteht.
+fn sicherung_ohne_fahrausgaenge(sicherung: &Sicherung) -> Result<(), Fehler> {
+    // Welcher Datenpunkt gehoert zu welchem Antrieb — die Nummer statt des
+    // Namens, weil zwei Geraete denselben Namen tragen koennen.
+    let mut antriebe: BTreeMap<DatenpunktId, usize> = BTreeMap::new();
+    for (nummer, geraet) in sicherung.geraete.iter().enumerate() {
+        let Some(paar) = crate::fahrpaar_aus(&geraet.art, &geraet.rollen, geraet.laufzeit_ms)
+        else {
+            continue;
+        };
+        for seite in [paar.auf, paar.ab] {
+            // Ein Ausgang in zwei Antrieben haette zwei Sollzustaende. Beim
+            // Bauen der `Fahrpaare` faellt das zweite Paar weg und der Antrieb
+            // stuende still — eingespielt wird so eine Datei gar nicht erst.
+            if let Some(erster) = antriebe.insert(seite.clone(), nummer) {
+                return Err(Fehler::Ungueltig(format!(
+                    "die Sicherung gibt {seite} sowohl an Gerät {:?} als auch an Gerät {:?}; \
+                     ein Ausgang gehört zu höchstens einem Antrieb",
+                    sicherung.geraete[erster].name, geraet.name
+                )));
+            }
+        }
+    }
+
+    let besitzer = |datenpunkt: &str| {
+        antriebe
+            .get(&DatenpunktId::neu(datenpunkt))
+            .map(|nummer| sicherung.geraete[*nummer].name.as_str())
+    };
+
+    for (nummer, geraet) in sicherung.geraete.iter().enumerate() {
+        for datenpunkt in geraet.rollen.values() {
+            // Die eigenen beiden Richtungen sind erlaubt — sie *sind* das Paar.
+            match antriebe.get(&DatenpunktId::neu(datenpunkt)) {
+                Some(eigner) if *eigner != nummer => {
+                    return Err(Fehler::Ungueltig(format!(
+                        "Gerät {:?} nennt {datenpunkt}, der in dieser Sicherung zum Antrieb {:?} \
+                         gehört; ein Fahrausgang wird gefahren, nicht geschaltet",
+                        geraet.name, sicherung.geraete[*eigner].name
+                    )));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for verknuepfung in &sicherung.verknuepfungen {
+        for seite in [&verknuepfung.eingang, &verknuepfung.ausgang] {
+            if let Some(antrieb) = besitzer(seite) {
+                return Err(Fehler::Ungueltig(format!(
+                    "eine Verknüpfung nennt {seite}, der in dieser Sicherung zum Antrieb \
+                     {antrieb:?} gehört; ein Fahrausgang wird gefahren, nicht geschaltet"
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 async fn konfiguration_einspielen(
     State(welt): State<Arc<Bedienwelt>>,
     Json(sicherung): Json<Sicherung>,
@@ -1057,6 +1140,7 @@ async fn konfiguration_einspielen(
         }
         .rollen_pruefen()?;
     }
+    sicherung_ohne_fahrausgaenge(&sicherung)?;
 
     sperren(&welt.konfiguration).importieren(&sicherung)?;
     welt.stand_erneuern()?;
