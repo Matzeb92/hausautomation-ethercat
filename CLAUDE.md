@@ -115,6 +115,17 @@ Rollladen sind bei Wind meist nicht gefährdet. Kein pauschales Verhalten.
   `// die Taste heisst „Übernehmen“`. Ein Zitat, das anders geschrieben ist als
   das Zitierte, ist keins mehr — und der Zweck der Regel oben, Wort und
   Bezeichner zur Deckung zu bringen, verlangt hier dasselbe.
+
+  **Umgekehrt gilt es genauso: in Menschentexten behalten zitierte Bezeichner,
+  Pfade und Befehle ihre Schreibweise aus dem Code.** In `docs/` stehen
+  Codeblöcke, Typnamen, Dateipfade, Befehlszeilen, CSS-Variablen und SQL — die
+  bleiben wörtlich, auch mitten im Fließtext. `Oeffnungsfehler` heißt im Code
+  so; eine Dokumentation, die „Öffnungsfehler“ schreibt, benennt nichts mehr,
+  was es gibt. Umgestellt wird allein die Prosa.
+
+  Daraus folgt eine Faustregel fürs Schreiben: **wer einen Bezeichner meint,
+  setzt ihn in Backticks.** Dann ist ohne Nachdenken klar, was wörtlich bleibt
+  — und was in Backticks steht, wird nie umgeschrieben.
 - **Fehlerbehandlung:** kein `unwrap()`/`expect()` außerhalb von Tests und
   Startup. Fehler typisiert und nach oben reichen.
 - **Logging:** strukturiert mit Ebenen. Der Echtzeit-Thread loggt nicht im
