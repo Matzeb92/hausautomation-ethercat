@@ -133,6 +133,9 @@ function kachel(geraet) {
   const name = document.createElement("span");
   name.className = "kachel-name";
   name.textContent = geraet.name;
+  // Ein zu langer Name wird abgeschnitten statt umgebrochen. Damit er dabei
+  // nicht verloren geht, steht er hier noch einmal ganz.
+  name.title = geraet.name;
   const zustand = document.createElement("span");
   zustand.className = "kachel-zustand";
   text.append(name, zustand);
@@ -179,6 +182,9 @@ function fahrkachel(geraet) {
   const name = document.createElement("span");
   name.className = "kachel-name";
   name.textContent = geraet.name;
+  // Ein zu langer Name wird abgeschnitten statt umgebrochen. Damit er dabei
+  // nicht verloren geht, steht er hier noch einmal ganz.
+  name.title = geraet.name;
   const zustand = document.createElement("span");
   zustand.className = "kachel-zustand";
   text.append(name, zustand);

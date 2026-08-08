@@ -107,6 +107,17 @@
 :root {
   --treffer:          60px;   /* Mindestmass jeder bedienbaren Flaeche */
   --kachel-hoehe:     84px;
+  /*
+   * Mindestbreite einer Geraetekachel.
+   *
+   * Bemessen nach der **vollsten** Kachel, nicht nach der leersten: ein Antrieb
+   * traegt neben dem Namen drei Tasten. Waere hier nur Platz fuer ein Licht,
+   * bliebe dem Namen daneben so wenig, dass „Rollladen" buchstabenweise
+   * umbraeche. Alle Kacheln teilen dasselbe Mass — sie stehen in einer Zeile
+   * und sollen wie Geschwister wirken.
+   */
+  --kachel-breite:    360px;
+  --tastenmass:       48px;   /* eine Taste innerhalb einer Kachel */
   --abstand:          12px;   /* zwischen benachbarten Bedienelementen */
   --abstand-gross:    20px;   /* zwischen Anzeige und Tastenreihe, zwischen Bloecken */
   --rundung:          12px;

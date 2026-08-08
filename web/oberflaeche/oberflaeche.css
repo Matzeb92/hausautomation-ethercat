@@ -211,7 +211,12 @@ main {
  */
 .geraete {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  /*
+   * `min(100%, …)` haelt die Spalte auf sehr schmalen Geraeten kleiner als das
+   * Wunschmass. Ohne das waere die Spalte breiter als das Fenster, und die
+   * ganze Zeile schoebe waagerecht.
+   */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--kachel-breite)), 1fr));
   gap: var(--abstand);
 }
 
@@ -247,14 +252,33 @@ main {
   min-width: 0;
 }
 
+/*
+ * Ein Geraetename bricht nicht um — er wird abgeschnitten.
+ *
+ * Vorher stand hier `overflow-wrap: anywhere`. Neben den drei Tasten einer
+ * Antriebskachel blieben dem Namen wenige Pixel, und „Rollladen" brach
+ * buchstabenweise um: „Rol lla de n". Vier Zeilen statt einer machten die
+ * Kachel zugleich hoeher als die Lichtkachel daneben — die beiden sahen aus
+ * wie aus verschiedenen Anwendungen.
+ *
+ * Ein Umbruch mitten im Wort ist nie richtig; drei Punkte sind es. Der volle
+ * Name steht im `title` und im `aria-label`, geht also nicht verloren.
+ * Nebenbei haelt das jede Kachel auf genau einer Zeilenhoehe — das ist es, was
+ * alle Kacheln einer Zeile gleich hoch macht.
+ */
 .kachel-name {
   font-weight: 600;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kachel-zustand {
   font-size: var(--schrift-klein);
   opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /*
@@ -326,16 +350,26 @@ main {
  *
  * Bewusst ohne Schieber und ohne Fuellstand: die volle Rollladen-Gestaltung
  * aus docs/gestaltung.md kommt mit Phase 2b/2c.
+ *
+ * Die Tastenreihe gibt nichts ab: `flex: none`. Muss gespart werden, weicht
+ * der Name (er kann drei Punkte tragen) und nie die Trefferflaeche — ein
+ * Finger ist immer gleich gross.
+ *
+ * Der Abstand **innerhalb** der Reihe ist enger als `--abstand`: die drei
+ * Tasten gehoeren zusammen. Zur Anzeige links haelt `margin-left: auto`
+ * mindestens `--abstand-gross`, wie es der Name des Masses vorsieht.
  */
 .kachel-antrieb .fahrtasten {
   display: flex;
+  flex: none;
   gap: 6px;
   margin-left: auto;
+  padding-left: var(--abstand-gross);
 }
 
 .fahrtaste {
-  min-width: var(--tastenmass, 48px);
-  min-height: var(--tastenmass, 48px);
+  min-width: var(--tastenmass);
+  min-height: var(--tastenmass);
   border-radius: var(--rundung);
   border: var(--rand) solid var(--rollladen);
   background: transparent;
@@ -373,10 +407,15 @@ main {
 }
 
 /* Steht: ruhig wie ein ausgeschaltetes Licht. Ein Antrieb, der steht, ist der
-   Normalfall und kein Zustand, der Aufmerksamkeit verlangt. */
+   Normalfall und kein Zustand, der Aufmerksamkeit verlangt.
+
+   Genau **wie** ein ausgeschaltetes Licht, also auch im Rand: hier stand
+   `transparent`, waehrend „aus" `--aus-rand` traegt. Die beiden Kacheln stehen
+   nebeneinander in derselben Zeile, und die eine hatte eine sichtbare
+   Umrandung, die andere nicht. */
 .kachel[data-zustand="steht"] {
   background: var(--aus-grund);
-  border-color: transparent;
+  border-color: var(--aus-rand);
 }
 
 .kachel[data-zustand="steht"] .sinnbild {
