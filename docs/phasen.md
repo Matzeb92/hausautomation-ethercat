@@ -159,6 +159,47 @@ weil zwei Bedienstellen sich ueberholen. Sie ist heute nur eine Zahl.
 **Zu schliessen mit dem strukturierten Logging** (naechster Abschnitt) und mit
 der Bedienung, die den Fahrbefehl absetzt.
 
+### Die Laufzeitbegrenzung schützt eine Fahrt, nicht eine Folge von Fahrten
+
+`Fahrpaar::laufzeit` begrenzt, wie lange ein Antrieb **am Stück** fahren darf.
+Sie ist gegen den hängenden Fahrbefehl gebaut: einen Fehler in der Software,
+eine Bedienung, die den Halt nie schickt, einen Befehl, den niemand
+zurücknimmt. Innerhalb einer Fahrt lässt sie sich durch Nachschicken nicht
+verlängern — `Fahrstand::fortsetzung` sorgt dafür, und zwar für beide Gesten.
+
+**Was sie nicht abdeckt:** Ist die Grenze gefallen und der Antrieb steht,
+beginnt ein gewöhnlicher Fahrbefehl eine **neue** Fahrt mit einem neuen
+Zeitfenster. Das ist eine bewusste Entscheidung und nicht das Versehen: nach
+dem Ablauf der Begrenzung muss „ab" wieder losfahren, sonst hält der Bediener
+die Anlage für defekt. Genau dieser Fehler war schon im Betrieb — der Rollladen
+tat nichts, und das Panel meldete nach 1,5 s eine Störung.
+
+Die Kehrseite: wer den Befehl in Dauerschleife schickt, bekommt beliebig viele
+Fahrten hintereinander. Ein Client, der alle 200 ms antippt, läuft damit
+unbegrenzt.
+
+Das ist kein Bedienfall, sondern eine Grenze der Regel, und sie ist bewusst so
+gezogen:
+
+- Für das **Gedrückthalten** greift der Totmann. Ein getasteter Befehl setzt
+  dieselbe Fahrt fort, solange der Finger liegt, und erneuert das Zeitfenster
+  nie. Wer fünf Minuten hält, bekommt trotzdem nur eine Laufzeit.
+- Für **wiederholtes Antippen** greift sie nicht. Physisch fängt das die
+  Endabschaltung des Antriebs ab — dieselbe Grenze, auf die sich
+  `Fahrpaar::laufzeit` ohnehin verlässt: sie schützt nicht vor einem
+  klemmenden Behang und nicht vor einem überlasteten Motor, dafür hat der
+  Rohrmotor Endabschaltung und Thermoschutz.
+
+Festgehalten ist das im Test
+`abwechselnde_gesten_verlaengern_eine_laufende_fahrt_nicht`. Ein Test ist
+allerdings der falsche Ort, um eine Zusage zu **suchen**: wer wissen will,
+wogegen die Regel schützt, sieht hier nach und nicht in `ha-sicherheit`.
+
+Zu schließen wäre es mit einer Mindestpause zwischen zwei Fahrten desselben
+Antriebs. Das wäre eine neue Sicherheitsregel mit eigener Frist, und sie
+stünde gegen die Erwartung von oben — deshalb **nicht** nebenbei, sondern als
+eigener Auftrag, falls der Bedarf entsteht.
+
 ### Kein strukturiertes Logging
 
 Die Projektregeln verlangen Logging mit Ebenen. Gemeldet wird heute ueber
