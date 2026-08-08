@@ -638,6 +638,27 @@ impl Sicherheitsschicht {
         abbild.behalten(&mut self.recht, |_| false);
     }
 
+    /// Welche Richtung dieses Paar in diesem Augenblick wirklich bestromt.
+    ///
+    /// # Warum diese Auskunft nach oben geht
+    ///
+    /// Die Positionsschaetzung muss zaehlen, was **bestromt** war, nicht was
+    /// befohlen war — waehrend der Umschaltpause bewegt sich nichts, und die
+    /// Laufzeitbegrenzung beendet eine Fahrt, ohne dass es sonst jemand
+    /// erfaehrt. Diese Auskunft hat nur diese Schicht.
+    ///
+    /// Sie ist trotzdem **keine neue Befugnis**: [`Sicherheitsschicht::sollwert`]
+    /// gibt dieselbe Tatsache heute schon je Datenpunkt heraus, nur
+    /// umstaendlicher. Hier wird nichts entschieden und nichts geschrieben —
+    /// die Schicht wiederholt, was sie in diesem Takt ohnehin ins
+    /// Prozessabbild legt. Fachlogik kommt dadurch nicht herein: wer fragt,
+    /// bekommt eine Richtung und keine Erlaubnis.
+    pub fn bestromt(&self, nummer: usize, jetzt: Instant) -> Option<Fahrtrichtung> {
+        self.fahrstaende
+            .get(nummer)?
+            .bestromt(jetzt, self.laufzeit(nummer))
+    }
+
     /// Der Bus wurde neu gescannt. Verwirft jeden Sollwert, dessen Kanal nicht
     /// mehr da ist oder in die andere Richtung zeigt.
     ///

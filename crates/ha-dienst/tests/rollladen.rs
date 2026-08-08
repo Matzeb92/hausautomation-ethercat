@@ -399,3 +399,138 @@ fn eine_umkonfiguration_haelt_den_antrieb_an() {
     );
     assert_eq!(rollladen.verstoesse(), 0);
 }
+
+// ----- Position und Fahrziel -----------------------------------------------
+
+/// **Sicherheitsregel 4 im Durchstich:** nach dem Start ist die Position
+/// unbekannt, und eine Endlagenfahrt stellt sie her.
+///
+/// Der simulierte Antrieb faehrt dabei wirklich — geprueft wird gegen seine
+/// tatsaechliche Lage, nicht nur gegen die Rechnung. Eine Schaetzung, die zwar
+/// in sich stimmt, aber nicht zum Behang passt, waere wertlos.
+#[test]
+fn eine_endlagenfahrt_stellt_die_position_her() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    assert_eq!(
+        anlage.zyklus.position(0),
+        None,
+        "nach dem Start darf es keine Position geben"
+    );
+
+    // Eine halbe Fahrt macht daraus noch nichts: aus einer unbekannten Lage
+    // heraus ist auch die halbe Strecke unbekannt.
+    let halb = (FAHRZEIT.as_millis() / 2 / TAKT.as_millis()) as u32;
+    fahren(&anlage, Fahrt::Ab);
+    let jetzt = takte(&mut anlage, jetzt, halb);
+    assert_eq!(anlage.zyklus.position(0), None);
+
+    // Die Endlagenfahrt mit Zuschlag referenziert.
+    let voll = (FAHRZEIT.as_millis() * 11 / 10 / TAKT.as_millis()) as u32;
+    fahren(&anlage, Fahrt::Ab);
+    let jetzt = takte(&mut anlage, jetzt, voll + 2);
+    assert_eq!(anlage.zyklus.position(0), Some(1000));
+    assert_eq!(
+        rollladen.position_promille(),
+        1000,
+        "die Schätzung sagt unten, der Behang steht woanders"
+    );
+
+    // Und wieder hinauf.
+    fahren(&anlage, Fahrt::Auf);
+    let jetzt = takte(&mut anlage, jetzt, voll + 200);
+    assert_eq!(anlage.zyklus.position(0), Some(0));
+    assert_eq!(rollladen.position_promille(), 0);
+
+    // Ab jetzt wird gerechnet, und die Rechnung trifft den Behang.
+    fahren(&anlage, Fahrt::Ab);
+    takte(&mut anlage, jetzt, halb);
+    let geschaetzt = anlage.zyklus.position(0).expect("bekannt");
+    let wirklich = rollladen.position_promille();
+    assert!(
+        u32::from(geschaetzt).abs_diff(wirklich) <= 20,
+        "Schätzung {geschaetzt}, Behang {wirklich}"
+    );
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// **Der Stopp am Ziel erreicht die Klemme.**
+///
+/// Der Haltbefehl entsteht in der Positionsschaetzung, geht durch dieselbe
+/// Befehlsqueue wie jeder Tastendruck und von dort durch die
+/// Sicherheitsschicht. Geprueft wird deshalb hier und nicht in `ha-kern`: dass
+/// gerechnet wird, sagt noch nicht, dass der Ausgang abfaellt.
+#[test]
+fn eine_zielfahrt_haelt_am_ziel_an() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Erst referenzieren — ohne Position gibt es kein Ziel.
+    let voll = (FAHRZEIT.as_millis() * 11 / 10 / TAKT.as_millis()) as u32;
+    fahren(&anlage, Fahrt::Auf);
+    let jetzt = takte(&mut anlage, jetzt, voll + 2);
+    assert_eq!(anlage.zyklus.position(0), Some(0));
+
+    anlage
+        .absender
+        .senden(Befehl::FahrenNach {
+            datenpunkt: DatenpunktId::neu(AUSGANG),
+            ziel: 500,
+        })
+        .expect("Zyklus lebt");
+
+    // Genug Takte fuer die halbe Fahrt und den Halt.
+    let jetzt = takte(&mut anlage, jetzt, (FAHRZEIT.as_millis() / TAKT.as_millis()) as u32);
+
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(false)),
+        "der Ausgang ist am Ziel nicht abgefallen"
+    );
+    let stand = rollladen.position_promille();
+    assert!(
+        (470..=530).contains(&stand),
+        "der Rollladen steht bei {stand} statt bei 500"
+    );
+
+    // Und er bleibt stehen.
+    takte(&mut anlage, jetzt, 2000);
+    assert_eq!(rollladen.position_promille(), stand);
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// Ohne bekannte Position gibt es keine Richtung zum Ziel. Der Befehl wird
+/// abgewiesen und gezaehlt — es faehrt nichts in eine geratene Richtung.
+#[test]
+fn ohne_position_wird_ein_fahrziel_abgewiesen() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    let vorher = anlage.zyklus.abgelehnte_befehle();
+    anlage
+        .absender
+        .senden(Befehl::FahrenNach {
+            datenpunkt: DatenpunktId::neu(AUSGANG),
+            ziel: 500,
+        })
+        .expect("Zyklus lebt");
+    takte(&mut anlage, jetzt, 200);
+
+    assert_eq!(anlage.zyklus.abgelehnte_befehle(), vorher + 1);
+    assert_eq!(
+        rollladen.position_promille(),
+        0,
+        "es ist in eine geratene Richtung gefahren"
+    );
+    assert_eq!(rollladen.verstoesse(), 0);
+}

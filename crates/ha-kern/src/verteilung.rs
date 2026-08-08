@@ -48,6 +48,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 
 use crate::datenpunkt::{DatenpunktId, Wert};
+use crate::fahrstrecke::Promille;
 use crate::zustandsabbild::Zustandsabbild;
 
 /// Ein festgeschriebener Stand des Zustandsabbilds.
@@ -59,6 +60,25 @@ use crate::zustandsabbild::Zustandsabbild;
 pub struct Zustandsschnappschuss {
     stand: u64,
     werte: BTreeMap<DatenpunktId, Wert>,
+    /// Je Antrieb, in der Reihenfolge der Fahrpaare.
+    antriebe: Vec<Antriebsstand>,
+}
+
+/// Was ein Antrieb ueber seine Lage sagt.
+///
+/// **Beides sind Schaetzungen aus Fahrzeit, keine Messungen.** Es gibt keinen
+/// Geber am Rollladen; was hier steht, ist gerechnete bestromte Zeit. Wer es
+/// anzeigt, sagt das dazu — siehe `crate::fahrstrecke`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Antriebsstand {
+    /// Wo er steht. `None` heisst unbekannt — nicht null.
+    pub position: Option<Promille>,
+    /// Worauf er gerade zufaehrt, falls eine Zielfahrt laeuft.
+    ///
+    /// Die Oberflaeche zeigt daraus die zweite, schwaechere Marke: ein
+    /// Rollladen faehrt zwanzig Sekunden, und ohne sie spraenge der Griff
+    /// unter dem Finger zurueck.
+    pub ziel: Option<Promille>,
 }
 
 impl Zustandsschnappschuss {
@@ -80,6 +100,16 @@ impl Zustandsschnappschuss {
 
     pub fn anzahl(&self) -> usize {
         self.werte.len()
+    }
+
+    /// Der Stand eines Antriebs, ueber seine Nummer im Verzeichnis der
+    /// Fahrpaare.
+    pub fn antrieb(&self, nummer: usize) -> Option<Antriebsstand> {
+        self.antriebe.get(nummer).copied()
+    }
+
+    pub fn antriebe(&self) -> &[Antriebsstand] {
+        &self.antriebe
     }
 
     /// Was sich gegenueber einem aelteren Stand geaendert hat.
@@ -113,8 +143,12 @@ impl Zustandsschnappschuss {
     /// Umkonfigurationen: immer), werden nur Werte ueberschrieben. Erst wenn
     /// sich die Datenpunkte selbst geaendert haben, wird die Ablage neu
     /// aufgebaut.
-    fn uebernehmen(&mut self, abbild: &Zustandsabbild, stand: u64) {
+    fn uebernehmen(&mut self, abbild: &Zustandsabbild, antriebe: &[Antriebsstand], stand: u64) {
         self.stand = stand;
+        // `clear` + `extend` statt Zuweisung: die Kapazitaet bleibt erhalten,
+        // und nach dem ersten Mal wird im Takt nicht mehr allokiert.
+        self.antriebe.clear();
+        self.antriebe.extend_from_slice(antriebe);
 
         let mut passt = self.werte.len() == abbild.anzahl();
         if passt {
@@ -137,9 +171,9 @@ impl Zustandsschnappschuss {
         }
     }
 
-    fn aus(abbild: &Zustandsabbild, stand: u64) -> Self {
+    fn aus(abbild: &Zustandsabbild, antriebe: &[Antriebsstand], stand: u64) -> Self {
         let mut neu = Self::default();
-        neu.uebernehmen(abbild, stand);
+        neu.uebernehmen(abbild, antriebe, stand);
         neu
     }
 }
@@ -172,6 +206,13 @@ pub struct Veroeffentlicher {
     /// Der zuletzt abgeloeste Stand. Haelt ihn kein Leser mehr, wird sein
     /// Speicher wiederverwendet statt freigegeben.
     frei: Option<Arc<Zustandsschnappschuss>>,
+    /// Die zuletzt veroeffentlichten Antriebsstaende.
+    ///
+    /// Nur dafuer da, eine Aenderung zu erkennen: waehrend einer Fahrt aendert
+    /// sich am **Abbild** nichts — der Ausgang steht durchgehend an —, aber die
+    /// Position wandert. Ohne diesen Vergleich fiele die Anzeige waehrend jeder
+    /// Fahrt ein: der Balken stuende still und spraenge am Ende.
+    letzte_antriebe: Vec<Antriebsstand>,
     wiederverwendet: u64,
     neu_angelegt: u64,
 }
@@ -181,10 +222,21 @@ impl Veroeffentlicher {
     ///
     /// Tut nichts, wenn das Abbild unveraendert ist — der Normalfall in einem
     /// stillen Haus. Blockiert nie.
-    pub fn veroeffentlichen(&mut self, abbild: &mut Zustandsabbild) {
-        if !abbild.veraendert() {
+    /// `antriebe` sind die geschaetzten Positionen, je Fahrpaar. Sie wandern
+    /// waehrend einer Fahrt, ohne dass sich am Abbild etwas aendert, und
+    /// zaehlen deshalb als eigener Grund zu veroeffentlichen.
+    ///
+    /// Das kostet waehrend einer Fahrt ungefaehr einen Zeigertausch je
+    /// Promilleschritt — bei zwanzig Sekunden Fahrzeit rund fuenfzig in der
+    /// Sekunde, und genau so oft holt die Bedien-Welt ohnehin ab. In einem
+    /// stillen Haus aendert sich keine Position, und es geschieht weiterhin
+    /// gar nichts.
+    pub fn veroeffentlichen(&mut self, abbild: &mut Zustandsabbild, antriebe: &[Antriebsstand]) {
+        if !abbild.veraendert() && self.letzte_antriebe == antriebe {
             return;
         }
+        self.letzte_antriebe.clear();
+        self.letzte_antriebe.extend_from_slice(antriebe);
 
         self.stand = self.stand.wrapping_add(1);
 
@@ -193,7 +245,7 @@ impl Veroeffentlicher {
             // neu anlegen.
             Some(mut puffer) => match Arc::get_mut(&mut puffer) {
                 Some(inhalt) => {
-                    inhalt.uebernehmen(abbild, self.stand);
+                    inhalt.uebernehmen(abbild, antriebe, self.stand);
                     self.wiederverwendet = self.wiederverwendet.saturating_add(1);
                     puffer
                 }
@@ -201,12 +253,12 @@ impl Veroeffentlicher {
                 // wartet auf niemanden.
                 None => {
                     self.neu_angelegt = self.neu_angelegt.saturating_add(1);
-                    Arc::new(Zustandsschnappschuss::aus(abbild, self.stand))
+                    Arc::new(Zustandsschnappschuss::aus(abbild, antriebe, self.stand))
                 }
             },
             None => {
                 self.neu_angelegt = self.neu_angelegt.saturating_add(1);
-                Arc::new(Zustandsschnappschuss::aus(abbild, self.stand))
+                Arc::new(Zustandsschnappschuss::aus(abbild, antriebe, self.stand))
             }
         };
 
@@ -236,6 +288,7 @@ pub fn verteilung_starten() -> (Arc<Zustandsverteiler>, Veroeffentlicher) {
         verteiler: Arc::clone(&verteiler),
         stand: 0,
         frei: None,
+        letzte_antriebe: Vec::new(),
         wiederverwendet: 0,
         neu_angelegt: 0,
     };
@@ -336,18 +389,18 @@ mod tests {
         assert_eq!(verteiler.lesen().stand(), 0);
 
         abbild.schreiben(&mut recht, &id, Wert::Digital(true));
-        veroeffentlicher.veroeffentlichen(&mut abbild);
+        veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
         assert_eq!(verteiler.lesen().stand(), 1);
         assert_eq!(verteiler.lesen().lesen(&id), Some(Wert::Digital(true)));
 
         // Derselbe Wert noch einmal geschrieben: keine Aenderung, keine
         // Veroeffentlichung. Genau das haelt den stillen Zyklus ruhig.
         abbild.schreiben(&mut recht, &id, Wert::Digital(true));
-        veroeffentlicher.veroeffentlichen(&mut abbild);
+        veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
         assert_eq!(verteiler.lesen().stand(), 1);
 
         abbild.schreiben(&mut recht, &id, Wert::Digital(false));
-        veroeffentlicher.veroeffentlichen(&mut abbild);
+        veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
         assert_eq!(verteiler.lesen().stand(), 2);
     }
 
@@ -360,7 +413,7 @@ mod tests {
         let id = DatenpunktId::neu("licht.kueche");
 
         abbild.schreiben(&mut recht, &id, Wert::Digital(true));
-        veroeffentlicher.veroeffentlichen(&mut abbild);
+        veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
 
         // Ein langsamer Leser haelt seinen Stand fest ...
         let festgehalten = verteiler.lesen();
@@ -368,9 +421,9 @@ mod tests {
         // ... waehrend die Echtzeit-Welt weiterlaeuft.
         for _ in 0..100 {
             abbild.schreiben(&mut recht, &id, Wert::Digital(false));
-            veroeffentlicher.veroeffentlichen(&mut abbild);
+            veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
             abbild.schreiben(&mut recht, &id, Wert::Digital(true));
-            veroeffentlicher.veroeffentlichen(&mut abbild);
+            veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
         }
 
         assert_eq!(festgehalten.lesen(&id), Some(Wert::Digital(true)));
@@ -388,7 +441,7 @@ mod tests {
 
         for lauf in 0..20 {
             abbild.schreiben(&mut recht, &id, Wert::Digital(lauf % 2 == 0));
-            veroeffentlicher.veroeffentlichen(&mut abbild);
+            veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
         }
 
         // Nur die erste Veroeffentlichung muss anlegen: ab da gibt es einen
@@ -405,13 +458,13 @@ mod tests {
         let neu = DatenpunktId::neu("licht.kueche");
 
         abbild.schreiben(&mut recht, &alt, Wert::Digital(true));
-        veroeffentlicher.veroeffentlichen(&mut abbild);
+        veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
         let vorher = verteiler.lesen();
 
         // Umbenannt: der alte Datenpunkt faellt weg, der neue kommt.
         abbild.behalten(&mut recht, |id| id != &alt);
         abbild.schreiben(&mut recht, &neu, Wert::Digital(false));
-        veroeffentlicher.veroeffentlichen(&mut abbild);
+        veroeffentlicher.veroeffentlichen(&mut abbild, &[]);
 
         let mut unterschied = verteiler.lesen().unterschied_zu(&vorher);
         unterschied.sort_by(|links, rechts| links.0.cmp(&rechts.0));

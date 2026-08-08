@@ -16,11 +16,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ha_kern::befehl::{Absender, Empfaenger};
+use ha_kern::befehl::{Absender, Befehl, Empfaenger, Fahrt, Fahrtrichtung, Hoechstdauer};
+use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::fahrpaar::Fahrpaare;
+use ha_kern::fahrstrecke::{Fahrstrecken, Promille};
 use ha_kern::verknuepfung::Verknuepfungen;
-use ha_kern::verteilung::{Betriebszaehler, Veroeffentlicher};
+use ha_kern::verteilung::{Antriebsstand, Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::{Standposteingang, Zuordnung};
 use ha_kern::zustandsabbild::Zustandsabbild;
 use ha_sicherheit::{Sicherheitsfehler, Sicherheitsschicht};
@@ -94,6 +96,27 @@ pub struct Zyklus {
     eigene_befehle: Absender,
     zuordnung: Zuordnung,
     verknuepfungen: Verknuepfungen,
+    /// Die gegenlaeufigen Paare, wie der Zyklus selbst sie braucht.
+    ///
+    /// Die Sicherheitsschicht hat eine eigene Abschrift — sie muss ihr Paar
+    /// auch dann kennen, wenn hier nie jemand nachschlaegt. Hier steht sie
+    /// fuer den einen Weg, der die Nummer eines Paares braucht, bevor die
+    /// Sicherheitsschicht ueberhaupt gefragt wird: das Aufloesen einer
+    /// Zielposition.
+    fahrpaare: Fahrpaare,
+    /// Wo die Antriebe stehen — geschaetzt aus bestromter Zeit.
+    ///
+    /// Wohnt hier und nicht in der Bedien-Welt, aus denselben zwei Gruenden
+    /// wie die Verknuepfungen: der Abholtakt dort ist 20 ms, dieser Takt ist
+    /// 5 ms, und die Laufzeitbegrenzung beendet Fahrten, ohne dass es jemand
+    /// erfaehrt. Wer nur jeden vierten Takt sieht, zaehlt falsch.
+    fahrstrecken: Fahrstrecken,
+    /// Der Puffer, mit dem die Antriebsstaende zur Bedien-Welt gehen.
+    ///
+    /// Ein Feld und keine Ortsvariable: er wird in jedem Takt neu befuellt,
+    /// behaelt dabei seine Kapazitaet und allokiert nach dem ersten Mal nicht
+    /// mehr. Im Takt wird nicht allokiert.
+    antriebsstaende: Vec<Antriebsstand>,
     konfigurationspost: Standposteingang,
     veroeffentlicher: Veroeffentlicher,
     zaehler: Arc<Betriebszaehler>,
@@ -140,7 +163,9 @@ impl Zyklus {
         // ersten Umkonfiguration. Sicherheitsregel 4 sagt ohnehin, dass alle
         // Ausgaenge aus starten — das Anhalten in `fahrpaare_gewechselt` ist
         // hier also folgenlos und trotzdem derselbe Weg.
-        sicherheit.fahrpaare_gewechselt(ausstattung.fahrpaare, Instant::now());
+        let fahrpaare = ausstattung.fahrpaare;
+        let fahrstrecken = Fahrstrecken::neu(&fahrpaare);
+        sicherheit.fahrpaare_gewechselt(fahrpaare.clone(), Instant::now());
 
         Self {
             quelle: ausstattung.quelle,
@@ -150,6 +175,9 @@ impl Zyklus {
             eigene_befehle: ausstattung.eigene_befehle,
             zuordnung: ausstattung.zuordnung,
             verknuepfungen: ausstattung.verknuepfungen,
+            fahrpaare,
+            fahrstrecken,
+            antriebsstaende: Vec::new(),
             konfigurationspost: ausstattung.konfigurationspost,
             veroeffentlicher: ausstattung.veroeffentlicher,
             zaehler: ausstattung.zaehler,
@@ -227,7 +255,13 @@ impl Zyklus {
             // Jede Umkonfiguration haelt dabei jeden Antrieb an — was der
             // Nutzer beim Speichern tat, war Konfigurieren und nicht Bedienen.
             self.sicherheit
-                .fahrpaare_gewechselt(neuer.fahrpaare, jetzt);
+                .fahrpaare_gewechselt(neuer.fahrpaare.clone(), jetzt);
+            // Die Positionen ueberleben eine Umkonfiguration, soweit sie
+            // koennen: wer einen Raum umbenennt, soll nicht die Position jedes
+            // Rollladens verlieren. Eine geaenderte Fahrzeit verwirft sie
+            // trotzdem — sie waere aus der alten Rechnung.
+            self.fahrstrecken.gewechselt(&neuer.fahrpaare);
+            self.fahrpaare = neuer.fahrpaare;
             self.zuordnung = neuer.zuordnung;
             // Das Gedaechtnis der Verknuepfungen faengt damit leer an: der
             // erste Wert nach einer Umkonfiguration ist eine Feststellung und
@@ -240,6 +274,17 @@ impl Zyklus {
         // Dunkeln auf den Lichtschalter drueckt, hat das gemeint und soll es
         // nicht ein zweites Mal tun muessen.
         while let Some(befehl) = self.befehle.abholen() {
+            // Eine Zielposition ist der eine Befehl, der die
+            // Sicherheitsschicht nicht erreicht: welche Richtung dorthin
+            // fuehrt, ergibt sich erst aus der Position, und die ist
+            // Fachlogik. Aufgeloest wird er hier und geht dann als
+            // gewoehnlicher Fahrbefehl **durch dieselbe Queue** — wie eine
+            // Verknuepfung eine Befehlsquelle ist und kein zweiter Weg.
+            if let Befehl::FahrenNach { datenpunkt, ziel } = &befehl {
+                self.fahrziel_aufloesen(datenpunkt, *ziel);
+                continue;
+            }
+
             // **Ein abgelehnter Befehl beendet den Takt nicht.** Bis Phase 1
             // konnte hier nichts fehlschlagen, und der Fehler ging nach oben —
             // was den Prozess beendet haette. Mit den Fahrregeln ist die
@@ -257,7 +302,9 @@ impl Zyklus {
             // Die Rueckkehr wird ueber `wiederherstellung_erledigen` bemerkt,
             // nicht ueber einen weiterhin scheiternden Takt. Der Takt selbst
             // laeuft vollstaendig weiter — Befehle oben, Zaehler hier.
-            self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
+            self.antriebsstaende_sammeln();
+        self.veroeffentlicher
+            .veroeffentlichen(&mut self.abbild, &self.antriebsstaende);
             self.zaehler.takt_gezaehlt();
             return Ok(());
         }
@@ -299,6 +346,8 @@ impl Zyklus {
                     // der letzte. Nichts, worauf hier zu reagieren waere.
                     let _ = queue.senden(befehl);
                 });
+
+                self.positionen_fortschreiben(jetzt);
             }
             Err(fehler) => {
                 // Ein aussichtsloser Fehler wird nicht toleriert und nicht
@@ -312,13 +361,115 @@ impl Zyklus {
                 if self.aufsicht.takt_misslungen(&fehler) >= self.regeln.toleranz {
                     self.aufsicht.stoerung_erklaert(&fehler);
                     self.sicherheit.bus_gestoert(&mut self.abbild, jetzt);
+                    // Waehrend der Toleranz wurde bestromte Zeit gezaehlt, von
+                    // der niemand weiss, ob die Klemmen sie ausgefuehrt haben —
+                    // der Watchdog kann laengst abgeschaltet haben. Das ist ein
+                    // Zehntel Prozent, und „unbekannt" ist trotzdem ehrlicher:
+                    // eine Position, die fast stimmt, sieht aus wie eine, die
+                    // stimmt. Die naechste Fahrt in eine Endlage stellt sie her.
+                    self.fahrstrecken.bus_gestoert();
                 }
             }
         }
 
-        self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
+        self.antriebsstaende_sammeln();
+        self.veroeffentlicher
+            .veroeffentlichen(&mut self.abbild, &self.antriebsstaende);
         self.zaehler.takt_gezaehlt();
         Ok(())
+    }
+
+    /// Schreibt die Positionsschaetzung um diesen Takt fort und haelt an, was
+    /// sein Ziel erreicht hat.
+    ///
+    /// # Warum die Auskunft aus der Sicherheitsschicht kommt
+    ///
+    /// Gezaehlt werden muss die **bestromte** Zeit, nicht die befohlene, und
+    /// wer gerade wirklich Strom fuehrt, weiss allein die Sicherheitsschicht:
+    /// sie haelt Umschaltpause, Laufzeitbegrenzung und Totmannfrist. Gefragt
+    /// wird sie nach genau dem, was sie in diesem Takt ohnehin ins
+    /// Prozessabbild geschrieben hat — sie bekommt dadurch keine Fachlogik und
+    /// die Schaetzung keine Sicherheitsregel.
+    ///
+    /// # Warum der Halt durch die Queue geht
+    ///
+    /// Aus demselben Grund wie bei den Verknuepfungen: es gibt genau eine
+    /// Einmuendung in die Sicherheitsschicht. Der Haltbefehl wirkt damit erst
+    /// im naechsten Takt, also 5 ms spaeter — bei zwanzig Sekunden Fahrzeit
+    /// ein Vierzigstel Promille. Das ist billiger als eine zweite Tuer nach
+    /// unten.
+    fn positionen_fortschreiben(&mut self, jetzt: Instant) {
+        // Feldweise ausgeliehen: die Schaetzung wird veraendert, waehrend die
+        // Sicherheitsschicht nur gelesen wird. Ueber `self` ginge das nicht.
+        let Self {
+            fahrstrecken,
+            sicherheit,
+            fahrpaare,
+            eigene_befehle,
+            ..
+        } = self;
+
+        fahrstrecken.fortschreiben(
+            jetzt,
+            |nummer| sicherheit.bestromt(nummer, jetzt),
+            |nummer| {
+                let Some(paar) = fahrpaare.paar(nummer) else {
+                    return;
+                };
+                let _ = eigene_befehle.senden(Befehl::Fahren {
+                    datenpunkt: paar.auf.clone(),
+                    fahrt: Fahrt::Halt,
+                    dauer: Hoechstdauer::Voll,
+                });
+            },
+        );
+    }
+
+    /// Fuellt den Puffer, mit dem die Antriebsstaende zur Bedien-Welt gehen.
+    ///
+    /// Ohne Allokation nach dem ersten Takt: `clear` behaelt die Kapazitaet.
+    fn antriebsstaende_sammeln(&mut self) {
+        self.antriebsstaende.clear();
+        for nummer in 0..self.fahrstrecken.anzahl() {
+            self.antriebsstaende.push(Antriebsstand {
+                position: self.fahrstrecken.position(nummer),
+                ziel: self.fahrstrecken.ziel(nummer),
+            });
+        }
+    }
+
+    /// Macht aus einer Zielposition eine Richtung — oder verwirft sie.
+    ///
+    /// Die Ablehnung wird gezaehlt wie jede andere: „die Position ist
+    /// unbekannt" ist kein Fehler in der Anlage, sondern eine Auskunft ueber
+    /// unser Wissen. Ausgefuehrt wird dann nichts, und das ist richtiger, als
+    /// in eine geratene Richtung zu fahren.
+    fn fahrziel_aufloesen(&mut self, datenpunkt: &DatenpunktId, ziel: u16) {
+        let Some(nummer) = self.fahrpaare.nummer(datenpunkt) else {
+            self.zaehler.befehl_abgelehnt();
+            return;
+        };
+
+        match self.fahrstrecken.ziel_setzen(nummer, ziel) {
+            Ok(richtung) => {
+                let fahrt = match richtung {
+                    Fahrtrichtung::Auf => Fahrt::Auf,
+                    Fahrtrichtung::Ab => Fahrt::Ab,
+                };
+                // Ueber die Queue, nicht direkt in die Sicherheitsschicht:
+                // eine Einmuendung, immer dieselbe.
+                let _ = self.eigene_befehle.senden(Befehl::Fahren {
+                    datenpunkt: datenpunkt.clone(),
+                    fahrt,
+                    // Begrenzt wird die Fahrt von der Laufzeitbegrenzung; der
+                    // Stopp am Ziel kommt aus der Schaetzung. Eine Totmannfrist
+                    // waere hier falsch — niemand haelt einen Finger auf einen
+                    // Zielbefehl.
+                    dauer: Hoechstdauer::Voll,
+                });
+            }
+            Err(_) => self.zaehler.befehl_abgelehnt(),
+        }
     }
 
     /// Holt den Bus zurueck, wenn die Wartezeit abgelaufen ist.
@@ -532,7 +683,9 @@ impl Zyklus {
 
         self.aufsicht.stoerung_erklaert(grund);
         self.sicherheit.bus_gestoert(&mut self.abbild, Instant::now());
-        self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
+        self.antriebsstaende_sammeln();
+        self.veroeffentlicher
+            .veroeffentlichen(&mut self.abbild, &self.antriebsstaende);
         thread::sleep(ABSCHIEDSFRIST);
         fehler
     }
@@ -543,6 +696,16 @@ impl Zyklus {
     /// `Zustandsverteiler`, weil sie den Zyklus dabei nicht aufhalten darf.
     pub fn abbild(&self) -> &Zustandsabbild {
         &self.abbild
+    }
+
+    /// Die geschaetzte Position eines Antriebs — **eine Schaetzung aus
+    /// Fahrzeit, keine Messung.**
+    ///
+    /// Wie [`Zyklus::abbild`] nur fuer den Besitzer des Zyklus; die Bedien-Welt
+    /// bekommt sie ueber den `Zustandsverteiler`, damit sie den Takt nicht
+    /// aufhaelt.
+    pub fn position(&self, nummer: usize) -> Option<Promille> {
+        self.fahrstrecken.position(nummer)
     }
 
     /// Lesender Blick auf die Zuordnung.

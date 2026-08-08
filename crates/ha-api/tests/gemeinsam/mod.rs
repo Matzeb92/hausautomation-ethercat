@@ -80,7 +80,7 @@ impl Aufbau {
     pub fn melden(&mut self, id: &str, wert: bool) {
         self.abbild
             .schreiben(&mut self.recht, &DatenpunktId::neu(id), Wert::Digital(wert));
-        self.veroeffentlicher.veroeffentlichen(&mut self.abbild);
+        self.veroeffentlicher.veroeffentlichen(&mut self.abbild, &[]);
     }
 }
 
