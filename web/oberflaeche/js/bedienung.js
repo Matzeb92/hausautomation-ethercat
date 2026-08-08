@@ -10,13 +10,18 @@
 import * as api from "./api.js";
 import * as befehle from "./befehle.js";
 import { melden } from "./meldung.js";
-import { verbunden, wert } from "./verbindung.js";
+import { antriebsstand, verbunden, wert } from "./verbindung.js";
+import { haltbar } from "./halten.js";
 import {
   fahrziele,
   fahrzustandAbleiten,
   fahrzustandstext,
+  FEINSCHRITT,
+  fuellhoehe,
+  positionstext,
   schaltziel,
   zustandAbleiten,
+  ziehbarkeit,
   zustandstext,
   ZUSTAND,
 } from "./zustand.js";
@@ -159,15 +164,29 @@ function kachel(geraet) {
  * Antrieb sind es drei, und keine davon ist die naheliegende. Waere die Flaeche
  * eine Taste, muesste sie raten, was gemeint war.
  *
- * Bewusst ohne Schieber, ohne Positionsanzeige und ohne Gedruecktahlten: die
- * kommen mit Phase 2b und 2c. Was hier steht, ist das Noetigste, um einen
- * Antrieb ueberhaupt vom Panel aus zu bewegen — und damit die Verriegelung an
- * echter Hardware zu pruefen.
+ * # Warum in der Zeile kein Schieber steht
+ *
+ * Er wuerde beim Vorbeigehen verstellt. Eine Raumzeile ist eine Uebersicht,
+ * kein Bedienfeld fuer eine genaue Position — wer die will, oeffnet die
+ * Detailansicht. Dort ist der Schieber, und dort ist er auch gegen Streifen
+ * geschuetzt.
  */
 function fahrkachel(geraet) {
   const element = document.createElement("div");
   element.className = "kachel kachel-antrieb";
   element.dataset.schaltbar = "nein";
+
+  // # Warum der linke Teil die Taste ist und nicht die ganze Kachel
+  //
+  // Antippen soll die Detailansicht oeffnen, und die Kachel traegt zugleich
+  // drei Fahrtasten. Verschachtelte `<button>` sind ungueltiges HTML, und ein
+  // Klick, der von den Tasten nach oben durchschlaegt und dort wieder
+  // abgefangen wird, ist eine Falle fuer jede spaetere Aenderung. Also ist
+  // nicht die Kachel die Taste, sondern ihr Anzeigeteil — die Fahrtasten
+  // stehen als Geschwister daneben, und beide Trefferflaechen sind eindeutig.
+  const oeffner = document.createElement("button");
+  oeffner.type = "button";
+  oeffner.className = "kachel-oeffnen";
 
   const sinnbild = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   sinnbild.setAttribute("class", "sinnbild");
@@ -185,12 +204,53 @@ function fahrkachel(geraet) {
   // Ein zu langer Name wird abgeschnitten statt umgebrochen. Damit er dabei
   // nicht verloren geht, steht er hier noch einmal ganz.
   name.title = geraet.name;
+  // Die Position steht **in** der Zustandszeile und nicht als eigene Spalte
+  // daneben. Als Spalte nahm sie dem Namen die letzten Pixel — „Rollladen
+  // Süd" wurde zu „Rollladen S…", und breiter laesst sich die Kachel nicht
+  // machen: wie breit sie ist, entscheidet die Spaltenzahl des Rasters, nicht
+  // ihr Mindestmass. In der Zustandszeile ist ohnehin der Ort, an dem die
+  // Kachel sagt, was gerade los ist.
+  const unterzeile = document.createElement("span");
+  unterzeile.className = "kachel-unterzeile";
+  const position = document.createElement("span");
+  position.className = "kachel-position";
   const zustand = document.createElement("span");
   zustand.className = "kachel-zustand";
-  text.append(name, zustand);
+  unterzeile.append(position, zustand);
+  text.append(name, unterzeile);
 
+  oeffner.append(sinnbild, text);
+  oeffner.addEventListener("click", () => detailOeffnen(geraet.id));
+
+  const tasten = fahrtastenreihe(geraet);
+
+  element.append(oeffner, tasten);
+  kacheln.set(geraet.id, {
+    element,
+    zeichen,
+    zustand,
+    position,
+    geraet,
+    antrieb: true,
+  });
+  return element;
+}
+
+/**
+ * Die drei Fahrtasten — dieselben in der Kachel wie in der Detailansicht.
+ *
+ * Auf und Ab koennen zweierlei: kurzes Antippen faehrt bis in die Endlage
+ * durch, Gedrueckthalten faehrt nur, solange der Finger liegt. Beides haengt
+ * an [`haltbar`](./halten.js); hier steht nur, was dabei abgeschickt wird.
+ *
+ * **Stop kann das nicht** und bekommt deshalb keinen Halter: einen Halt
+ * gedrueckt zu halten ergibt nichts, was ein einzelner Befehl nicht schon
+ * taete.
+ */
+function fahrtastenreihe(geraet) {
   const tasten = document.createElement("div");
   tasten.className = "fahrtasten";
+
   for (const { fahrt, beschriftung, zeichen: symbol } of FAHRTASTEN) {
     const taste = document.createElement("button");
     taste.type = "button";
@@ -200,13 +260,19 @@ function fahrkachel(geraet) {
     // Das Symbol allein ist fuer die Sprachausgabe nichts.
     taste.setAttribute("aria-label", `${geraet.name}: ${beschriftung}`);
     taste.title = beschriftung;
-    taste.addEventListener("click", () => fahren(geraet, fahrt));
+
+    if (fahrt === "halt") {
+      taste.addEventListener("click", () => fahren(geraet, fahrt));
+    } else {
+      haltbar(taste, {
+        getastet: () => fahren(geraet, fahrt, true),
+        durchfahren: () => fahren(geraet, fahrt),
+        anhalten: () => fahren(geraet, "halt"),
+      });
+    }
     tasten.append(taste);
   }
-
-  element.append(sinnbild, text, tasten);
-  kacheln.set(geraet.id, { element, zeichen, zustand, geraet, antrieb: true });
-  return element;
+  return tasten;
 }
 
 function sinnbildname(geraet, zustand) {
@@ -243,10 +309,23 @@ export function zeichnen() {
       teile.zeichen.setAttribute("href", sinnbildname(teile.geraet, zustand));
     }
 
+    let beschriftung = `${teile.geraet.name}: ${text}`;
+    if (teile.antrieb) {
+      const stand = antriebsstand(teile.geraet.antrieb_nummer);
+      const prozent = stand ? stand.position_prozent : null;
+      teile.position.textContent = positionstext(prozent);
+      // Unbekannt ist ein Strich — und die Kachel schraffiert schon ueber
+      // ihren Zustand. Beides sagt dasselbe, keins ersetzt das andere.
+      teile.position.dataset.bekannt = typeof prozent === "number" ? "ja" : "nein";
+      beschriftung += `, ${positionstext(prozent)}`;
+    }
+
     // Der Name allein sagt nichts ueber den Zustand — fuer die Sprachausgabe
     // gehoert er dazu.
-    teile.element.setAttribute("aria-label", `${teile.geraet.name}: ${text}`);
+    teile.element.setAttribute("aria-label", beschriftung);
   }
+
+  detailZeichnen();
 }
 
 /**
@@ -257,7 +336,7 @@ export function zeichnen() {
  * fuer Fahrbefehle — sie kennt weiterhin nur Datenpunkte mit einem Zielwert,
  * und `abgleichen()` loescht jeden Vermerk, sobald die Anlage ihn meldet.
  */
-async function fahren(geraet, fahrt) {
+async function fahren(geraet, fahrt, gehalten = false) {
   if (!verbunden()) return;
 
   const punkte = geraet.datenpunkte || {};
@@ -271,7 +350,7 @@ async function fahren(geraet, fahrt) {
   befehle.vermerken(punkte.ab, ziele.ab);
 
   try {
-    await api.geraetFahren(geraet.id, fahrt);
+    await api.geraetFahren(geraet.id, fahrt, gehalten);
   } catch (fehler) {
     // Abgelehnt heisst: nichts ist unterwegs. Beide Vermerke fallen weg, sonst
     // behauptet die Kachel eine Bewegung, die nie begonnen hat.
@@ -299,6 +378,209 @@ async function schalten(geraet) {
     // Abgelehnt heisst: nichts ist unterwegs. Der Wartezustand waere eine
     // Behauptung ueber die Anlage, die nicht stimmt.
     befehle.verwerfen(datenpunkt);
+    melden(`${geraet.name}: ${fehler.message}`, "fehler");
+  }
+}
+
+// ----- Detailansicht ---------------------------------------------------------
+
+/**
+ * Die Detailansicht eines Antriebs: grosse Prozentanzeige, senkrechter
+ * Schieber, Feintasten, Auf/Stop/Ab.
+ *
+ * # Warum der Schieber hier steht und nicht in der Zeile
+ *
+ * In der Raumzeile wuerde er beim Vorbeigehen verstellt. Eine Zeile ist eine
+ * Uebersicht; wer eine genaue Position will, oeffnet die Ansicht dafuer. Das
+ * ist zugleich der Streifschutz, den `docs/gestaltung.md` verlangt — nicht
+ * ueber eine Verzoegerung, sondern dadurch, dass man den Schieber erst
+ * aufmachen muss.
+ */
+const detail = {
+  dialog: null,
+  geraet: null,
+  /** Waehrend des Ziehens: die Position, auf die der Finger zeigt. */
+  gezogen: null,
+};
+
+function detailOeffnen(geraetId) {
+  const geraet = geraete.find((eintrag) => eintrag.id === geraetId);
+  if (!geraet) return;
+
+  detail.geraet = geraet;
+  detail.gezogen = null;
+  if (!detail.dialog) detail.dialog = detailBauen();
+
+  detail.dialog.querySelector(".detail-name").textContent = geraet.name;
+  const tastenplatz = detail.dialog.querySelector(".detail-tasten");
+  tastenplatz.replaceChildren(fahrtastenreihe(geraet));
+
+  detailZeichnen();
+  detail.dialog.showModal();
+}
+
+function detailBauen() {
+  const dialog = document.createElement("dialog");
+  dialog.className = "detail";
+  dialog.innerHTML = `
+    <h2 class="detail-name"></h2>
+    <p class="detail-prozent"></p>
+    <p class="detail-zustand leise"></p>
+    <div class="schieber">
+      <div class="schieber-bahn">
+        <div class="schieber-fuellung"></div>
+        <div class="schieber-ziel" hidden></div>
+        <div class="schieber-griff"></div>
+      </div>
+    </div>
+    <p class="detail-gesperrt warnung" hidden></p>
+    <div class="detail-fein"></div>
+    <div class="detail-tasten"></div>
+    <button type="button" class="taste detail-schliessen">Schließen</button>
+  `;
+
+  const fein = dialog.querySelector(".detail-fein");
+  for (const schritt of [-FEINSCHRITT, FEINSCHRITT]) {
+    const taste = document.createElement("button");
+    taste.type = "button";
+    taste.className = "fahrtaste feintaste";
+    taste.textContent = schritt < 0 ? `−${FEINSCHRITT} %` : `+${FEINSCHRITT} %`;
+    taste.setAttribute(
+      "aria-label",
+      schritt < 0 ? `${FEINSCHRITT} % weiter öffnen` : `${FEINSCHRITT} % weiter schließen`
+    );
+    taste.addEventListener("click", () => feinschritt(schritt));
+    fein.append(taste);
+  }
+
+  dialog
+    .querySelector(".detail-schliessen")
+    .addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    detail.geraet = null;
+    detail.gezogen = null;
+  });
+
+  schieberBedienbar(dialog.querySelector(".schieber-bahn"));
+  document.body.append(dialog);
+  return dialog;
+}
+
+/** Der Antriebsstand des gerade offenen Geraets. */
+function detailStand() {
+  if (!detail.geraet) return null;
+  return antriebsstand(detail.geraet.antrieb_nummer);
+}
+
+function detailZeichnen() {
+  if (!detail.dialog || !detail.geraet || !detail.dialog.open) return;
+
+  // Das Geraet aus der Liste neu holen: eine Umkonfiguration kann die
+  // Fahrzeit geaendert haben, und dann gilt die Sperre anders.
+  const frisch = geraete.find((eintrag) => eintrag.id === detail.geraet.id);
+  if (frisch) detail.geraet = frisch;
+
+  const stand = detailStand();
+  const ist = stand ? stand.position_prozent : null;
+  const ziel = stand ? stand.fahrziel_prozent : null;
+  const zustand = fahrzustandAbleiten(fahrlageVon(detail.geraet));
+
+  detail.dialog.dataset.zustand = zustand;
+  detail.dialog.querySelector(".detail-prozent").textContent = positionstext(ist);
+  detail.dialog.querySelector(".detail-zustand").textContent = fahrzustandstext(
+    zustand,
+    detail.geraet.verfuegbar
+  );
+
+  // **Die Ist-Marke zeigt immer das Ist**, auch waehrend gezogen wird. Wer
+  // zieht, verschiebt das Ziel, nicht den Rollladen — und ein Rollladen
+  // braucht zwanzig Sekunden. Spraenge die Fuellung dem Finger nach, spraenge
+  // sie beim Loslassen wieder zurueck.
+  const fuellung = detail.dialog.querySelector(".schieber-fuellung");
+  fuellung.style.height = `${fuellhoehe(ist)}%`;
+
+  const griff = detail.dialog.querySelector(".schieber-griff");
+  griff.style.top = `${fuellhoehe(ist)}%`;
+
+  // Die zweite, schwaechere Marke: wohin es geht. Waehrend des Ziehens ist
+  // das der Finger, sonst das Fahrziel aus der Anlage.
+  const zielmarke = detail.dialog.querySelector(".schieber-ziel");
+  const zielwert = detail.gezogen !== null ? detail.gezogen : ziel;
+  const zielSichtbar = typeof zielwert === "number";
+  zielmarke.hidden = !zielSichtbar;
+  if (zielSichtbar) zielmarke.style.top = `${fuellhoehe(zielwert)}%`;
+
+  const { ziehbar, grund } = ziehbarkeit(detail.geraet);
+  const hinweis = detail.dialog.querySelector(".detail-gesperrt");
+  hinweis.hidden = ziehbar;
+  hinweis.textContent = grund || "";
+  detail.dialog.dataset.ziehbar = ziehbar ? "ja" : "nein";
+  for (const taste of detail.dialog.querySelectorAll(".feintaste")) {
+    taste.disabled = !ziehbar;
+  }
+}
+
+/**
+ * Macht die Schieberbahn ziehbar.
+ *
+ * Beim Loslassen geht ein Fahrbefehl auf die Zielposition. Waehrend des
+ * Ziehens geht **nichts** hinunter: sonst waere jede Fingerbewegung eine
+ * Fahrt, und der Antrieb ruckelte dem Finger hinterher.
+ */
+function schieberBedienbar(bahn) {
+  let zeigerId = null;
+
+  const ausEreignis = (ereignis) => {
+    const masse = bahn.getBoundingClientRect();
+    if (masse.height === 0) return 0;
+    const anteil = (ereignis.clientY - masse.top) / masse.height;
+    return Math.min(100, Math.max(0, anteil * 100));
+  };
+
+  bahn.addEventListener("pointerdown", (ereignis) => {
+    if (!ziehbarkeit(detail.geraet).ziehbar) return;
+    zeigerId = ereignis.pointerId;
+    bahn.setPointerCapture(zeigerId);
+    detail.gezogen = ausEreignis(ereignis);
+    detailZeichnen();
+  });
+
+  bahn.addEventListener("pointermove", (ereignis) => {
+    if (zeigerId === null) return;
+    detail.gezogen = ausEreignis(ereignis);
+    detailZeichnen();
+  });
+
+  const loslassen = async (abbruch) => {
+    if (zeigerId === null) return;
+    const ziel = detail.gezogen;
+    zeigerId = null;
+    detail.gezogen = null;
+    detailZeichnen();
+    if (abbruch || ziel === null || !detail.geraet) return;
+    await fahrzielSetzen(detail.geraet, ziel);
+  };
+
+  bahn.addEventListener("pointerup", () => loslassen(false));
+  // Abgebrochen heisst: der Finger ist weg, ohne dass jemand losgelassen
+  // haette. Dann faehrt nichts — eine Fahrt auf eine Position, die niemand
+  // bestaetigt hat, waere geraten.
+  bahn.addEventListener("pointercancel", () => loslassen(true));
+  bahn.addEventListener("lostpointercapture", () => loslassen(true));
+}
+
+function feinschritt(schritt) {
+  const stand = detailStand();
+  const ist = stand ? stand.position_prozent : null;
+  if (typeof ist !== "number" || !detail.geraet) return;
+  fahrzielSetzen(detail.geraet, Math.min(100, Math.max(0, ist + schritt)));
+}
+
+async function fahrzielSetzen(geraet, prozent) {
+  if (!verbunden()) return;
+  try {
+    await api.geraetFahrziel(geraet.id, Math.round(prozent));
+  } catch (fehler) {
     melden(`${geraet.name}: ${fehler.message}`, "fehler");
   }
 }

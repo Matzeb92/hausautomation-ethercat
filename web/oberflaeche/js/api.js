@@ -94,9 +94,21 @@ export const geraetLoeschen = (id) => anfragen("DELETE", `/api/geraete/${id}`);
 
 export const geraetSchalten = (id, an) => anfragen("POST", `/api/geraete/${id}/schalten`, { an });
 
-/** `fahrt` ist „auf", „ab" oder „halt". */
-export const geraetFahren = (id, fahrt) =>
-  anfragen("POST", `/api/geraete/${id}/fahren`, { fahrt });
+/**
+ * `fahrt` ist „auf", „ab" oder „halt".
+ *
+ * `gehalten` unterscheidet die beiden Gesten: `false` (die Vorgabe) faehrt bis
+ * in die Endlage durch, `true` gilt nur fuer die Totmannfrist und muss
+ * nachgeschickt werden, solange der Finger liegt. Die Frist selbst steht im
+ * Backend und wird dort erzwungen — diese Seite kennt sie nicht und setzt sie
+ * nicht.
+ */
+export const geraetFahren = (id, fahrt, gehalten = false) =>
+  anfragen("POST", `/api/geraete/${id}/fahren`, { fahrt, gehalten });
+
+/** Faehrt auf eine Position in Prozent. 0 = ganz oben, 100 = ganz unten. */
+export const geraetFahrziel = (id, prozent) =>
+  anfragen("POST", `/api/geraete/${id}/fahrziel`, { prozent });
 
 // ----- Verknuepfungen --------------------------------------------------------
 

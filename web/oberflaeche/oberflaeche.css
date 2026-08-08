@@ -804,3 +804,211 @@ dialog h2 {
     flex: 1 1 100%;
   }
 }
+
+/* ----- Antrieb: Position, Detailansicht, Schieber -------------------------- */
+
+/*
+ * Der Anzeigeteil der Antriebskachel ist die Taste, die die Detailansicht
+ * oeffnet — nicht die ganze Kachel. Verschachtelte Tasten gibt es nicht, und
+ * die Fahrtasten daneben bleiben eigene Trefferflaechen.
+ *
+ * Sie sieht bewusst **nicht** wie eine Taste aus: sie traegt schon die Flaeche
+ * der Kachel. Was sie anbietet, zeigt sich beim Druecken.
+ */
+.kachel-oeffnen {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kachel-oeffnen:active {
+  filter: brightness(1.15);
+}
+
+/*
+ * Position und Zustand teilen sich eine Zeile: „45 % · fährt ab".
+ *
+ * Die Position als eigene Spalte rechts nahm dem Namen die letzten Pixel, und
+ * breiter laesst sich die Kachel nicht machen — ihre Breite ergibt sich aus
+ * der Spaltenzahl des Rasters. Hier kostet sie den Namen nichts.
+ */
+.kachel-unterzeile {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kachel-position {
+  font-size: var(--schrift-klein);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kachel-position::after {
+  content: "·";
+  margin-left: 6px;
+  font-weight: 400;
+  opacity: 0.6;
+}
+
+/* Unbekannt ist ein Strich, und der soll nicht wie eine Zahl aussehen. */
+.kachel-position[data-bekannt="nein"] {
+  color: var(--text-leise);
+  font-weight: 400;
+}
+
+.detail {
+  min-width: min(92vw, 22rem);
+  padding: var(--abstand-gross);
+  background: var(--flaeche);
+  color: var(--text);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+}
+
+.detail::backdrop {
+  background: oklch(0% 0 0 / 0.5);
+}
+
+.detail-prozent {
+  margin: 0;
+  font-size: var(--schrift-titel);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-zustand {
+  margin: 0 0 var(--abstand-gross);
+}
+
+.detail-fein,
+.detail-tasten {
+  display: flex;
+  gap: var(--abstand);
+  margin-top: var(--abstand-gross);
+}
+
+/* Feintasten sind fingergerecht — nicht kleiner als eine Fahrtaste. */
+.feintaste {
+  flex: 1;
+  font-size: var(--schrift);
+}
+
+/*
+ * Gesperrt, weil es keine Position gibt, auf die sie sich beziehen koennten.
+ * Das muss man sehen: eine Taste, die aussieht wie eine Taste und nichts tut,
+ * laesst den Bediener den Fehler bei sich suchen.
+ */
+.feintaste:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.detail-schliessen {
+  margin-top: var(--abstand-gross);
+  width: 100%;
+}
+
+/*
+ * Der Schieber.
+ *
+ * Senkrecht, und die Fuellung stellt den **Rollladen selbst** dar: sie waechst
+ * von oben nach unten, wie der Behang am Fenster. Ein leerer Balken heisst
+ * offen, ein voller geschlossen.
+ */
+.schieber {
+  display: flex;
+  justify-content: center;
+  margin: var(--abstand-gross) 0;
+}
+
+.schieber-bahn {
+  position: relative;
+  width: 3rem;
+  height: 14rem;
+  background: var(--bahn);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+  overflow: visible;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.schieber-fuellung {
+  position: absolute;
+  inset: 0 0 auto 0;
+  background: var(--rollladen-zu);
+  border-radius: var(--rundung) var(--rundung) 0 0;
+}
+
+/*
+ * Der Griff ist **breiter als seine Bahn** und ueberragt sie beidseitig. Ein
+ * Griff, der schmaler ist als die Bahn, wirkt aufgesetzt — so steht es in
+ * `docs/gestaltung.md`, und es stimmt.
+ *
+ * Sichtbar schmal, Greifflaeche gross: das Kaestchen ist ein paar Pixel hoch,
+ * angefasst wird ueber die volle Trefferflaeche darum herum.
+ */
+.schieber-griff {
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  height: 10px;
+  margin-top: -5px;
+  background: var(--rollladen);
+  border-radius: 5px;
+  pointer-events: none;
+}
+
+.schieber-griff::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc((10px - var(--treffer)) / 2);
+  height: var(--treffer);
+}
+
+/*
+ * Die zweite Marke: wohin es geht. Schwaecher als die Ist-Marke, als Umriss.
+ *
+ * Ohne sie spraenge der Griff unter dem Finger zurueck — die Anzeige zeigt das
+ * Ist, und ein Rollladen faehrt zwanzig Sekunden. Am Ziel verschwindet sie.
+ */
+.schieber-ziel {
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  height: 10px;
+  margin-top: -5px;
+  border: var(--rand) dashed var(--rollladen);
+  border-radius: 5px;
+  pointer-events: none;
+}
+
+/* Ohne bekannte Position gibt es nichts zu ziehen — und das muss man sehen. */
+.detail[data-ziehbar="nein"] .schieber-bahn {
+  background: var(--unbekannt-grund);
+  cursor: not-allowed;
+}
+
+.detail[data-ziehbar="nein"] .schieber-griff,
+.detail[data-ziehbar="nein"] .schieber-fuellung {
+  display: none;
+}
+
+/* Eine gehaltene Fahrtaste zeigt, dass sie gehalten wird. */
+.fahrtaste[data-gehalten="ja"] {
+  background: var(--rollladen);
+  color: var(--rollladen-zu-text);
+}

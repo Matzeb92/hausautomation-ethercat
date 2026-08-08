@@ -22,6 +22,17 @@ const LAENGSTE_WARTEZEIT = 10000;
 const werte = new Map();
 
 /**
+ * Position und Fahrziel je Antrieb, in der Reihenfolge der Fahrpaare.
+ *
+ * **Schaetzungen aus Fahrzeit, keine Messungen** — es gibt keinen Geber am
+ * Rollladen. `null` heisst unbekannt und ist nicht null Prozent.
+ *
+ * Anders als die Werte kommt das immer vollstaendig und nicht als
+ * Unterschied: es sind eine Handvoll Zahlen je Anlage.
+ */
+let antriebe = [];
+
+/**
  * Was die Anlage ueber ihren Bus sagt. `null`, solange nichts gemeldet wurde.
  *
  * Das ist **nicht** dasselbe wie der Verbindungszustand dieses Browsers. Zwei
@@ -80,6 +91,17 @@ export function wert(name) {
   return gemeldet === undefined ? null : gemeldet;
 }
 
+/**
+ * Der Stand eines Antriebs ueber die Nummer seines Fahrpaares.
+ *
+ * Die Nummer steht am Geraet (`antrieb_nummer`) und bleibt, bis jemand die
+ * Konfiguration aendert — dann laedt die Seite die Geraete ohnehin neu.
+ */
+export function antriebsstand(nummer) {
+  if (typeof nummer !== "number") return null;
+  return antriebe[nummer] || null;
+}
+
 export function verbunden() {
   return offen;
 }
@@ -120,6 +142,10 @@ function uebernehmen(nachricht) {
     // Eine Nachrichtenart, die dieser Stand nicht kennt, ist kein Fehler: der
     // Server darf neue dazunehmen, ohne alte Browser abzuhaengen.
     return;
+  }
+
+  if (Array.isArray(nachricht.antriebe)) {
+    antriebe = nachricht.antriebe;
   }
 
   for (const [name, gemeldet] of Object.entries(nachricht.werte || {})) {

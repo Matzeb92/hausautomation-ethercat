@@ -559,11 +559,16 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
             // Der Antriebsstand haengt am Fahrpaar, nicht am Datenpunkt: die
             // Position gehoert dem Geraet als Ganzem. Benannt wird das Paar
             // ueber den Auf-Ausgang, dieselbe Festlegung wie beim Fahrbefehl.
-            let antrieb = zeile
+            // Die Nummer des Fahrpaares geht **mit hinaus**: der WebSocket
+            // schickt die Positionen als Liste in genau dieser Reihenfolge,
+            // und die Oberflaeche muss sie ihren Geraeten zuordnen koennen.
+            // Sie nach jedem Takt je Geraet nachzuschlagen hiesse, die
+            // Datenbank im Abholtakt zu befragen.
+            let nummer = zeile
                 .rollen
                 .get(Rolle::Auf.als_text())
-                .and_then(|name| welt.fahrpaare().nummer(&DatenpunktId::neu(name.as_str())))
-                .and_then(|nummer| stand.antrieb(nummer));
+                .and_then(|name| welt.fahrpaare().nummer(&DatenpunktId::neu(name.as_str())));
+            let antrieb = nummer.and_then(|nummer| stand.antrieb(nummer));
 
             let verfuegbar = zeile.rollen.values().all(|name| {
                 zuordnung
@@ -591,6 +596,7 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // **Schaetzung aus Fahrzeit, keine Messung** — es gibt keinen
                 // Geber am Rollladen. `null` heisst unbekannt und ist nicht
                 // null Prozent.
+                "antrieb_nummer": nummer,
                 "position_prozent": antrieb.map(|stand| prozent(stand.position)).unwrap_or(Value::Null),
                 "fahrziel_prozent": antrieb.map(|stand| prozent(stand.ziel)).unwrap_or(Value::Null),
                 // Die gemessene Fahrzeit, oder `null`. Ohne sie gibt es keine

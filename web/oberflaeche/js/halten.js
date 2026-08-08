@@ -1,0 +1,174 @@
+/**
+ * Tippen und Halten auf einer Fahrtaste.
+ *
+ * # Das Aufhoeren ist die Sicherheitsfunktion
+ *
+ * Ein gehaltener Fahrbefehl gilt im Backend nur 300 ms. Solange der Finger
+ * liegt, schickt diese Seite ihn nach; hoert sie auf, steht der Antrieb. Damit
+ * ist **das Aufhoeren** und nicht das Anfangen die Stelle, an der es darauf
+ * ankommt.
+ *
+ * Sauberes Loslassen ist dabei nur einer von vielen Wegen, wie ein Finger
+ * verschwindet: `pointercancel`, ein Fokuswechsel, ein Tabwechsel, ein
+ * Verbindungsabriss, ein abgestuerzter Renderer, ein zugeklappter Deckel — und
+ * Wege, die hier niemand aufgezaehlt hat. Eine Liste von Endereignissen waere
+ * eine Sperrliste, und die vergessene Zeile ist ein Antrieb, der weiterfaehrt,
+ * wenn niemand mehr zusieht.
+ *
+ * Deshalb ist die Regel andersherum gebaut, in
+ * [`nachschubErlaubt`](./zustand.js): **nachgeschickt wird nur, solange positiv
+ * feststeht, dass der Finger liegt**, und das wird in jedem Takt neu geprueft.
+ * Die Ereignisse unten sind nur der schnellere Weg zum selben Ergebnis; die
+ * Zusage haengt nicht an ihnen. Ein verpasstes Ereignis kostet einen Takt.
+ *
+ * Faellt die Seite ganz aus, feuert der Takt nicht, also wird nichts
+ * geschickt, also stoppt der Antrieb. Der Ausfall dieses Moduls ist der
+ * sichere Zustand.
+ *
+ * # Warum ueberhaupt zwei Gesten an einer Taste
+ *
+ * Kurzes Antippen faehrt bis in die Endlage durch — das ist der Alltagsfall
+ * und referenziert nebenbei die Position. Gedrueckthalten faehrt nur, solange
+ * der Finger liegt. Welche der beiden gemeint war, weiss man beim Aufsetzen
+ * noch nicht.
+ *
+ * Aufgeloest wird das, indem **sofort** der getastete Befehl geht: der Antrieb
+ * laeuft ohne merkliche Verzoegerung an, begrenzt auf 300 ms. Kommt das
+ * Loslassen schnell genug, war es ein Tipper, und der durchfahrende Befehl
+ * loest den getasteten ab — die Sicherheitsschicht behandelt das als dieselbe
+ * Fahrt und faengt die Laufzeitbegrenzung nicht neu an.
+ */
+
+import { NACHSCHUBTAKT, nachschubErlaubt } from "./zustand.js";
+import { verbunden } from "./verbindung.js";
+
+/**
+ * Bis hierhin gilt ein Druck als Tipper.
+ *
+ * Ueber der Totmannfrist waere sinnlos: dann haette der Antrieb zwischendurch
+ * schon gestanden. Deutlich darunter faende kaum jemand die Grenze.
+ */
+const ANTIPPGRENZE = 250;
+
+/**
+ * Macht eine Taste tipp- und haltbar.
+ *
+ * @param {HTMLElement} taste
+ * @param {object} handlungen
+ * @param {() => void} handlungen.getastet   Ein gehaltener Fahrbefehl
+ * @param {() => void} handlungen.durchfahren Ein Tipper: bis zur Endlage
+ * @param {() => void} handlungen.anhalten   Nach dem Loslassen eines Halters
+ * @returns {() => void} loest die Ueberwachung wieder
+ */
+export function haltbar(taste, { getastet, durchfahren, anhalten }) {
+  let lauf = null;
+
+  /**
+   * Beendet den Nachschub. **Mehrfach aufrufbar** — das ist wesentlich: die
+   * Ereignisse unten koennen sich ueberschneiden, und jedes muss beenden
+   * duerfen, ohne zu wissen, ob ein anderes schon war.
+   */
+  function beenden(sauber) {
+    if (lauf === null) return;
+    const gelaufen = lauf;
+    lauf = null;
+    clearInterval(gelaufen.takt);
+    try {
+      gelaufen.taste.releasePointerCapture(gelaufen.zeigerId);
+    } catch {
+      // Der Zeiger war schon weg. Genau dafuer ist dieser Weg mehrfach
+      // begehbar.
+    }
+    taste.removeAttribute("data-gehalten");
+
+    if (!sauber) return;
+    // Ein sauberes Loslassen sagt es der Anlage sofort, statt sie in die
+    // Totmannfrist laufen zu lassen. **Eine Beschleunigung, keine Zusage:**
+    // geht dieser Befehl verloren, steht der Antrieb 300 ms spaeter trotzdem.
+    if (Date.now() - gelaufen.seit < ANTIPPGRENZE) {
+      durchfahren();
+    } else {
+      anhalten();
+    }
+  }
+
+  function pruefen() {
+    if (lauf === null) return;
+    const erlaubt = nachschubErlaubt({
+      // Die einzige Auskunft, die wirklich „der Finger liegt hier" heisst.
+      // Ohne Zeigererfassung waere sie nicht zu bekommen: rutscht der Finger
+      // von der Taste, gingen die Ereignisse woandershin.
+      fingerLiegt: lauf.taste.hasPointerCapture(lauf.zeigerId),
+      sichtbar: document.visibilityState === "visible",
+      fokus: document.hasFocus(),
+      verbunden: verbunden(),
+      imDokument: lauf.taste.isConnected,
+      seit: lauf.seit,
+      jetzt: Date.now(),
+    });
+
+    if (!erlaubt) {
+      beenden(false);
+      return;
+    }
+    // Kein zweiter Befehl, solange der erste unterwegs ist: an langsamem Netz
+    // stauten sie sich sonst, und der Antrieb bekaeme nach dem Loslassen noch
+    // eine Handvoll Nachzuegler.
+    if (lauf.unterwegs) return;
+    lauf.unterwegs = true;
+    Promise.resolve(getastet()).finally(() => {
+      if (lauf) lauf.unterwegs = false;
+    });
+  }
+
+  function beginnen(ereignis) {
+    if (lauf !== null) return;
+    // Nur der Hauptzeiger, und keine rechte Maustaste.
+    if (ereignis.button !== 0 && ereignis.pointerType === "mouse") return;
+
+    try {
+      taste.setPointerCapture(ereignis.pointerId);
+    } catch {
+      // Ohne Erfassung gibt es keine verlaessliche Auskunft ueber den Finger —
+      // dann lieber gar nicht halten als blind nachschicken.
+      return;
+    }
+
+    lauf = {
+      taste,
+      zeigerId: ereignis.pointerId,
+      seit: Date.now(),
+      unterwegs: false,
+      takt: setInterval(pruefen, NACHSCHUBTAKT),
+    };
+    taste.dataset.gehalten = "ja";
+    // Sofort losfahren, nicht erst mit dem naechsten Takt: 200 ms
+    // Verzoegerung fuehlen sich an, als haette die Taste nicht gegriffen.
+    pruefen();
+  }
+
+  const sauberesEnde = () => beenden(true);
+  const abbruch = () => beenden(false);
+
+  taste.addEventListener("pointerdown", beginnen);
+  taste.addEventListener("pointerup", sauberesEnde);
+  // Ab hier: der schnelle Weg. Jedes dieser Ereignisse aendert einen Zustand,
+  // den `pruefen` ohnehin abfragt — sie ersparen nur das Warten auf den
+  // naechsten Takt.
+  taste.addEventListener("pointercancel", abbruch);
+  taste.addEventListener("lostpointercapture", abbruch);
+  window.addEventListener("blur", abbruch);
+  window.addEventListener("pagehide", abbruch);
+  document.addEventListener("visibilitychange", abbruch);
+
+  return () => {
+    beenden(false);
+    taste.removeEventListener("pointerdown", beginnen);
+    taste.removeEventListener("pointerup", sauberesEnde);
+    taste.removeEventListener("pointercancel", abbruch);
+    taste.removeEventListener("lostpointercapture", abbruch);
+    window.removeEventListener("blur", abbruch);
+    window.removeEventListener("pagehide", abbruch);
+    document.removeEventListener("visibilitychange", abbruch);
+  };
+}

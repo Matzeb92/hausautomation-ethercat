@@ -116,7 +116,7 @@
    * umbraeche. Alle Kacheln teilen dasselbe Mass — sie stehen in einer Zeile
    * und sollen wie Geschwister wirken.
    */
-  --kachel-breite:    360px;
+  --kachel-breite:    420px;
   --tastenmass:       48px;   /* eine Taste innerhalb einer Kachel */
   --abstand:          12px;   /* zwischen benachbarten Bedienelementen */
   --abstand-gross:    20px;   /* zwischen Anzeige und Tastenreihe, zwischen Bloecken */
