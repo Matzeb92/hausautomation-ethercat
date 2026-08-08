@@ -250,7 +250,13 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
         .geraete()?
         .iter()
         .filter_map(|zeile| {
-            fahrpaar_aus(&zeile.art, &zeile.rollen, zeile.laufzeit_ms, String::as_str)
+            fahrpaar_aus(
+                &zeile.art,
+                &zeile.rollen,
+                zeile.laufzeit_ms,
+                zeile.fahrzeit_ms,
+                String::as_str,
+            )
         })
         .collect();
 
@@ -277,6 +283,7 @@ pub(crate) fn fahrpaar_aus<W>(
     art: &str,
     rollen: &std::collections::BTreeMap<String, W>,
     laufzeit_ms: i64,
+    fahrzeit_ms: Option<i64>,
     name: impl Fn(&W) -> &str,
 ) -> Option<Fahrpaar> {
     // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen statt
@@ -298,6 +305,13 @@ pub(crate) fn fahrpaar_aus<W>(
         // weist ihn ab —, und faende sich doch einer in der Datenbank, hiesse
         // `0` schlicht: dieser Antrieb faehrt nicht.
         laufzeit: Duration::from_millis(laufzeit_ms.max(0) as u64),
+        // Nur ein **positiver** Wert ist eine Messung. Null oder negativ kann
+        // `geraet_aendern` nicht mehr herstellen; faende sich doch einer in
+        // der Datenbank, ist „nicht gemessen" die richtige Antwort und nicht
+        // ein Nenner, mit dem sich nicht rechnen laesst.
+        fahrzeit: fahrzeit_ms
+            .filter(|wert| *wert > 0)
+            .map(|wert| Duration::from_millis(wert as u64)),
     })
 }
 

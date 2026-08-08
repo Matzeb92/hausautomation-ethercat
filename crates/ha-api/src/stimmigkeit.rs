@@ -44,8 +44,57 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     rollen_pruefen(stand, &mut verstoesse);
     geraete_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
+    fahrzeiten_pruefen(stand, &mut verstoesse);
 
     verstoesse
+}
+
+/// Ob die Laufzeitbegrenzung eine Referenzfahrt ueberhaupt zulaesst.
+///
+/// # Warum das eine Stimmigkeitsregel ist und keine Feldpruefung
+///
+/// Die beiden Zeiten sind einzeln in Ordnung und nur **zueinander** falsch.
+/// Wer die Fahrzeit hochsetzt, kann die Laufzeit dabei unterschreiten, ohne
+/// sie anzufassen — eine Pruefung am geaenderten Feld faende das nie. Geprueft
+/// wird deshalb der Zustand, der danach dasteht.
+///
+/// Was dann passierte, saehe nach einem Hardwarefehler aus: die
+/// Laufzeitbegrenzung schnitte jede Endlagenfahrt ab, bevor der Rohrmotor
+/// seine eigene Endabschaltung erreicht. Die Selbstreferenzierung fiele
+/// lautlos aus, die Position driftete von Fahrt zu Fahrt weiter, und niemand
+/// koennte sagen, warum der Rollladen „ungenau" wird.
+///
+/// Geduldet wird das trotzdem wie jeder andere Verstoss — eine Altlast aus
+/// einer aelteren Konfiguration darf den Nutzer nicht aussperren.
+fn fahrzeiten_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+    for geraet in &stand.geraete {
+        let Some(paar) = fahrpaar_von(geraet) else {
+            continue;
+        };
+        // Ohne gemessene Fahrzeit gibt es keine Referenzfahrt, die zu kurz
+        // sein koennte. Das ist kein Verstoss, sondern der Normalfall vor dem
+        // ersten Messen.
+        let Some(noetig) = paar.endlagenfahrt() else {
+            continue;
+        };
+        if paar.laufzeit >= noetig {
+            continue;
+        }
+
+        verstoesse.push(Verstoss {
+            kennung: format!("fahrzeit-ueber-laufzeit:{}", geraet.id),
+            meldung: format!(
+                "„{}“: die Laufzeitbegrenzung von {} s liegt unter der Fahrzeit von {} s samt \
+                 {} % Zuschlag ({} s). Die Begrenzung würde jede Fahrt in die Endlage abschneiden, \
+                 und die Position bliebe dauerhaft unsicher.",
+                geraet.name,
+                paar.laufzeit.as_secs_f32(),
+                paar.fahrzeit.unwrap_or_default().as_secs_f32(),
+                ha_kern::fahrpaar::Fahrpaar::ENDLAGENZUSCHLAG,
+                noetig.as_secs_f32(),
+            ),
+        });
+    }
 }
 
 /// Welcher Ausgang zu welchem Antrieb gehoert.
@@ -211,7 +260,11 @@ fn rollen_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
 /// Ob dieses Geraet einen Antrieb beschreibt — dieselbe Regel, aus der auch der
 /// laufende Stand entsteht.
 fn fahrpaar_von(geraet: &StandGeraet) -> Option<ha_kern::fahrpaar::Fahrpaar> {
-    fahrpaar_aus(&geraet.art, &geraet.rollen, geraet.laufzeit_ms, |punkt| {
-        punkt.name.as_str()
-    })
+    fahrpaar_aus(
+        &geraet.art,
+        &geraet.rollen,
+        geraet.laufzeit_ms,
+        geraet.fahrzeit_ms,
+        |punkt| punkt.name.as_str(),
+    )
 }

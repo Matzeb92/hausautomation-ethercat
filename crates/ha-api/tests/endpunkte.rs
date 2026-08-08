@@ -1107,6 +1107,74 @@ mod ein_fahrausgang {
         assert_eq!(inhalt["stimmig"], json!(true));
         assert!(inhalt["verstoesse"].as_array().expect("Liste").is_empty());
     }
+
+    /// Eine Laufzeitbegrenzung unter der Fahrzeit samt Zuschlag schneidet jede
+    /// Referenzfahrt ab. Der Antrieb faehrt weiter, aber seine Position wird
+    /// nie wieder sicher — und das saehe aus wie ein Hardwarefehler.
+    ///
+    /// Die beiden Zeiten sind einzeln in Ordnung; falsch sind sie nur
+    /// zueinander. Genau deshalb gehoert die Regel in den Trichter und nicht
+    /// an ein Feld.
+    #[tokio::test]
+    async fn eine_laufzeit_unter_der_referenzfahrt_wird_abgewiesen() {
+        let aufbau = mit_rollladen().await;
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
+
+        // 20 s Fahrzeit brauchen 22 s Begrenzung. 21 s sind zu wenig.
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "PATCH",
+            &format!("/api/geraete/{id}"),
+            Some(json!({ "fahrzeit_ms": 20_000, "laufzeit_ms": 21_000 })),
+        )
+        .await;
+
+        assert_eq!(
+            kode,
+            StatusCode::CONFLICT,
+            "der Stand steht dem Antrag entgegen — 409, wie beim übrigen Trichter"
+        );
+        let text = inhalt["fehler"].as_str().unwrap_or_default();
+        assert!(
+            text.contains("Endlage") && text.contains("Position"),
+            "die Meldung nennt die Folge nicht: {text}"
+        );
+
+        // Mit genug Luft geht derselbe Antrag durch.
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PATCH",
+            &format!("/api/geraete/{id}"),
+            Some(json!({ "fahrzeit_ms": 20_000, "laufzeit_ms": 22_000 })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::NO_CONTENT);
+    }
+
+    /// Ohne gemessene Fahrzeit gibt es keine Referenzfahrt, die zu kurz sein
+    /// koennte. Das ist der Zustand jeder frisch migrierten Anlage und darf
+    /// kein Verstoss sein.
+    #[tokio::test]
+    async fn ohne_fahrzeit_beanstandet_der_trichter_nichts() {
+        let aufbau = mit_rollladen().await;
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
+        assert_eq!(
+            inhalt["geraete"][0]["fahrzeit_ms"],
+            json!(null),
+            "ein frisch angelegter Antrieb hat keine gemessene Fahrzeit"
+        );
+
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PATCH",
+            &format!("/api/geraete/{id}"),
+            Some(json!({ "laufzeit_ms": 1_000 })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::NO_CONTENT);
+    }
 }
 
 /// Dieselbe Kaskade, dieselbe Zusage — auch ohne Antrieb.

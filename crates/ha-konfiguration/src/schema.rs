@@ -35,7 +35,7 @@ use crate::KonfigFehler;
 /// **Eine gelaufene Migration wird nie geaendert.** Wer das Schema anpassen
 /// will, haengt eine neue an — sonst haben bestehende Anlagen ein anderes
 /// Schema als neue.
-const MIGRATIONEN: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3];
+const MIGRATIONEN: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4];
 
 /// Schemaversion, die dieser Programmstand herstellt.
 pub const SCHEMA_VERSION: u32 = MIGRATIONEN.len() as u32;
@@ -199,6 +199,37 @@ const MIGRATION_3: &str = r#"
 -- steht sie da und wird nie gelesen — eine eigene Tabelle dafuer waere mehr
 -- Schema, als der eine Wert wert ist.
 ALTER TABLE geraet ADD COLUMN laufzeit_ms INTEGER NOT NULL DEFAULT 120000;
+"#;
+
+/// Die echte Fahrzeit — Grundlage der Positionsschaetzung (Phase 2b).
+const MIGRATION_4: &str = r#"
+-- Wie lange der Antrieb von einer Endlage zur anderen braucht, in
+-- Millisekunden.
+--
+-- # Warum das nicht dieselbe Zahl ist wie `laufzeit_ms`
+--
+-- `laufzeit_ms` ist eine **Grenze** und gehoert ueber die echte Fahrzeit;
+-- greift sie im Alltag, ist der Antrieb unbenutzbar. `fahrzeit_ms` ist eine
+-- **Messung** und muss genau stimmen: sie ist der Nenner der
+-- Positionsschaetzung. Aus einer Zahl beide zu machen hiesse, entweder die
+-- Grenze zu eng oder die Schaetzung falsch zu setzen.
+--
+-- Daraus folgt auch die Bedingung zwischen beiden: eine Fahrt in die Endlage
+-- laeuft mit Zuschlag, damit der Rohrmotor sich an seiner eigenen
+-- Endabschaltung stoppt und die Position sicher bekannt wird. Bleibt
+-- `laufzeit_ms` unter `fahrzeit_ms` samt Zuschlag, schneidet die
+-- Laufzeitbegrenzung jede Referenzfahrt ab, und die Position waere nie
+-- wieder sicher. Geprueft wird das im Stimmigkeitstrichter.
+--
+-- # Warum NULL und kein Vorgabewert
+--
+-- Ein gerechneter Vorgabewert — etwa `laufzeit_ms / 1.1` — waere geraten. Er
+-- erzeugte eine Position, die echt aussieht und falsch ist, und niemand
+-- saehe ihr an, dass sie nie gemessen wurde. NULL heisst dagegen genau, was
+-- der Fall ist: diese Fahrzeit hat noch niemand eingetragen. Der Antrieb
+-- faehrt weiter wie bisher, seine Position bleibt unbekannt, und die
+-- Oberflaeche sagt warum. Keine erfundenen Werte.
+ALTER TABLE geraet ADD COLUMN fahrzeit_ms INTEGER;
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

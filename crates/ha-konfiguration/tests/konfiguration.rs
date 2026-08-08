@@ -722,7 +722,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 3);
+    assert_eq!(SCHEMA_VERSION, 4);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -749,6 +749,19 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
             .map(|zeile| zeile.laufzeit_ms),
         Some(120_000)
     );
+
+    // Die Spalte aus Schemaversion 4 traegt dagegen **nichts** — und das ist
+    // ihr ganzer Sinn. Eine gerechnete Vorgabe waere eine Fahrzeit, die
+    // niemand gemessen hat, und daraus entstuende eine Position, die echt
+    // aussieht und falsch ist.
+    assert_eq!(
+        konfiguration
+            .geraet(id)
+            .expect("lesen")
+            .and_then(|zeile| zeile.fahrzeit_ms),
+        None,
+        "die Migration hat eine Fahrzeit erfunden"
+    );
 }
 
 /// Die Laufzeitbegrenzung ist eine Konfiguration wie jede andere: sie laesst
@@ -770,7 +783,7 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .expect("anlegen");
 
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, Some(28_000))
+        .geraet_aendern(id, None, None, None, Some(28_000), None)
         .expect("ändern"));
     assert_eq!(
         konfiguration
@@ -782,13 +795,13 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
 
     // Null hiesse: dieser Antrieb faehrt nie wieder.
     assert!(matches!(
-        konfiguration.geraet_aendern(id, None, None, None, Some(0)),
+        konfiguration.geraet_aendern(id, None, None, None, Some(0), None),
         Err(KonfigFehler::LaufzeitUngueltig(0))
     ));
 
     // Ein Name ohne Laufzeit laesst die Laufzeit stehen.
     assert!(konfiguration
-        .geraet_aendern(id, Some("Südfenster oben"), None, None, None)
+        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None)
         .expect("ändern"));
 
     let sicherung = konfiguration.exportieren().expect("exportieren");
@@ -804,6 +817,75 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .expect("der Rollladen ist mitgekommen");
     assert_eq!(geraet.laufzeit_ms, 28_000);
     assert_eq!(geraet.rollen.len(), 2);
+}
+
+/// Die Fahrzeit ist eine Messung und keine Grenze — deshalb darf sie **fehlen**,
+/// und ein einmal eingetragener Wert muss sich auch wieder austragen lassen.
+///
+/// Das doppelte `Option` traegt genau diesen Unterschied: aussen „nicht
+/// angegeben", innen „nicht gemessen". Ohne ihn bliebe eine falsch gemessene
+/// Fahrzeit fuer immer stehen, und der Nutzer haette eine Position, von der er
+/// weiss, dass sie nicht stimmt, ohne sie loswerden zu koennen.
+#[test]
+fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = konfiguration
+        .geraet_anlegen(
+            "Südfenster",
+            "rollladen",
+            None,
+            &BTreeMap::from([
+                (String::from("auf"), String::from("licht.flur")),
+                (String::from("ab"), String::from("licht.treppe")),
+            ]),
+        )
+        .expect("anlegen");
+
+    let fahrzeit = |k: &Konfiguration| k.geraet(id).expect("lesen").and_then(|z| z.fahrzeit_ms);
+
+    // Frisch angelegt: nicht gemessen. Nicht null, nicht geraten.
+    assert_eq!(fahrzeit(&konfiguration), None);
+
+    assert!(konfiguration
+        .geraet_aendern(id, None, None, None, None, Some(Some(20_000)))
+        .expect("ändern"));
+    assert_eq!(fahrzeit(&konfiguration), Some(20_000));
+
+    // Aussen `None` laesst sie stehen — sonst loeschte jede Umbenennung sie.
+    assert!(konfiguration
+        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None)
+        .expect("ändern"));
+    assert_eq!(fahrzeit(&konfiguration), Some(20_000));
+
+    // Null waere ein Nenner von null.
+    assert!(matches!(
+        konfiguration.geraet_aendern(id, None, None, None, None, Some(Some(0))),
+        Err(KonfigFehler::FahrzeitUngueltig(0))
+    ));
+    assert_eq!(fahrzeit(&konfiguration), Some(20_000));
+
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+
+    // Und sie laesst sich wieder austragen: doch nicht gemessen.
+    assert!(konfiguration
+        .geraet_aendern(id, None, None, None, None, Some(None))
+        .expect("ändern"));
+    assert_eq!(fahrzeit(&konfiguration), None);
+
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("einspielen");
+    let geraet = andere
+        .geraete()
+        .expect("lesen")
+        .into_iter()
+        .find(|zeile| zeile.name == "Südfenster oben")
+        .expect("der Rollladen ist mitgekommen");
+    assert_eq!(
+        geraet.fahrzeit_ms,
+        Some(20_000),
+        "die Fahrzeit hat die Sicherung nicht überlebt"
+    );
 }
 
 // ----- Der Stimmigkeitstrichter --------------------------------------------

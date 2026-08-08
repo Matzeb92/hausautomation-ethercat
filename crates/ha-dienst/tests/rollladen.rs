@@ -39,6 +39,7 @@ fn paar() -> Fahrpaare {
         auf: DatenpunktId::neu(AUSGANG),
         ab: DatenpunktId::neu(ANDERER_AUSGANG),
         laufzeit: LAUFZEIT,
+        fahrzeit: Some(FAHRZEIT),
     }])
 }
 

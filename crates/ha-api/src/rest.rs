@@ -578,6 +578,10 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // Nur bei Antrieben von Bedeutung; die Konfigurationsansicht
                 // zeigt damit den geltenden Wert an, statt ihn zu raten.
                 "laufzeit_ms": zeile.laufzeit_ms,
+                // Die gemessene Fahrzeit, oder `null`. Ohne sie gibt es keine
+                // Position — die Oberflaeche macht daran ihren Hinweis fest
+                // und muss die Bedingung nicht selbst kennen.
+                "fahrzeit_ms": zeile.fahrzeit_ms,
                 "verfuegbar": verfuegbar,
                 "werte": werte,
             })
@@ -685,6 +689,14 @@ struct GeraetAenderung {
     /// Bedeutung.
     #[serde(default)]
     laufzeit_ms: Option<i64>,
+    /// Gemessene Fahrzeit von Endlage zu Endlage, in Millisekunden.
+    ///
+    /// Doppeltes `Option` wie beim Raum, und hier traegt der Unterschied
+    /// etwas: aussen „nicht angegeben, also unveraendert", innen
+    /// `null` = „nicht gemessen". Ohne die Unterscheidung liesse sich eine
+    /// einmal eingetragene Fahrzeit nie wieder austragen.
+    #[serde(default, deserialize_with = "doppelt_optional")]
+    fahrzeit_ms: Option<Option<i64>>,
 }
 
 fn doppelt_optional<'de, D>(geber: D) -> Result<Option<Option<i64>>, D::Error>
@@ -705,6 +717,7 @@ async fn geraet_aendern(
         aenderung.raum,
         aenderung.reihenfolge,
         aenderung.laufzeit_ms,
+        aenderung.fahrzeit_ms,
     )?;
     if geaendert {
         // Die Laufzeitbegrenzung steht im Fahrpaar, und das faehrt der Zyklus
@@ -1205,6 +1218,7 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::DatenpunktInVerknuepfung { .. } => StatusCode::CONFLICT,
         KonfigFehler::NameLeer
         | KonfigFehler::LaufzeitUngueltig(_)
+        | KonfigFehler::FahrzeitUngueltig(_)
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::SicherungVersion { .. }
         | KonfigFehler::SicherungUnschluessig(_)

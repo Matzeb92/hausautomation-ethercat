@@ -121,6 +121,8 @@ pub struct StandGeraet {
     pub name: String,
     pub art: String,
     pub laufzeit_ms: i64,
+    /// Gemessene Fahrzeit in Millisekunden; `None` heisst „nie gemessen".
+    pub fahrzeit_ms: Option<i64>,
     /// Rolle auf Datenpunkt.
     pub rollen: BTreeMap<String, StandPunkt>,
 }
@@ -206,6 +208,13 @@ pub struct GeraetZeile {
     /// Vorgabewert und wird nie gelesen. Was er begrenzt und was nicht, steht
     /// an der Spalte in `schema.rs`.
     pub laufzeit_ms: i64,
+    /// Gemessene Fahrzeit von Endlage zu Endlage, in Millisekunden.
+    ///
+    /// `None` heisst „noch nie gemessen" — dann hat der Antrieb keine
+    /// Position. Bewusst nicht mit einem gerechneten Vorgabewert gefuellt:
+    /// eine geratene Fahrzeit erzeugt eine Position, die echt aussieht und
+    /// falsch ist. Siehe die Spalte in `schema.rs`.
+    pub fahrzeit_ms: Option<i64>,
     /// Rolle auf Datenpunktnamen.
     pub rollen: BTreeMap<String, String>,
 }
@@ -255,13 +264,14 @@ impl Konfiguration {
     pub fn stand(&self) -> Result<Stand, KonfigFehler> {
         let mut geraete: Vec<StandGeraet> = self
             .verbindung
-            .prepare("SELECT id, name, art, laufzeit_ms FROM geraet ORDER BY id")?
+            .prepare("SELECT id, name, art, laufzeit_ms, fahrzeit_ms FROM geraet ORDER BY id")?
             .query_map([], |zeile| {
                 Ok(StandGeraet {
                     id: zeile.get(0)?,
                     name: zeile.get(1)?,
                     art: zeile.get(2)?,
                     laufzeit_ms: zeile.get(3)?,
+                    fahrzeit_ms: zeile.get(4)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -1213,7 +1223,7 @@ impl Konfiguration {
 
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
-            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.laufzeit_ms
+            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.laufzeit_ms, g.fahrzeit_ms
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
              ORDER BY r.reihenfolge, g.reihenfolge, g.id",
@@ -1227,6 +1237,7 @@ impl Konfiguration {
                     raum: zeile.get(3)?,
                     reihenfolge: zeile.get(4)?,
                     laufzeit_ms: zeile.get(5)?,
+                    fahrzeit_ms: zeile.get(6)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -1319,13 +1330,15 @@ impl Konfiguration {
         Ok(geraet_id)
     }
 
-    /// Aendert Name, Raum, Reihenfolge oder Laufzeit eines Geraets. `None`
-    /// laesst das jeweilige Feld unveraendert.
+    /// Aendert Name, Raum, Reihenfolge, Laufzeit oder Fahrzeit eines Geraets.
+    /// `None` laesst das jeweilige Feld unveraendert.
     ///
     /// Eine Laufzeit von null oder weniger wird abgewiesen: sie waere ein
     /// Antrieb, der sich nicht mehr bewegen laesst, und dass eine
     /// Sicherheitsregel ein Geraet lahmlegt, soll niemand aus Versehen
-    /// einstellen koennen.
+    /// einstellen koennen. Fuer die Fahrzeit gilt dasselbe — mit dem
+    /// Unterschied, dass sie **fehlen** darf: `Some(None)` traegt sie
+    /// ausdruecklich aus, und der Antrieb hat danach wieder keine Position.
     pub fn geraet_aendern(
         &mut self,
         id: i64,
@@ -1333,8 +1346,11 @@ impl Konfiguration {
         raum: Option<Option<i64>>,
         reihenfolge: Option<i64>,
         laufzeit_ms: Option<i64>,
+        fahrzeit_ms: Option<Option<i64>>,
     ) -> Result<bool, KonfigFehler> {
-        self.schreiben(|k| k.geraet_aendern_ungeprueft(id, name, raum, reihenfolge, laufzeit_ms))
+        self.schreiben(|k| {
+            k.geraet_aendern_ungeprueft(id, name, raum, reihenfolge, laufzeit_ms, fahrzeit_ms)
+        })
     }
 
     fn geraet_aendern_ungeprueft(
@@ -1344,6 +1360,7 @@ impl Konfiguration {
         raum: Option<Option<i64>>,
         reihenfolge: Option<i64>,
         laufzeit_ms: Option<i64>,
+        fahrzeit_ms: Option<Option<i64>>,
     ) -> Result<bool, KonfigFehler> {
         let Some(vorhanden) = self.geraet(id)? else {
             return Ok(false);
@@ -1361,12 +1378,20 @@ impl Konfiguration {
             Some(neu) => neu,
             None => vorhanden.laufzeit_ms,
         };
+        // Eine Fahrzeit von null waere ein Nenner von null. Sie zu **loeschen**
+        // ist dagegen erlaubt und heisst: doch nicht gemessen.
+        let fahrzeit_ms = match fahrzeit_ms {
+            Some(Some(neu)) if neu <= 0 => return Err(KonfigFehler::FahrzeitUngueltig(neu)),
+            Some(neu) => neu,
+            None => vorhanden.fahrzeit_ms,
+        };
 
         self.verbindung
             .execute(
-                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, laufzeit_ms = ?5
+                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, laufzeit_ms = ?5,
+                                   fahrzeit_ms = ?6
                  WHERE id = ?1",
-                params![id, name, raum, reihenfolge, laufzeit_ms],
+                params![id, name, raum, reihenfolge, laufzeit_ms, fahrzeit_ms],
             )
             .map_err(|fehler| {
                 eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.clone()))
@@ -1434,6 +1459,7 @@ impl Konfiguration {
                 raum: geraet.raum.and_then(|id| raum_namen.get(&id).cloned()),
                 reihenfolge: geraet.reihenfolge,
                 laufzeit_ms: geraet.laufzeit_ms,
+                fahrzeit_ms: geraet.fahrzeit_ms,
                 rollen: geraet.rollen,
             })
             .collect();
@@ -1590,14 +1616,15 @@ impl Konfiguration {
             };
 
             transaktion.execute(
-                "INSERT INTO geraet (name, art, raum_id, reihenfolge, laufzeit_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO geraet (name, art, raum_id, reihenfolge, laufzeit_ms, fahrzeit_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     geraet.name,
                     geraet.art,
                     raum_id,
                     geraet.reihenfolge,
-                    geraet.laufzeit_ms
+                    geraet.laufzeit_ms,
+                    geraet.fahrzeit_ms
                 ],
             )?;
             let geraet_id = transaktion.last_insert_rowid();
@@ -1715,6 +1742,12 @@ pub enum KonfigFehler {
     NameLeer,
     /// Die Laufzeitbegrenzung eines Antriebs ist null oder negativ.
     LaufzeitUngueltig(i64),
+    /// Die gemessene Fahrzeit ist null oder negativ.
+    ///
+    /// Getrennt von [`KonfigFehler::LaufzeitUngueltig`], weil die beiden Werte
+    /// Verschiedenes bedeuten und der Nutzer beide Felder vor sich hat: eine
+    /// Meldung ueber „die Laufzeit" waere im falschen Feld gesucht.
+    FahrzeitUngueltig(i64),
     /// Ein Raum- oder Geraetename ist schon vergeben.
     NameVergeben(String),
     /// Der gewuenschte Datenpunktname gehoert schon einem anderen Kanal.
@@ -1795,6 +1828,11 @@ impl fmt::Display for KonfigFehler {
             Self::LaufzeitUngueltig(wert) => write!(
                 f,
                 "die Laufzeitbegrenzung muss größer als null sein, nicht {wert} ms"
+            ),
+            Self::FahrzeitUngueltig(wert) => write!(
+                f,
+                "die Fahrzeit muss größer als null sein, nicht {wert} ms — \
+                 sie darf leer bleiben, dann bleibt die Position unbekannt"
             ),
             Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),
             Self::NameAnKanalVergeben { name, adresse } => write!(

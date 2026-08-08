@@ -92,6 +92,13 @@ pub struct GeraetSicherung {
     /// Wert begrenzt, steht an der Spalte in `schema.rs`.
     #[serde(default = "laufzeit_vorgabe")]
     pub laufzeit_ms: i64,
+    /// Gemessene Fahrzeit in Millisekunden, oder `None`.
+    ///
+    /// Hier genuegt das schlichte `#[serde(default)]`: das Fehlen der Angabe
+    /// und der Wert `null` bedeuten dasselbe — nicht gemessen. Es gibt keine
+    /// Vorgabe, die eingesetzt werden koennte, und das ist der Punkt.
+    #[serde(default)]
+    pub fahrzeit_ms: Option<i64>,
     /// Rolle auf Datenpunktnamen, etwa `{"schalten": "licht.kueche"}`.
     pub rollen: BTreeMap<String, String>,
 }

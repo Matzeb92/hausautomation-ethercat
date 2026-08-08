@@ -45,6 +45,38 @@ pub struct Fahrpaar {
     /// hat der Rohrmotor Endabschaltung und Thermoschutz. Der Wert gehoert
     /// deshalb ueber die echte Fahrzeit; siehe `docs/betrieb.md`.
     pub laufzeit: Duration,
+    /// Wie lange der Antrieb von einer Endlage zur anderen braucht.
+    ///
+    /// `None` heisst: noch nicht gemessen. Dann gibt es **keine Position** —
+    /// weder eine geschaetzte noch eine geratene. Der Antrieb faehrt
+    /// vollstaendig normal, nur bleibt seine Position unbekannt, und nur die
+    /// Endlagen sind anfahrbar.
+    ///
+    /// Anders als [`Fahrpaar::laufzeit`] ist das eine **Messung und keine
+    /// Grenze**: sie ist der Nenner der Schaetzung, und ein zu grosszuegiger
+    /// Wert macht sie nicht sicherer, sondern falsch.
+    pub fahrzeit: Option<Duration>,
+}
+
+impl Fahrpaar {
+    /// Um wie viel eine Fahrt in die Endlage laenger bestromt wird als die
+    /// reine Fahrzeit.
+    ///
+    /// Das ist die **Selbstreferenzierung**: der Rohrmotor stoppt sich an
+    /// seiner eigenen Endabschaltung, und weil laenger bestromt wurde als die
+    /// Strecke dauert, ist danach sicher, dass er wirklich dort steht. Ohne
+    /// den Zuschlag endete die Fahrt rechnerisch bei „ungefaehr null" und die
+    /// Schaetzung driftete von Fahrt zu Fahrt weiter.
+    pub const ENDLAGENZUSCHLAG: u32 = 10;
+
+    /// Wie lange eine Fahrt in eine Endlage laengstens bestromt werden soll.
+    ///
+    /// `None`, solange die Fahrzeit nicht gemessen ist — dann begrenzt allein
+    /// [`Fahrpaar::laufzeit`], und der Antrieb faehrt wie vor Phase 2b.
+    pub fn endlagenfahrt(&self) -> Option<Duration> {
+        self.fahrzeit
+            .map(|fahrzeit| fahrzeit + fahrzeit * Self::ENDLAGENZUSCHLAG / 100)
+    }
 }
 
 /// Alle Fahrpaare einer Anlage, samt Verzeichnis fuer den Takt.
@@ -143,7 +175,26 @@ mod tests {
             auf: DatenpunktId::neu(auf),
             ab: DatenpunktId::neu(ab),
             laufzeit: Duration::from_secs(30),
+            fahrzeit: Some(Duration::from_secs(20)),
         }
+    }
+
+    /// Die Referenzfahrt laeuft ueber die gemessene Strecke hinaus — sonst
+    /// endete sie bei „ungefaehr null" und die Schaetzung driftete weiter.
+    #[test]
+    fn die_endlagenfahrt_traegt_ihren_zuschlag() {
+        let mit = paar("r.auf", "r.ab");
+        assert_eq!(mit.endlagenfahrt(), Some(Duration::from_secs(22)));
+
+        let ohne = Fahrpaar {
+            fahrzeit: None,
+            ..paar("r.auf", "r.ab")
+        };
+        assert_eq!(
+            ohne.endlagenfahrt(),
+            None,
+            "ohne gemessene Fahrzeit darf keine Dauer erfunden werden"
+        );
     }
 
     #[test]

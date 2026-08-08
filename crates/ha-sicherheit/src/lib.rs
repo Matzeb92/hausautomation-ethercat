@@ -842,6 +842,10 @@ mod tests {
         pub const AUF: &str = "rollladen.sued.auf";
         pub const AB: &str = "rollladen.sued.ab";
         pub const LAUFZEIT: Duration = Duration::from_secs(30);
+        /// Die gemessene Strecke. Liegt unter [`LAUFZEIT`], wie es sein muss.
+        /// Diese Schicht rechnet nicht damit — sie steht hier, weil ein
+        /// Fahrpaar ohne sie nicht vollstaendig waere.
+        pub const FAHRZEIT: Duration = Duration::from_secs(20);
 
         /// Eine Anlage mit genau einem Rollladen.
         pub fn anlage(start: Instant) -> (Sicherheitsschicht, Zustandsabbild) {
@@ -856,6 +860,7 @@ mod tests {
                 auf: DatenpunktId::neu(AUF),
                 ab: DatenpunktId::neu(AB),
                 laufzeit: LAUFZEIT,
+                fahrzeit: Some(FAHRZEIT),
             }])
         }
 
