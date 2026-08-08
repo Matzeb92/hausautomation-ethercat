@@ -199,6 +199,70 @@ fn die_laufzeitbegrenzung_erreicht_die_klemme() {
     assert_eq!(rollladen.verstoesse(), 0);
 }
 
+/// Nach der Laufzeitbegrenzung faehrt **dieselbe** Richtung wieder an.
+///
+/// Der Fall aus dem Betrieb: die Hoechstdauer hat abgeschaltet, der Bediener
+/// drueckt noch einmal „Ab". Faehrt dann nichts an, wartet das Panel auf eine
+/// Rueckmeldung, die nie kommt, und meldet nach 1,5 s eine Stoerung — die
+/// Anlage sieht defekt aus, obwohl sie nur nicht losgefahren ist.
+///
+/// Geprueft wird am **Prozessabbild** und nicht an der Position: der Rollladen
+/// steht nach der ersten Fahrt unten und kann sich gar nicht mehr bewegen.
+/// Bestromt werden muss der Ausgang trotzdem.
+#[test]
+fn nach_der_laufzeitbegrenzung_faehrt_dieselbe_richtung_wieder_an() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    fahren(&anlage, Fahrt::Ab);
+    let takte_bis_grenze = (LAUFZEIT.as_millis() / TAKT.as_millis()) as u32;
+    let jetzt = takte(&mut anlage, jetzt, takte_bis_grenze + 1);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(false)),
+        "die Laufzeitbegrenzung hat nicht abgeschaltet"
+    );
+
+    // Der Bediener drueckt noch einmal dieselbe Richtung.
+    fahren(&anlage, Fahrt::Ab);
+    let jetzt = takte(&mut anlage, jetzt, 2);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(true)),
+        "der zweite Druck auf dieselbe Richtung ist ins Leere gelaufen"
+    );
+
+    // Und die Fahrt laeuft wieder eine volle Hoechstdauer, nicht den Rest der
+    // alten.
+    let jetzt = takte(&mut anlage, jetzt, takte_bis_grenze - 10);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(true)),
+        "die Laufzeit hat nicht von vorn angefangen"
+    );
+
+    takte(&mut anlage, jetzt, 20);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(false))
+    );
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
 /// Ein Fahrausgang laesst sich nicht schalten — und der abgelehnte Befehl
 /// beendet weder den Takt noch den Prozess.
 ///

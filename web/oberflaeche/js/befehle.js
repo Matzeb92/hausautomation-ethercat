@@ -10,10 +10,14 @@
  * Bleibt die Rueckmeldung laenger als eine Sekunde aus, wird aus dem
  * Wartezustand "keine Rueckmeldung". Der Vermerk bleibt dann stehen: er
  * verschwindet erst, wenn die Anlage tatsaechlich meldet.
+ *
+ * **Vermerkt wird nur, worauf es etwas zu warten gibt.** Ein Befehl auf einen
+ * Wert, der schon anliegt, bekommt keinen — sonst wartete die Kachel auf eine
+ * Meldung, die es nie geben wird, denn gemeldet werden nur Aenderungen.
  */
 
 import { beobachten as werteBeobachten, wert } from "./verbindung.js";
-import { FAHR_RUECKMELDEFRIST } from "./zustand.js";
+import { FAHR_RUECKMELDEFRIST, vermerkNoetig } from "./zustand.js";
 
 /** Datenpunktname auf `{ziel, seit}`. */
 const offene = new Map();
@@ -35,8 +39,21 @@ export function offenerBefehl(datenpunkt) {
   return offene.get(datenpunkt) || null;
 }
 
-/** Vermerkt einen soeben abgeschickten Befehl. */
+/**
+ * Vermerkt einen soeben abgeschickten Befehl.
+ *
+ * Liegt der Zielwert schon an, entsteht **kein** Vermerk: es gibt nichts
+ * abzuwarten, und weil der WebSocket nur Aenderungen schickt, kaeme auch nie
+ * eine Meldung, die ihn wieder aufloeste. Siehe [`vermerkNoetig`].
+ */
 export function vermerken(datenpunkt, ziel) {
+  if (!vermerkNoetig(wert(datenpunkt), ziel)) {
+    // Ein aelterer Vermerk auf denselben Datenpunkt ist damit erledigt — der
+    // Wert steht ja, wo er stehen soll.
+    verwerfen(datenpunkt);
+    return;
+  }
+
   offene.set(datenpunkt, { ziel, seit: Date.now() });
   taktPruefen();
   melden();

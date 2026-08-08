@@ -20,6 +20,7 @@ import {
   RUECKMELDEFRIST,
   schaltziel,
   UMSCHALTPAUSE,
+  vermerkNoetig,
   zustandAbleiten,
   zustandstext,
   ZUSTAND,
@@ -293,6 +294,76 @@ pruefen("Jeder Fahrzustand hat einen Text", () => {
 pruefen("Die beiden Wege in unbekannt sind auch beim Antrieb unterscheidbar", () => {
   gleich(fahrzustandstext(FAHRZUSTAND.unbekannt, true), "unbekannt", "Text");
   gleich(fahrzustandstext(FAHRZUSTAND.unbekannt, false), "nicht am Bus", "Text");
+});
+
+// ----- Wartet dieser Befehl ueberhaupt? --------------------------------------
+
+/*
+ * Der Fehler aus dem Betrieb: eine Kachel meldete „keine Rückmeldung", obwohl
+ * die Anlage genau das tat, was befohlen war.
+ *
+ * Der WebSocket schickt nach dem Vollbild nur noch **Aenderungen**. Ein
+ * Befehl, dessen Zielwert schon anliegt, aendert nichts — es kommt also nie
+ * eine Meldung, die den Vermerk aufloest. Er bleibt stehen und wird nach
+ * 1,5 s zur Stoerungsanzeige.
+ */
+
+pruefen("Ein Befehl auf einen Wert, der schon anliegt, wartet nicht", () => {
+  gleich(vermerkNoetig(true, true), false, "an, und an ist schon");
+  gleich(vermerkNoetig(false, false), false, "aus, und aus ist schon");
+});
+
+pruefen("Ein Befehl auf einen anderen Wert wartet", () => {
+  gleich(vermerkNoetig(false, true), true, "aus nach an");
+  gleich(vermerkNoetig(true, false), true, "an nach aus");
+});
+
+// `null` ist nicht `false` — dieselbe Regel wie ueberall in diesem Modul.
+pruefen("Auf einen nie gemeldeten Wert wird gewartet", () => {
+  gleich(vermerkNoetig(null, false), true, "nie gemeldet, Ziel aus");
+  gleich(vermerkNoetig(null, true), true, "nie gemeldet, Ziel an");
+});
+
+/*
+ * Der konkrete Fall am Antrieb. Ein Fahrbefehl vermerkt **beide** Ausgaenge,
+ * und beim Losfahren stimmt einer davon schon: „Ab" will den Auf-Ausgang aus,
+ * und aus ist er.
+ */
+pruefen("Beim Losfahren wartet nur die Richtung, die sich ändert", () => {
+  const ziele = fahrziele("ab");
+  gleich(vermerkNoetig(false, ziele.auf), false, "Auf-Ausgang war schon aus");
+  gleich(vermerkNoetig(false, ziele.ab), true, "Ab-Ausgang muss anziehen");
+});
+
+/*
+ * Der schlimmste Fall: „Stop" an einem Antrieb, der schon steht. Beide
+ * Ausgaenge sind aus und sollen aus sein — es aendert sich **gar nichts**.
+ * Wartete die Kachel darauf, meldete sie unweigerlich eine Stoerung.
+ */
+pruefen("Stop an einem stehenden Antrieb wartet auf nichts", () => {
+  const ziele = fahrziele("halt");
+  gleich(vermerkNoetig(false, ziele.auf), false, "Auf-Ausgang");
+  gleich(vermerkNoetig(false, ziele.ab), false, "Ab-Ausgang");
+});
+
+/*
+ * Und die Gegenprobe: dieselbe Taste an einem fahrenden Antrieb wartet sehr
+ * wohl. Der Vermerk darf nicht pauschal wegfallen, sonst zeigte die Kachel
+ * nie mehr „wird gefahren …".
+ */
+pruefen("Stop an einem fahrenden Antrieb wartet", () => {
+  const ziele = fahrziele("halt");
+  gleich(vermerkNoetig(true, ziele.ab), true, "Ab-Ausgang läuft noch");
+});
+
+/*
+ * Ein Antrieb, den die Laufzeitbegrenzung abgeschaltet hat, steht: beide
+ * Ausgaenge aus. Ein erneutes „Ab" muss ihn wieder anfahren lassen — die
+ * Sicherheitsschicht tut das auch —, und die Kachel muss darauf warten.
+ */
+pruefen("Nach der Laufzeitbegrenzung wartet dieselbe Richtung wieder", () => {
+  const ziele = fahrziele("ab");
+  gleich(vermerkNoetig(false, ziele.ab), true, "Ab-Ausgang muss wieder anziehen");
 });
 
 // ----- Ergebnis zeigen -------------------------------------------------------

@@ -1055,6 +1055,41 @@ mod tests {
             assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT), (false, false));
         }
 
+        /// Der Fall aus dem Betrieb: die Laufzeitbegrenzung hat abgeschaltet,
+        /// und der Bediener drueckt **dieselbe** Richtung noch einmal.
+        ///
+        /// Ohne den Neustart traegt der Sollzustand die Richtung noch, das
+        /// Zeitfenster ist aber abgelaufen — der Befehl aendert nichts, es
+        /// faehrt nichts an, und das Panel wartet auf eine Rueckmeldung, die
+        /// nie kommt. Am Antrieb sieht das aus wie ein Defekt.
+        ///
+        /// Eine Umschaltpause gilt hier **nicht**: es kehrt kein Motor um, er
+        /// stand schon. Die Laufzeit faengt von vorn an.
+        #[test]
+        fn nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
+            let abgelaufen = start + LAUFZEIT;
+            assert_eq!(ausgaenge(&sicherheit, abgelaufen), (false, false));
+
+            let erneut = abgelaufen + Duration::from_secs(2);
+            fahren(&mut sicherheit, Fahrt::Ab, erneut).expect("dieselbe Richtung noch einmal");
+
+            assert_eq!(
+                ausgaenge(&sicherheit, erneut),
+                (false, true),
+                "der zweite Druck auf dieselbe Richtung ist ins Leere gelaufen"
+            );
+            assert_eq!(
+                ausgaenge(&sicherheit, erneut + LAUFZEIT - ms(1)),
+                (false, true),
+                "die Laufzeit faengt nicht von vorn an"
+            );
+            assert_eq!(ausgaenge(&sicherheit, erneut + LAUFZEIT), (false, false));
+        }
+
         /// **Der schlimmste Fall dieser Regel:** ein Rollladen, der eine halbe
         /// Sekunde nach dem Stop von selbst anfaehrt.
         #[test]

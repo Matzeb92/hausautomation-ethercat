@@ -127,6 +127,32 @@ export function schaltziel(wert) {
 }
 
 /**
+ * Ob ein soeben abgesetzter Befehl ueberhaupt auf eine Rueckmeldung wartet.
+ *
+ * # Warum es diese Frage geben muss
+ *
+ * Ein Vermerk verfaellt, sobald die Anlage den Zielwert **meldet**. Gemeldet
+ * wird aber nur, was sich **aendert** — der WebSocket schickt nach dem
+ * Vollbild nur noch Aenderungen. Ein Befehl, dessen Zielwert schon anliegt,
+ * loest deshalb gar keine Meldung aus: der Vermerk bliebe stehen, bis
+ * irgendwann ein fremder Wert zufaellig das Abgleichen anstoesst, und die
+ * Kachel meldete nach 1,5 s „keine Rückmeldung" — eine Stoerung, die es nicht
+ * gibt.
+ *
+ * Am deutlichsten beim Antrieb, weil ein Fahrbefehl **zwei** Ausgaenge
+ * vermerkt und einer davon fast immer schon stimmt: „Ab" will den
+ * Auf-Ausgang aus, und der ist es meistens schon. „Stop" an einem stehenden
+ * Antrieb will beide aus — dann aendert sich gar nichts, und die Kachel
+ * meldete eine Stoerung, obwohl die Anlage genau das tut, was befohlen wurde.
+ *
+ * `null` heisst „nie gemeldet" und ist **nicht** `false`: darauf wird
+ * gewartet, denn was anliegt, weiss niemand.
+ */
+export function vermerkNoetig(istwert, ziel) {
+  return istwert !== ziel;
+}
+
+/**
  * Leitet den Zustand eines Antriebs aus **beiden** Ausgaengen ab.
  *
  * Der Unterschied zum Schalten: Es gibt keinen Sollzustand, den man anzeigen
