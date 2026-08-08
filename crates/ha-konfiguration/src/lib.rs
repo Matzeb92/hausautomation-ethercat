@@ -1856,7 +1856,7 @@ impl fmt::Display for KonfigFehler {
                 verknuepfungen.join(", ")
             ),
             // Wie bei „Namen lösen": genannt wird, was im Weg steht, nicht was
-            // verboten war. Gelöscht wird nichts.
+            // verboten war. Geloescht wird nichts.
             Self::StandUnstimmig(verstoesse) => write!(
                 f,
                 "so bliebe die Konfiguration nicht stimmig: {}",

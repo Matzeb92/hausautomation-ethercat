@@ -90,18 +90,31 @@ Rollladen sind bei Wind meist nicht gefaehrdet. Kein pauschales Verhalten.
 ## Konventionen
 
 - **Sprache:** Code, Bezeichner, Kommentare, Commits und Oberflaeche auf
-  **Deutsch**.
+  **Deutsch**. Wo die Umlaute stehen, entscheidet nicht der Rang des Textes,
+  sondern **wer ihn wo liest**.
 
-  Die Umlautregel gilt **nur fuer Bezeichner** — Variablen, Funktionen, Typen,
-  Felder, Dateinamen, Datenpunktnamen, CSS-Klassen: dort keine Umlaute und kein
-  ß, also `hoehe`, `verzoegerung`, `groesse`. Ausnahme: Namen aus
-  Fremdbibliotheken bleiben wie sie sind.
+  **In Quelldateien ein Alphabet: Bezeichner und Kommentare ohne Umlaute und
+  ohne ß** — also `hoehe`, `verzoegerung`, `groesse`, und daneben „die
+  Verzoegerung“ im Kommentar. Bezeichner muessen ASCII sein; schriebe der
+  Kommentar darueber dasselbe Wort anders, stuenden im selben Blick zwei
+  Schreibweisen desselben Begriffs. Das gilt fuer Variablen, Funktionen, Typen,
+  Felder, Dateinamen, Datenpunktnamen, CSS-Klassen und fuer jeden Kommentar,
+  auch fuer Doc-Kommentare. Ausnahme: Namen aus Fremdbibliotheken bleiben, wie
+  sie sind.
 
-  **Alles, was ein Mensch liest, ist richtiges Deutsch** — mit Umlauten und ß.
-  Das sind Oberflaechentexte, Fehlermeldungen (auch die aus der API, denn sie
-  erscheinen in der Oberflaeche), Kommentare, Dokumentation und
-  Commit-Nachrichten. „Übernehmen“, nicht „Uebernehmen“. „Längste Taktlücke“,
-  nicht „Laengste Taktluecke“.
+  **Alles, was ein Mensch ohne den Code daneben liest, ist richtiges Deutsch**
+  — mit Umlauten und ß: Oberflaechentexte, Fehlermeldungen (auch die aus der
+  API, denn sie erscheinen in der Oberflaeche), Namen von Pruefungen, die auf
+  einer Seite erscheinen, Commit-Nachrichten und alles unter `docs/`.
+  „Übernehmen“, nicht „Uebernehmen“. „Längste Taktlücke“, nicht „Laengste
+  Taktluecke“.
+
+  **Ein woertliches Zitat bleibt woertlich.** Nennt ein Kommentar eine
+  Oberflaechenbeschriftung, eine Fehlermeldung oder eine Formulierung, um die
+  es gerade geht, steht sie in Anfuehrungszeichen genau so da, wie sie ist:
+  `// die Taste heisst „Übernehmen“`. Ein Zitat, das anders geschrieben ist als
+  das Zitierte, ist keins mehr — und der Zweck der Regel oben, Wort und
+  Bezeichner zur Deckung zu bringen, verlangt hier dasselbe.
 - **Fehlerbehandlung:** kein `unwrap()`/`expect()` ausserhalb von Tests und
   Startup. Fehler typisiert und nach oben reichen.
 - **Logging:** strukturiert mit Ebenen. Der Echtzeit-Thread loggt nicht im

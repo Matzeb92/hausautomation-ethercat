@@ -884,7 +884,7 @@ fn eine_altlast_wird_geduldet_und_laesst_sich_aufraeumen() {
     let (pruefung, scharf) = schaltbare_pruefung();
     let mut konfiguration = mit_pruefung(pruefung);
 
-    // So, wie ein älterer Programmstand sie hinterlassen hätte.
+    // So, wie ein aelterer Programmstand sie hinterlassen haette.
     let altlast = konfiguration
         .geraet_anlegen("!alt", "licht", None, &BTreeMap::new())
         .expect("anlegen, solange niemand hinsieht");
@@ -892,10 +892,10 @@ fn eine_altlast_wird_geduldet_und_laesst_sich_aufraeumen() {
 
     assert_eq!(konfiguration.verstoesse().expect("prüfen").len(), 1);
 
-    // Etwas völlig anderes zu ändern bleibt möglich.
+    // Etwas voellig anderes zu aendern bleibt moeglich.
     konfiguration.raum_anlegen("Küche").expect("Raum anlegen");
 
-    // Und die Altlast selbst lässt sich beseitigen.
+    // Und die Altlast selbst laesst sich beseitigen.
     assert!(konfiguration.geraet_loeschen(altlast).expect("löschen"));
     assert!(konfiguration.verstoesse().expect("prüfen").is_empty());
 }
@@ -916,7 +916,7 @@ fn eine_altlast_bleibt_dieselbe_auch_wenn_ihre_meldung_sich_aendert() {
     scharf.store(true, Ordering::Relaxed);
     let vorher = konfiguration.verstoesse().expect("prüfen");
 
-    // Ein zweites, unbeanstandetes Gerät — es verschiebt die Zahl in der
+    // Ein zweites, unbeanstandetes Geraet — es verschiebt die Zahl in der
     // Meldung der Altlast.
     konfiguration
         .geraet_anlegen("Deckenlicht", "licht", None, &BTreeMap::new())

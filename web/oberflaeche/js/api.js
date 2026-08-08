@@ -10,9 +10,9 @@
  * Deutet einen Antwortrumpf.
  *
  * Nicht jede Antwort hat einen: Ein Schaltbefehl wird mit **202 angenommen**,
- * eine Löschung mit **204 ohne Inhalt** beantwortet — beide leer. Deshalb wird
- * hier der gelesene Text geprüft und nicht am Statuscode geraten. Wer nach
- * Kennziffern sortiert, übersieht die nächste.
+ * eine Loeschung mit **204 ohne Inhalt** beantwortet — beide leer. Deshalb wird
+ * hier der gelesene Text geprueft und nicht am Statuscode geraten. Wer nach
+ * Kennziffern sortiert, uebersieht die naechste.
  */
 function deuten(rohtext) {
   if (rohtext.trim() === "") return null;

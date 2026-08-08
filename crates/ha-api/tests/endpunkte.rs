@@ -1012,7 +1012,7 @@ mod ein_fahrausgang {
         let meldung = inhalt["fehler"].as_str().unwrap_or_default();
         assert!(meldung.contains("Südfenster"), "Meldung: {meldung}");
 
-        // Der Name steht noch, das Gerät ist vollständig, und der Ausgang ist
+        // Der Name steht noch, das Geraet ist vollstaendig, und der Ausgang ist
         // weiterhin ein Antrieb.
         let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/datenpunkte", None).await;
         let antriebe: Vec<&str> = inhalt["datenpunkte"]
@@ -1153,7 +1153,7 @@ async fn einen_namen_zu_loesen_wird_abgewiesen_solange_ein_geraet_daran_haengt()
     let meldung = inhalt["fehler"].as_str().unwrap_or_default();
     assert!(meldung.contains("Deckenlicht"), "Meldung: {meldung}");
 
-    // Nichts wurde stillschweigend gelöscht.
+    // Nichts wurde stillschweigend geloescht.
     let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
     let geraete = inhalt["geraete"].as_array().expect("Liste");
     assert_eq!(geraete.len(), 1);

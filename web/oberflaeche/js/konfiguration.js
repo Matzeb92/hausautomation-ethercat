@@ -299,8 +299,8 @@ function kanalzeile(kanal) {
     const loesen = document.createElement("button");
     loesen.type = "button";
     loesen.className = "taste";
-    // Nicht "Namen lösen": das liest sich als Tippfehler für "löschen", und
-    // gelöscht wird hier gar nichts — der Kanal bleibt, er heißt nur wieder
+    // Nicht "Namen lösen": das liest sich als Tippfehler fuer "löschen", und
+    // geloescht wird hier gar nichts — der Kanal bleibt, er heisst nur wieder
     // wie seine Adresse.
     loesen.textContent = "Benennung entfernen";
     loesen.addEventListener("click", async () => {
@@ -512,7 +512,7 @@ function geraeteZeichnen() {
 /**
  * Die Zeile unter dem Namen in der Geraeteliste.
  *
- * Bei einem Antrieb muss dastehen, **welcher** Kanal welche Richtung fährt:
+ * Bei einem Antrieb muss dastehen, **welcher** Kanal welche Richtung faehrt:
  * „auf: … · ab: …". Die blosse Aufzaehlung beider Namen liesse den Nutzer
  * raten, und wer die Richtungen vertauscht verkabelt hat, sieht es sonst erst
  * an der Wand.

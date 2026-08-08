@@ -214,7 +214,7 @@ pruefen("Nach dem Antippen erscheint der Wartezustand", () => {
  * drueckte noch einmal.
  */
 pruefen("Eine korrekt arbeitende Umschaltpause ist nie keine Rückmeldung", () => {
-  // Ungünstigster Fall: die Pause laeuft voll aus, und danach kommt der Wert
+  // Unguenstigster Fall: die Pause laeuft voll aus, und danach kommt der Wert
   // erst mit dem naechsten Takt und ueber den WebSocket.
   const zustand = fahrzustandAbleiten({
     auf: false,
