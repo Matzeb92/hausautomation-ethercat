@@ -1,25 +1,25 @@
 # Betrieb
 
-Wie das System im Haus laeuft, aktualisiert und gesichert wird.
+Wie das System im Haus läuft, aktualisiert und gesichert wird.
 
 **Gebaut.** Paket, NixOS-Modul, Link-Regel und Sicherung liegen unter `nix/`;
 die Bedienung des Ganzen steht in der README unter "Betrieb im Haus". Dieses
-Dokument bleibt die Begruendung — was hier steht, ist der Grund fuer das, was
+Dokument bleibt die Begründung — was hier steht, ist der Grund für das, was
 dort als Einstellung auftaucht.
 
-Offen ist weiterhin, was am Ende unter "Bekannte Luecken" steht.
+Offen ist weiterhin, was am Ende unter "Bekannte Lücken" steht.
 
 ---
 
-## Grundsaetze
+## Grundsätze
 
-1. **Ein Ausfall muss ein Aergernis sein, kein Notfall.** Wichtige Lichtkreise
+1. **Ein Ausfall muss ein Ärgernis sein, kein Notfall.** Wichtige Lichtkreise
    (Flur, Treppe) bleiben klassisch verdrahtet. Das Haus muss ohne die
-   Steuerung bedienbar bleiben — auch weil niemand ausser dem Entwickler sie
+   Steuerung bedienbar bleiben — auch weil niemand außer dem Entwickler sie
    reparieren kann.
-2. **Der Rueckweg kommt vor dem Vorwaertsweg.** Kein Update ohne getesteten
-   Weg zurueck.
-3. **Die Nutzerkonfiguration ist unersetzlich.** Code laesst sich neu bauen,
+2. **Der Rückweg kommt vor dem Vorwärtsweg.** Kein Update ohne getesteten
+   Weg zurück.
+3. **Die Nutzerkonfiguration ist unersetzlich.** Code lässt sich neu bauen,
    die eingepflegte Kanalbelegung des ganzen Hauses nicht.
 
 ---
@@ -27,7 +27,7 @@ Offen ist weiterhin, was am Ende unter "Bekannte Luecken" steht.
 ## Betrieb als systemd-Dienst
 
 Umgesetzt in `nix/modul.nix`. Was daraus entsteht — hier zum Nachlesen, ohne
-Nix auswerten zu muessen:
+Nix auswerten zu müssen:
 
 ```ini
 [Unit]
@@ -71,50 +71,50 @@ ReadWritePaths=/var/backup/hausautomation
 WantedBy=multi-user.target
 ```
 
-Gegenueber dem urspruenglichen Entwurf geaendert: `RestartSec` von 2 s auf 5 s
+Gegenüber dem ursprünglichen Entwurf geändert: `RestartSec` von 2 s auf 5 s
 (bei endlosen Neustarts muss kein Rekord aufgestellt werden, und die Sicherung
 vor dem Start soll nicht im Sekundentakt gerufen werden), dazu
-`StartLimitIntervalSec`, `ExecStartPre` und `ReadWritePaths` fuer die
+`StartLimitIntervalSec`, `ExecStartPre` und `ReadWritePaths` für die
 Sicherung.
 
-### Begruendungen
+### Begründungen
 
 - **Capabilities statt root:** Der Dienst braucht genau zwei Rechte
   (Raw-Sockets, Interface-Zugriff). Alles andere bekommt er nicht.
-- **`Restart=always`:** Ein abgestuerzter Dienst laesst das ganze Haus dunkel.
+- **`Restart=always`:** Ein abgestürzter Dienst lässt das ganze Haus dunkel.
   Er muss von selbst wiederkommen. `RestartSec` bewusst kurz.
 - **`StateDirectory`:** legt `/var/lib/hausautomation` mit den richtigen Rechten
   an. Dort liegt die SQLite-Datei — **nicht** im Arbeitsverzeichnis des
   Entwicklers.
 - **Echtzeit-Grenzen:** ohne `LimitRTPRIO` scheitert das Setzen der
-  Echtzeit-Prioritaet mit "Operation not permitted".
+  Echtzeit-Priorität mit "Operation not permitted".
 
 ### Worauf `Restart=always` sich verlassen kann
 
-Damit ein Neustart ueberhaupt greift, muss der Prozess erst einmal **enden**.
-Das ist nicht selbstverstaendlich, und beide Gegenbeispiele sind schon
+Damit ein Neustart überhaupt greift, muss der Prozess erst einmal **enden**.
+Das ist nicht selbstverständlich, und beide Gegenbeispiele sind schon
 aufgetreten: ein Webserver, der ohne Buszyklus weiterlief, und ein Buszyklus,
-der ohne Webserver weiterlief. Beide sahen fuer systemd gesund aus.
+der ohne Webserver weiterlief. Beide sahen für systemd gesund aus.
 
 Deshalb gilt jetzt: **endet eine der beiden Welten, endet der Prozess mit einem
-Fehlercode.** Begruendung und Umsetzung in `docs/architektur.md`, Abschnitt
+Fehlercode.** Begründung und Umsetzung in `docs/architektur.md`, Abschnitt
 "Die beiden Welten sterben gemeinsam".
 
-Fuer die Unit heisst das: `Restart=always` tut, was es soll. Der Preis ist, dass
-ein dauerhaft belegter Port zu einem Start-Absturz-Zyklus fuehrt — sichtbar im
-Journal, siehe naechster Punkt.
+Für die Unit heißt das: `Restart=always` tut, was es soll. Der Preis ist, dass
+ein dauerhaft belegter Port zu einem Start-Absturz-Zyklus führt — sichtbar im
+Journal, siehe nächster Punkt.
 
-Ein **gestoerter Bus** gehoert ausdruecklich nicht mehr dazu. Er beendet den
-Prozess nicht: der Takt laeuft weiter, die Oberflaeche bleibt erreichbar und
-sagt, was los ist, und der Adapter holt sich den Bus selbst zurueck. Siehe
+Ein **gestörter Bus** gehört ausdrücklich nicht mehr dazu. Er beendet den
+Prozess nicht: der Takt läuft weiter, die Oberfläche bleibt erreichbar und
+sagt, was los ist, und der Adapter holt sich den Bus selbst zurück. Siehe
 `docs/architektur.md`, Abschnitt "Was bei einem Busausfall passiert". Ein
-Neustart haette hier auch nichts geholfen — er haette nur zusaetzlich die
+Neustart hätte hier auch nichts geholfen — er hätte nur zusätzlich die
 Bedienung weggenommen und den Sollzustand verworfen.
 
 ### Was den Dienst beendet und was nicht
 
-Dieselbe Regel gilt seither auch **beim Start**. Frueher war das anders herum,
-und der Startfall war der schlimmere: fiel der Bus im Betrieb aus, ueberlebte
+Dieselbe Regel gilt seither auch **beim Start**. Früher war das anders herum,
+und der Startfall war der schlimmere: fiel der Bus im Betrieb aus, überlebte
 der Prozess; fehlte er beim Start, starb er. Nach einem Stromausfall kommt aber
 genau das vor — der Rechner ist schneller oben als die Klemmen —, und der
 Bediener stand dann vor einer toten Adresse ohne jeden Hinweis.
@@ -122,44 +122,44 @@ Bediener stand dann vor einer toten Adresse ohne jeden Hinweis.
 | Fall | Der Prozess … | Warum |
 | --- | --- | --- |
 | Adresse belegt | **endet** | Der Riegel gegen zwei Master an einem Strang. Wer zuerst da ist, hat die Adresse; der zweite darf den Bus nicht anfassen. |
-| Datenbank nicht zu oeffnen | **endet** | Ohne Konfiguration waere die Oberflaeche eine Attrappe, in der jede Seite scheitert. |
-| Rahmenspeicher verbraucht | **endet** | Aus diesem Zustand fuehrt kein Weg zurueck (siehe unten). |
-| Karte verschwindet im Betrieb | **endet** | Mit dem TX/RX-Thread ist der Rahmenspeicher fort — derselbe Fall, nur spaeter. |
-| Schnittstelle fehlt | laeuft weiter | Der USB-Adapter kommt nach dem Umstecken wieder. |
-| Karte ausgeschaltet | laeuft weiter | Ein `ip link set up` genuegt, und der Dienst merkt es beim naechsten Versuch. |
-| `CAP_NET_RAW` fehlt | laeuft weiter | Kommt nicht von selbst zurueck — aber die Meldung im Busband ist vor Ort mehr wert als eine im Journal. |
-| Bus antwortet nicht | laeuft weiter | Der Normalfall nach einem Stromausfall. |
+| Datenbank nicht zu öffnen | **endet** | Ohne Konfiguration wäre die Oberfläche eine Attrappe, in der jede Seite scheitert. |
+| Rahmenspeicher verbraucht | **endet** | Aus diesem Zustand führt kein Weg zurück (siehe unten). |
+| Karte verschwindet im Betrieb | **endet** | Mit dem TX/RX-Thread ist der Rahmenspeicher fort — derselbe Fall, nur später. |
+| Schnittstelle fehlt | läuft weiter | Der USB-Adapter kommt nach dem Umstecken wieder. |
+| Karte ausgeschaltet | läuft weiter | Ein `ip link set up` genügt, und der Dienst merkt es beim nächsten Versuch. |
+| `CAP_NET_RAW` fehlt | läuft weiter | Kommt nicht von selbst zurück — aber die Meldung im Busband ist vor Ort mehr wert als eine im Journal. |
+| Bus antwortet nicht | läuft weiter | Der Normalfall nach einem Stromausfall. |
 
-Das Kriterium ist zweiteilig: **kommt es von selbst zurueck**, und **ist die
-Oberflaeche ohne dieses Ding noch etwas wert?** Ein fehlender Bus kommt zurueck,
-und die Oberflaeche ist ohne ihn genau das, was der Bediener dann braucht.
+Das Kriterium ist zweiteilig: **kommt es von selbst zurück**, und **ist die
+Oberfläche ohne dieses Ding noch etwas wert?** Ein fehlender Bus kommt zurück,
+und die Oberfläche ist ohne ihn genau das, was der Bediener dann braucht.
 
 Kommt der Bus beim Start nicht, geschieht dies:
 
-- Der Dienst laeuft, die Oberflaeche ist erreichbar.
+- Der Dienst läuft, die Oberfläche ist erreichbar.
 - Das **Busband** steht mit dem Grund im Klartext — derselbe Anblick wie bei
-  einer Stoerung im Betrieb.
+  einer Störung im Betrieb.
 - Die **Zuordnung kommt aus dem zuletzt gespeicherten Scan.** Das Haus steht
-  also vollstaendig da, mit unbekannten Istwerten. Ohne das haette die
-  Oberflaeche null Datenpunkte, und ein leeres Haus ist kaum besser als eine
+  also vollständig da, mit unbekannten Istwerten. Ohne das hätte die
+  Oberfläche null Datenpunkte, und ein leeres Haus ist kaum besser als eine
   tote Adresse.
-- Der Scan wird **nicht** gesichert und **nicht** abgeglichen. Beides braeuchte
+- Der Scan wird **nicht** gesichert und **nicht** abgeglichen. Beides bräuchte
   einen Bus, den niemand gesehen hat.
 - Die Leiter aus dem Busausfall-Auftrag holt den Bus: 200 ms, dann wachsende
-  Abstaende bis 30 Sekunden.
+  Abstände bis 30 Sekunden.
 
-Sobald der erste Scan gelingt, laeuft alles wie nach einer Stoerung im Betrieb:
+Sobald der erste Scan gelingt, läuft alles wie nach einer Störung im Betrieb:
 Abgleich gegen die Datenbank, neue Zuordnung, gemeldet statt stillschweigend
-uebernommen.
+übernommen.
 
-**Ein Sollwert kann dabei aelter sein als der Bus.** Wer nach einem Stromausfall
+**Ein Sollwert kann dabei älter sein als der Bus.** Wer nach einem Stromausfall
 vor dem Panel steht und das Licht einschaltet, erzeugt einen Sollwert, bevor der
 Bus je geantwortet hat. Ist in der Zwischenzeit am Schaltschrank gearbeitet
-worden, traefe er womoeglich einen anderen physischen Ausgang. Deshalb verwirft
+worden, träfe er womöglich einen anderen physischen Ausgang. Deshalb verwirft
 die Sicherheitsschicht beim ersten gelungenen Scan jeden Sollwert, dessen Kanal
 nicht mehr da ist oder in die andere Richtung zeigt — synchron zwischen Scan und
-naechstem Takt, nicht erst, wenn die Bedien-Welt ihre neue Zuordnung geschickt
-hat. Dazwischen laegen bis zu 250 ms, in denen der Zyklus weiterschreibt.
+nächstem Takt, nicht erst, wenn die Bedien-Welt ihre neue Zuordnung geschickt
+hat. Dazwischen lägen bis zu 250 ms, in denen der Zyklus weiterschreibt.
 
 ### Der verbrauchte Rahmenspeicher
 
@@ -167,43 +167,43 @@ Der eine Fall, in dem der Prozess trotz allem endet — und er ist nicht
 theoretisch, der USB-Adapter hat sich im Betrieb schon einmal verabschiedet.
 
 `ethercrab` teilt seinen Rahmenspeicher **einmal je Prozess** auf, und der
-Startvorgang des TX/RX-Threads verschluckt die beiden Haelften, wenn das Oeffnen
-des Sockets scheitert. Danach laesst sich der Adapter in diesem Prozess nicht
+Startvorgang des TX/RX-Threads verschluckt die beiden Hälften, wenn das Öffnen
+des Sockets scheitert. Danach lässt sich der Adapter in diesem Prozess nicht
 mehr herstellen, gleich wie oft man es versucht.
 
-Der Adapter prueft deshalb **alles, was ohne den Bus zu beantworten ist, vor dem
+Der Adapter prüft deshalb **alles, was ohne den Bus zu beantworten ist, vor dem
 Aufteilen**: Schnittstelle vorhanden, Karte eingeschaltet, `CAP_NET_RAW` da.
-Damit bleibt beim **Oeffnen** als Restfall nur ein Rennen gegen einen im selben
+Damit bleibt beim **Öffnen** als Restfall nur ein Rennen gegen einen im selben
 Augenblick gezogenen Stecker.
 
 **Der zweite Weg dorthin ist die Karte, die im Betrieb verschwindet.** Genau das
 tat der USB-Adapter. Dann scheitert der Socket, die Aufgabe von `ethercrab`
-kehrt mit einem Fehler zurueck, und der TX/RX-Thread endet — **und nimmt beide
-Haelften des Rahmenspeichers mit**, denn herausgegeben werden sie nur bei einem
+kehrt mit einem Fehler zurück, und der TX/RX-Thread endet — **und nimmt beide
+Hälften des Rahmenspeichers mit**, denn herausgegeben werden sie nur bei einem
 geordneten Ende, nicht auf dem Fehlerweg. Das `MainDevice` bleibt dabei stehen
-und sieht unveraendert aus.
+und sieht unverändert aus.
 
-Ohne eine eigene Beobachtung waere das von aussen eine gewoehnliche
-Busstoerung: die Leiter scannte alle 30 Sekunden weiter, jeder Versuch liefe in
-die Zeitgrenze, und das Busband verspraeche eine Wiederherstellung, die nicht
+Ohne eine eigene Beobachtung wäre das von außen eine gewöhnliche
+Busstörung: die Leiter scannte alle 30 Sekunden weiter, jeder Versuch liefe in
+die Zeitgrenze, und das Busband verspräche eine Wiederherstellung, die nicht
 mehr kommen kann — **auch dann nicht, wenn der Adapter wieder eingesteckt
-wird**, denn der Rahmenspeicher bleibt vergeben. Der Adapter fuehrt deshalb ein
-Lebenszeichen des TX/RX-Threads mit; faellt es, gilt die Verbindung beim
-naechsten Versuch als verbraucht.
+wird**, denn der Rahmenspeicher bleibt vergeben. Der Adapter führt deshalb ein
+Lebenszeichen des TX/RX-Threads mit; fällt es, gilt die Verbindung beim
+nächsten Versuch als verbraucht.
 
 Bemerkt wird das **nicht im Takt**, sondern auf der zweiten Sprosse der Leiter:
-der Takt laeuft in die Zeitgrenze, nach fuenf Fehlschlaegen gilt der Bus als
-gestoert, der erste Wiederherstellungsversuch scheitert ebenfalls, und der
-zweite fuehrt ueber den Scan in das Herstellen der Verbindung. Dort faellt es
-auf. Das kostet gut eine halbe Sekunde und haelt dafuer die Stelle mit den
-haertesten Zusagen frei von einer zusaetzlichen Abfrage.
+der Takt läuft in die Zeitgrenze, nach fünf Fehlschlägen gilt der Bus als
+gestört, der erste Wiederherstellungsversuch scheitert ebenfalls, und der
+zweite führt über den Scan in das Herstellen der Verbindung. Dort fällt es
+auf. Das kostet gut eine halbe Sekunde und hält dafür die Stelle mit den
+härtesten Zusagen frei von einer zusätzlichen Abfrage.
 
 Tritt er ein, endet der Prozess — und das ist keine Ausnahme von der Regel oben,
 sondern ihre Folge: **Weiterlaufen lohnt sich nur, solange Wiederherstellung
-moeglich ist.** Sonst liefe die Leiter ewig ins Leere, und ein aussichtsloser
-Zustand saehe im Busband aus wie einer, der sich gleich erholt. Der Neustart ist
-zudem billig geworden, seit der Dienst auch ohne Bus hochkommt: nach fuenf
-Sekunden ist die Oberflaeche wieder da.
+möglich ist.** Sonst liefe die Leiter ewig ins Leere, und ein aussichtsloser
+Zustand sähe im Busband aus wie einer, der sich gleich erholt. Der Neustart ist
+zudem billig geworden, seit der Dienst auch ohne Bus hochkommt: nach fünf
+Sekunden ist die Oberfläche wieder da.
 
 Vor dem Ende bekommt der Grund noch eine halbe Sekunde im Busband, damit ihn der
 Bediener lesen kann, statt vor einer wortlos verschwindenden Seite zu stehen.
@@ -212,52 +212,52 @@ Bediener lesen kann, statt vor einer wortlos verschwindenden Seite zu stehen.
 
 `Restart=always`, `RestartSec=5s`, **`StartLimitIntervalSec=0`**. Letzteres
 schaltet die Ratengrenze ab; ohne das greift die Voreinstellung von systemd
-(fuenf Starts in zehn Sekunden) und der Dienst bliebe stehen, bis jemand
+(fünf Starts in zehn Sekunden) und der Dienst bliebe stehen, bis jemand
 hinschaut.
 
-Die Abwaegung war: Aufgeben heisst, das Haus bleibt dunkel, bis jemand
-hinsieht. Endlos heisst, ein moeglicher Dauerzyklus aus Start und Absturz.
+Die Abwägung war: Aufgeben heißt, das Haus bleibt dunkel, bis jemand
+hinsieht. Endlos heißt, ein möglicher Dauerzyklus aus Start und Absturz.
 
-Ausschlaggebend ist, was ueberhaupt noch zu einem Zyklus fuehren kann. Der
-haeufigste Grund war ein gestoerter Bus — und der beendet den Prozess seit dem
-Busausfall-Auftrag nicht mehr. Was bleibt, sind Faelle wie eine fehlende
-Netzwerkschnittstelle, und genau die kann **von selbst zurueckkommen**: der
+Ausschlaggebend ist, was überhaupt noch zu einem Zyklus führen kann. Der
+häufigste Grund war ein gestörter Bus — und der beendet den Prozess seit dem
+Busausfall-Auftrag nicht mehr. Was bleibt, sind Fälle wie eine fehlende
+Netzwerkschnittstelle, und genau die kann **von selbst zurückkommen**: der
 USB-Adapter hat sich im Betrieb schon einmal verabschiedet und kam nach dem
 Umstecken wieder. Endloses Weiterversuchen holt die Steuerung dann ohne Zutun
-zurueck; ein aufgegebener Dienst braeuchte einen Menschen, der es merkt.
+zurück; ein aufgegebener Dienst bräuchte einen Menschen, der es merkt.
 
-Der Preis ist begrenzt: ein Startversuch alle fuenf Sekunden kostet nichts, und
+Der Preis ist begrenzt: ein Startversuch alle fünf Sekunden kostet nichts, und
 die Sicherung vor dem Start hat gegen die Schleife eine eigene Sperre (siehe
 unten).
 
 ### Was noch zu entscheiden ist
 
 - `systemd`-Watchdog (`WatchdogSec` plus Lebenszeichen aus dem Buszyklus):
-  faengt den Fall ab, dass der Prozess laeuft, aber der Zyklus steht. Weniger
-  dringend, seit die beiden Welten gemeinsam enden — aber nicht ueberfluessig:
-  der Watchdog deckt zusaetzlich den Fall ab, dass der Zyklus **haengt**, statt
-  zurueckzukehren. `GET /api/gesundheit` liefert die Zahlen dafuer.
+  fängt den Fall ab, dass der Prozess läuft, aber der Zyklus steht. Weniger
+  dringend, seit die beiden Welten gemeinsam enden — aber nicht überflüssig:
+  der Watchdog deckt zusätzlich den Fall ab, dass der Zyklus **hängt**, statt
+  zurückzukehren. `GET /api/gesundheit` liefert die Zahlen dafür.
 
 ---
 
 ## Netzwerkschnittstelle
 
-Der EtherCAT-Master haengt an genau einer Netzwerkschnittstelle. Welche das
-ist, muss ueber Jahre dieselbe Antwort haben — auch nach einem Umstecken oder
+Der EtherCAT-Master hängt an genau einer Netzwerkschnittstelle. Welche das
+ist, muss über Jahre dieselbe Antwort haben — auch nach einem Umstecken oder
 einem Tausch der Karte.
 
-### Der Name haengt am USB-Port
+### Der Name hängt am USB-Port
 
-Aus dem Betrieb: Derselbe USB-Adapter hiess `enp0s20f0u5`, nach dem Umstecken
+Aus dem Betrieb: Derselbe USB-Adapter hieß `enp0s20f0u5`, nach dem Umstecken
 in eine andere Buchse `enp0s20f0u2`. Die vorhersagbaren Namen des Kernels
-kodieren den Pfad, ueber den das Geraet haengt — bei USB also die Portnummer.
+kodieren den Pfad, über den das Gerät hängt — bei USB also die Portnummer.
 
 Damit ist jede fest verdrahtete Schnittstelle in der Unit eine Zeitbombe: Ein
 Umstecken, ein anderer Hub, ein Ersatzadapter — und der Dienst startet mit
 einem Namen, den es nicht mehr gibt. Sichtbar wird das erst, wenn im Haus das
 Licht nicht mehr schaltet.
 
-### Loesung: fester Name ueber die MAC-Adresse
+### Lösung: fester Name über die MAC-Adresse
 
 Eine `systemd.link`-Regel vergibt anhand der MAC-Adresse einen eigenen Namen.
 Die Unit spricht nur noch diesen an (`--schnittstelle ethercat0`, oben schon so
@@ -283,41 +283,41 @@ systemd.network.links."10-ethercat" = {
 ```
 
 Das greift **ohne** `systemd-networkd`: `.link`-Dateien liest udev, gleich ob
-networkd laeuft. So steht es auch ausdruecklich in der nixpkgs-Quelle, und
+networkd läuft. So steht es auch ausdrücklich in der nixpkgs-Quelle, und
 darauf beruht, dass hier kein Netzwerk-Daemon eingeschaltet werden muss, den
 sonst niemand braucht.
 
-Begruendungen:
+Begründungen:
 
-- **Praefix kleiner als 99.** Die Voreinstellung `99-default.link` benennt
+- **Präfix kleiner als 99.** Die Voreinstellung `99-default.link` benennt
   sonst zuerst um; die eigene Regel muss vorher greifen.
-- **Eigener Name statt `ethX`.** Namen, die der Kernel selbst vergeben koennte,
-  fuehren zu Kollisionen. `ethercat0` sagt ausserdem, wofuer die Karte da ist.
+- **Eigener Name statt `ethX`.** Namen, die der Kernel selbst vergeben könnte,
+  führen zu Kollisionen. `ethercat0` sagt außerdem, wofür die Karte da ist.
 - **Der Bezug ist die Karte, nicht der Steckplatz.** Beim Tausch des Adapters
-  wird eine Zeile geaendert — die MAC-Adresse — und sonst nichts.
+  wird eine Zeile geändert — die MAC-Adresse — und sonst nichts.
 
 ### Die Karte muss eingeschaltet sein
 
 Dritte Erkenntnis aus dem Betrieb, und sie folgt unmittelbar aus der zweiten:
 **nach dem Umbenennen stand die Karte auf `state DOWN`.**
 
-Der Zusammenhang ist tueckisch. Solange der NetworkManager die Karte verwaltete,
+Der Zusammenhang ist tückisch. Solange der NetworkManager die Karte verwaltete,
 schaltete er sie nebenbei mit ein — niemand musste daran denken. Sobald sie ihm
 entzogen wird, tut es niemand mehr. Eine ausgeschaltete Karte steht aber
-weiterhin in `ip link show`, sie hat ihren Namen, der Raw-Socket laesst sich
-oeffnen und binden. Nur verlaesst kein einziger Rahmen den Rechner. Der Fehler
-aeussert sich weit spaeter als "kein Geraet antwortet" — man sucht ihn am Bus,
+weiterhin in `ip link show`, sie hat ihren Namen, der Raw-Socket lässt sich
+öffnen und binden. Nur verlässt kein einziger Rahmen den Rechner. Der Fehler
+äußert sich weit später als "kein Gerät antwortet" — man sucht ihn am Bus,
 und er sitzt an der Karte.
 
-Der Adapter prueft deshalb `/sys/class/net/<name>/flags` auf `IFF_UP` und sagt es
-im Klartext, bevor er irgendetwas oeffnet. Ausdruecklich `IFF_UP` und **nicht**
-den `operstate`: `ip link show` schreibt "state DOWN" auch fuer eine
-eingeschaltete Karte ohne Traeger (`NO-CARRIER`, Kabel ab oder Koppler
-stromlos). Der Fall darf das Oeffnen nicht aufhalten — aus ihm wird eine
-gewoehnliche Busstoerung, aus der die Leiter zurueckfindet. Die Unterscheidung
+Der Adapter prüft deshalb `/sys/class/net/<name>/flags` auf `IFF_UP` und sagt es
+im Klartext, bevor er irgendetwas öffnet. Ausdrücklich `IFF_UP` und **nicht**
+den `operstate`: `ip link show` schreibt "state DOWN" auch für eine
+eingeschaltete Karte ohne Träger (`NO-CARRIER`, Kabel ab oder Koppler
+stromlos). Der Fall darf das Öffnen nicht aufhalten — aus ihm wird eine
+gewöhnliche Busstörung, aus der die Leiter zurückfindet. Die Unterscheidung
 steht in `docs/hardware.md`.
 
-Eingeschaltet wird sie von einer eigenen Unit, die an das **Geraet** gebunden
+Eingeschaltet wird sie von einer eigenen Unit, die an das **Gerät** gebunden
 ist:
 
 ```nix
@@ -337,52 +337,52 @@ systemd.services.hausautomation-schnittstelle = {
 networking.networkmanager.unmanaged = [ "interface-name:ethercat0" ];
 ```
 
-Begruendungen:
+Begründungen:
 
-- **Die Bindung an das Geraet ist der eigentliche Gewinn.** Die Unit laeuft
+- **Die Bindung an das Gerät ist der eigentliche Gewinn.** Die Unit läuft
   jedes Mal, wenn die Karte auftaucht: nach dem Boot, nach dem Umstecken des
-  USB-Adapters, nach dem Tausch. Ein einmaliges Einschalten haette der erste
+  USB-Adapters, nach dem Tausch. Ein einmaliges Einschalten hätte der erste
   gezogene Stecker erledigt — und seit der Dienst ohne Bus hochkommt, startet er
   auch nicht mehr neu, um es nachzuholen.
-- **Kein `systemd-networkd`.** `ActivationPolicy=always-up` waere die
-  naheliegende Loesung, schaltet aber networkd auf dem ganzen Rechner scharf und
-  legt sich mit dem NetworkManager an, von dem die uebrigen Adressen kommen.
+- **Kein `systemd-networkd`.** `ActivationPolicy=always-up` wäre die
+  naheliegende Lösung, schaltet aber networkd auf dem ganzen Rechner scharf und
+  legt sich mit dem NetworkManager an, von dem die übrigen Adressen kommen.
 - **Nicht in der `.link`-Datei.** Die kennt kein "einschalten": sie benennt,
   setzt MTU und MAC.
 - **Erst IPv6 aus, dann einschalten.** Andersherum bildet der Kernel im
   Augenblick des Einschaltens eine Link-Local-Adresse und schickt Router
   Solicitations und MLD-Meldungen auf einen Bus, auf dem nur EtherCAT etwas zu
   suchen hat. Als Einstellung der Unit und nicht als `boot.kernel.sysctl`:
-  letztere gaelte nur beim Systemstart und waere nach dem Umstecken fort.
-- **Der Bindestrich vor `sysctl`.** Laeuft der Kernel ohne IPv6, gibt es den
+  letztere gälte nur beim Systemstart und wäre nach dem Umstecken fort.
+- **Der Bindestrich vor `sysctl`.** Läuft der Kernel ohne IPv6, gibt es den
   Schalter nicht — ohne den Bindestrich scheiterte die Unit, und die Karte
   bliebe aus.
-- **`unmanaged` fuer den NetworkManager.** Sonst holt er DHCP, setzt eine
+- **`unmanaged` für den NetworkManager.** Sonst holt er DHCP, setzt eine
   Adresse und schaltet die Karte bei Leerlauf wieder ab. Jeder IP-Rahmen auf dem
-  Strang ist Stoerung.
+  Strang ist Störung.
 - **Der Dienst schaltet sie nicht selbst ein**, obwohl er `CAP_NET_ADMIN`
-  besitzt. Wer eine Netzwerkkarte einschaltet, aendert den Zustand des Systems;
+  besitzt. Wer eine Netzwerkkarte einschaltet, ändert den Zustand des Systems;
   das ist Sache der Unit, nicht des Adapters.
 
-Der Dienst haengt mit `wants` daran, nicht mit `requires`: die Karte soll
-eingeschaltet sein, bevor der erste Scan laeuft — fehlt sie ganz, startet er
+Der Dienst hängt mit `wants` daran, nicht mit `requires`: die Karte soll
+eingeschaltet sein, bevor der erste Scan läuft — fehlt sie ganz, startet er
 trotzdem.
 
-### Der USB-Adapter taugt nicht fuer den Dauerbetrieb
+### Der USB-Adapter taugt nicht für den Dauerbetrieb
 
 Zweite Erkenntnis aus dem Betrieb: Der verwendete USB-Adapter (RTL8153) ist
-nach etwa zwoelf Stunden Dauerbetrieb auf **USB-Ebene** ausgestiegen — Fehler
-`-71`, das Geraet war nicht mehr enumerierbar. Kein Software-Problem, keine
-EtherCAT-Sache: Erst das physische Umstecken hat den Adapter zurueckgeholt.
+nach etwa zwölf Stunden Dauerbetrieb auf **USB-Ebene** ausgestiegen — Fehler
+`-71`, das Gerät war nicht mehr enumerierbar. Kein Software-Problem, keine
+EtherCAT-Sache: Erst das physische Umstecken hat den Adapter zurückgeholt.
 
-Fuer die Entwicklung am Schreibtisch ist das hinnehmbar. Fuer ein System, das
-ueber Jahre unbeaufsichtigt das Haus steuert, ist es das nicht — ein Ausfall,
+Für die Entwicklung am Schreibtisch ist das hinnehmbar. Für ein System, das
+über Jahre unbeaufsichtigt das Haus steuert, ist es das nicht — ein Ausfall,
 der nur durch Hingehen und Anfassen behebbar ist, verletzt den ersten
 Grundsatz.
 
-Konsequenz: **Fuer den Dauerbetrieb eine eingebaute Netzwerkkarte einplanen**
+Konsequenz: **Für den Dauerbetrieb eine eingebaute Netzwerkkarte einplanen**
 (PCIe oder onboard), nicht USB. Die `systemd.link`-Regel bleibt davon
-unberuehrt — nur die MAC-Adresse aendert sich.
+unberührt — nur die MAC-Adresse ändert sich.
 
 ---
 
@@ -406,110 +406,110 @@ nix build .#hausautomation
 sudo nixos-rebuild switch
 ```
 
-Und ein Rueckweg:
+Und ein Rückweg:
 
 ```bash
 sudo nixos-rebuild switch --rollback
 # oder im Bootmenue eine aeltere Generation waehlen
 ```
 
-### Die Oberflaeche steckt im Binary
+### Die Oberfläche steckt im Binary
 
-`web/oberflaeche/` wird beim Uebersetzen eingebettet. Der Betriebsstand ist
+`web/oberflaeche/` wird beim Übersetzen eingebettet. Der Betriebsstand ist
 damit **eine Datei**: kein Verzeichnis, das zur Laufzeit am richtigen Ort liegen
-muss, und kein Weg, den ein Client zusammensetzen koennte. Ausgeliefert wird
-ausschliesslich, was in der Tabelle in `crates/ha-api/src/oberflaeche.rs` steht.
+muss, und kein Weg, den ein Client zusammensetzen könnte. Ausgeliefert wird
+ausschließlich, was in der Tabelle in `crates/ha-api/src/oberflaeche.rs` steht.
 
 ### Der Entwicklungsstand liefert mehr aus als der Betriebsstand
 
 Unter `/pruefung.html` liegt eine Seite, die `js/zustand.js` im Browser
-durchrechnet — die fuenf Zustaende und die Regel, dass `null` nie als "aus"
-erscheint. Sie laeuft damit in genau der Umgebung wie die echte Oberflaeche.
+durchrechnet — die fünf Zustände und die Regel, dass `null` nie als "aus"
+erscheint. Sie läuft damit in genau der Umgebung wie die echte Oberfläche.
 
-**Sie gehoert nur zum Entwicklungsstand.** Ihr Eintrag in der
-Auslieferungstabelle haengt an `debug_assertions`; im `--release`-Bauvorgang
-faellt mit dem Eintrag auch das `include_str!` weg. Im Betriebsstand liegt sie
-also nicht im Binary und antwortet dort nicht — im Haus soll keine Flaeche
+**Sie gehört nur zum Entwicklungsstand.** Ihr Eintrag in der
+Auslieferungstabelle hängt an `debug_assertions`; im `--release`-Bauvorgang
+fällt mit dem Eintrag auch das `include_str!` weg. Im Betriebsstand liegt sie
+also nicht im Binary und antwortet dort nicht — im Haus soll keine Fläche
 erreichbar sein, die niemand braucht.
 
-Geprueft wird das in beide Richtungen: `cargo test` verlangt, dass die Seite da
+Geprüft wird das in beide Richtungen: `cargo test` verlangt, dass die Seite da
 ist, `cargo test --release`, dass sie fehlt.
 
-**Und der Paketbau prueft es mit.** `nix/paket.nix` fuehrt in seiner Pruefphase
+**Und der Paketbau prüft es mit.** `nix/paket.nix` führt in seiner Prüfphase
 genau diese Tests aus — in Release, denn ein Nix-Bau ist einer. Das Paket baut
-also nicht, wenn die Pruefseite im Betriebsstand landet; die Zusage haengt
+also nicht, wenn die Prüfseite im Betriebsstand landet; die Zusage hängt
 nicht daran, dass jemand vorher an `cargo test --release` gedacht hat.
 
-Bewusst laeuft dort **nicht** die ganze Testsuite: `langsamer_leser` misst
-Taktluecken gegen eine Zeitschranke und wird auf einem ausgelasteten Rechner
+Bewusst läuft dort **nicht** die ganze Testsuite: `langsamer_leser` misst
+Taktlücken gegen eine Zeitschranke und wird auf einem ausgelasteten Rechner
 irgendwann falsch rot. Ein Update, das aus dem falschen Grund nicht baut, ist
-im Haus teurer als der entgangene Nachweis — die volle Suite laeuft vorher im
+im Haus teurer als der entgangene Nachweis — die volle Suite läuft vorher im
 Arbeitsbaum.
 
 ### Regeln
 
 - **Nie am laufenden System kompilieren.** Der Betriebsstand kommt aus einem
   gebauten Paket, nicht aus dem Arbeitsverzeichnis.
-- **`flake.lock` gehoert ins Repo.** Nur so ist ein Stand reproduzierbar.
+- **`flake.lock` gehört ins Repo.** Nur so ist ein Stand reproduzierbar.
 - **Vor jedem Update die Datenbank sichern** (siehe unten). Automatisch, nicht
   aus Disziplin.
-- **Updates bewusst terminieren.** Grund im naechsten Abschnitt.
+- **Updates bewusst terminieren.** Grund im nächsten Abschnitt.
 
 ---
 
 ## Was beim Neustart passiert
 
-Sicherheitsregel 4 sagt: Ausgaenge starten aus. Das ist richtig — und hat
+Sicherheitsregel 4 sagt: Ausgänge starten aus. Das ist richtig — und hat
 Folgen, die man kennen muss:
 
 - **Jedes Update legt kurz das Licht im ganzen Haus um.** Ein Neustart um
   20 Uhr an einem Winterabend ist eine schlechte Idee.
 - **Positionen von Rollladen und Markisen gelten als unbekannt**, bis eine
   Referenzfahrt stattgefunden hat.
-- **Das Notlicht geht waehrend des Neustarts an**, weil das Ruhestrom-Relais
-  abfaellt. Erwartetes Verhalten, aber es sieht nach Stoerung aus.
+- **Das Notlicht geht während des Neustarts an**, weil das Ruhestrom-Relais
+  abfällt. Erwartetes Verhalten, aber es sieht nach Störung aus.
 
-Konsequenz: Updates gehoeren in eine ruhige Tageszeit, nicht zwischen Tuer und
+Konsequenz: Updates gehören in eine ruhige Tageszeit, nicht zwischen Tür und
 Angel.
 
 ---
 
 ## Die Laufzeitbegrenzung eines Antriebs einstellen
 
-Jeder Rollladen hat eine Hoechstdauer je Fahrt (`geraet.laufzeit_ms`, Vorgabe
-zwei Minuten). Sie ist eine der drei Sicherheitsregeln fuer gegenlaeufige
+Jeder Rollladen hat eine Höchstdauer je Fahrt (`geraet.laufzeit_ms`, Vorgabe
+zwei Minuten). Sie ist eine der drei Sicherheitsregeln für gegenläufige
 Antriebe und wird in der Sicherheitsschicht erzwungen.
 
-### Wogegen sie schuetzt — und wogegen nicht
+### Wogegen sie schützt — und wogegen nicht
 
-Sie faengt einen **haengenden Fahrbefehl** ab: einen Fehler in dieser Software,
+Sie fängt einen **hängenden Fahrbefehl** ab: einen Fehler in dieser Software,
 eine Bedienung, die den Halt nie schickt, einen Befehl, den niemand
-zuruecknimmt. Ohne sie liefe der Antrieb, bis jemand es bemerkt.
+zurücknimmt. Ohne sie liefe der Antrieb, bis jemand es bemerkt.
 
-Sie schuetzt **nicht** vor einem klemmenden Behang und nicht vor einem
-ueberlasteten Motor. Dafuer hat der Rohrmotor seine eigene Endabschaltung und
-einen Thermoschutz, und beide sitzen naeher am Geschehen als jede Steuerung.
-Wer die Laufzeit knapp einstellt in der Hoffnung, damit den Antrieb zu schuetzen,
+Sie schützt **nicht** vor einem klemmenden Behang und nicht vor einem
+überlasteten Motor. Dafür hat der Rohrmotor seine eigene Endabschaltung und
+einen Thermoschutz, und beide sitzen näher am Geschehen als jede Steuerung.
+Wer die Laufzeit knapp einstellt in der Hoffnung, damit den Antrieb zu schützen,
 verwechselt die beiden.
 
 ### Wie der Wert ermittelt wird
 
 1. Den Rollladen in eine Endlage fahren — ganz oben oder ganz unten.
 2. In die andere Endlage fahren und die Zeit stoppen, vom Anfahren bis zum
-   Stillstand. Das ist die **echte Fahrzeit**, typisch zwanzig bis dreissig
+   Stillstand. Das ist die **echte Fahrzeit**, typisch zwanzig bis dreißig
    Sekunden.
-3. Einen Zuschlag aufschlagen: rund die Haelfte, mindestens zehn Sekunden. Ein
-   Rohrmotor wird im Winter langsamer, ein Behang mit den Jahren schwergaengig,
+3. Einen Zuschlag aufschlagen: rund die Hälfte, mindestens zehn Sekunden. Ein
+   Rohrmotor wird im Winter langsamer, ein Behang mit den Jahren schwergängig,
    und die Grenze darf im Alltag **nie** greifen.
 4. Den Wert in Millisekunden eintragen — 25 s gemessen, also etwa `40000`.
 
-Der Wert gehoert also **ueber** die echte Fahrzeit, nicht darunter. Eine
-Grenze, die mitten in der Fahrt greift, macht das Geraet unbenutzbar, und die
-naechste Handlung des Nutzers ist, sie wegzudrehen. Eine Sicherheitsregel, die
-sich wie ein Defekt anfuehlt, wird umgangen.
+Der Wert gehört also **über** die echte Fahrzeit, nicht darunter. Eine
+Grenze, die mitten in der Fahrt greift, macht das Gerät unbenutzbar, und die
+nächste Handlung des Nutzers ist, sie wegzudrehen. Eine Sicherheitsregel, die
+sich wie ein Defekt anfühlt, wird umgangen.
 
-Beide Fahrtrichtungen teilen sich einen Wert. Aufwaerts dauert bei schwerem
-Behang laenger als abwaerts; gemessen wird deshalb die **langsamere** Richtung.
+Beide Fahrtrichtungen teilen sich einen Wert. Aufwärts dauert bei schwerem
+Behang länger als abwärts; gemessen wird deshalb die **langsamere** Richtung.
 
 ---
 
@@ -517,18 +517,18 @@ Behang laenger als abwaerts; gemessen wird deshalb die **langsamere** Richtung.
 
 Neben der Laufzeitbegrenzung hat jeder Antrieb eine zweite Zeit:
 `geraet.fahrzeit_ms`, die **gemessene** Dauer von Endlage zu Endlage. Sie ist
-die Grundlage der Positionsschaetzung.
+die Grundlage der Positionsschätzung.
 
-Die beiden werden leicht verwechselt, bedeuten aber Gegensaetzliches:
+Die beiden werden leicht verwechselt, bedeuten aber Gegensätzliches:
 
 | | Laufzeitbegrenzung | Fahrzeit |
 |---|---|---|
 | Was sie ist | eine **Grenze** | eine **Messung** |
-| Wenn sie zu gross ist | der Antrieb laeuft im Fehlerfall zu lange | die Position wandert zu langsam |
+| Wenn sie zu groß ist | der Antrieb läuft im Fehlerfall zu lange | die Position wandert zu langsam |
 | Wenn sie zu klein ist | sie greift mitten in der Fahrt | die Position wandert zu schnell |
 | Wenn sie fehlt | gibt es nicht — es gilt die Vorgabe | die Position bleibt **unbekannt** |
 
-Aus einer Zahl beide zu machen ginge nicht: die Grenze soll ueber der echten
+Aus einer Zahl beide zu machen ginge nicht: die Grenze soll über der echten
 Fahrzeit liegen, die Messung soll sie genau treffen.
 
 ### Wie der Wert ermittelt wird
@@ -538,126 +538,126 @@ Dieselbe Messung wie oben, nur ohne Zuschlag:
 1. Den Rollladen ganz nach oben fahren.
 2. Ganz nach unten fahren und die Zeit stoppen, vom Anfahren bis zum
    Stillstand.
-3. Den Wert in der Konfigurationsansicht beim Geraet eintragen, **in
-   Sekunden**. Das Feld steht in der Geraeteliste neben dem Namen.
+3. Den Wert in der Konfigurationsansicht beim Gerät eintragen, **in
+   Sekunden**. Das Feld steht in der Geräteliste neben dem Namen.
 
-Beide Richtungen teilen sich auch hier einen Wert. Fuer die Schaetzung ist der
+Beide Richtungen teilen sich auch hier einen Wert. Für die Schätzung ist der
 **Mittelwert** der beiden Richtungen der bessere; sie soll nicht in eine
 Richtung sicher sein, sondern in beide gleich genau.
 
 ### Was ohne sie passiert
 
-Der Antrieb faehrt vollstaendig normal — auf, ab, Stop, Gedrueckthalten. Nur
+Der Antrieb fährt vollständig normal — auf, ab, Stop, Gedrückthalten. Nur
 seine **Position** gibt es nicht: die Kachel zeigt dauerhaft „unbekannt", und
-eine Zwischenposition laesst sich nicht anfahren, weil es keine Richtung
+eine Zwischenposition lässt sich nicht anfahren, weil es keine Richtung
 dorthin gibt. Erreichbar sind dann nur die Endlagen.
 
 Das ist Absicht und kein Mangel. Ein gerechneter Vorgabewert — etwa
-Laufzeitbegrenzung geteilt durch 1,1 — waere geraten, und eine geratene
+Laufzeitbegrenzung geteilt durch 1,1 — wäre geraten, und eine geratene
 Fahrzeit erzeugt eine Position, die echt aussieht und falsch ist. Niemand
-saehe ihr an, dass sie nie gemessen wurde. Deshalb: keine erfundenen Werte.
+sähe ihr an, dass sie nie gemessen wurde. Deshalb: keine erfundenen Werte.
 
-### Warum die Laufzeitbegrenzung darueber liegen muss
+### Warum die Laufzeitbegrenzung darüber liegen muss
 
-Eine Fahrt in die Endlage laeuft mit **Zuschlag** (zehn Prozent), damit der
+Eine Fahrt in die Endlage läuft mit **Zuschlag** (zehn Prozent), damit der
 Rohrmotor sich an seiner eigenen Endabschaltung stoppt. Danach ist die Position
-nicht mehr geschaetzt, sondern bekannt — das ist die Selbstreferenzierung, und
-weil Rollladen im Alltag regelmaessig ganz hochfahren, richtet sich das System
-praktisch taeglich selbst.
+nicht mehr geschätzt, sondern bekannt — das ist die Selbstreferenzierung, und
+weil Rollladen im Alltag regelmäßig ganz hochfahren, richtet sich das System
+praktisch täglich selbst.
 
 Liegt die Laufzeitbegrenzung unter Fahrzeit plus Zuschlag, schneidet sie jede
-Referenzfahrt ab. Die Position wuerde dann nie wieder sicher und driftete von
-Fahrt zu Fahrt weiter — es saehe aus, als wuerde der Rollladen „ungenau".
+Referenzfahrt ab. Die Position würde dann nie wieder sicher und driftete von
+Fahrt zu Fahrt weiter — es sähe aus, als würde der Rollladen „ungenau".
 Deshalb weist der Stimmigkeitstrichter diese Kombination ab, bevor sie
 entsteht.
 
 ### Wann die Position verloren geht
 
-- **Nach jedem Neustart** des Dienstes. Sicherheitsregel 4: niemand weiss, ob
-  waehrend des Stillstands von Hand gekurbelt wurde.
-- **Nach jeder Busstoerung.** Waehrend der Toleranz wurde bestromte Zeit
-  gezaehlt, von der niemand weiss, ob die Klemmen sie ausgefuehrt haben.
-- **Wenn die Fahrzeit geaendert wird.** Die alte Position stammt aus der alten
+- **Nach jedem Neustart** des Dienstes. Sicherheitsregel 4: niemand weiß, ob
+  während des Stillstands von Hand gekurbelt wurde.
+- **Nach jeder Busstörung.** Während der Toleranz wurde bestromte Zeit
+  gezählt, von der niemand weiß, ob die Klemmen sie ausgeführt haben.
+- **Wenn die Fahrzeit geändert wird.** Die alte Position stammt aus der alten
   Rechnung.
 
-In allen drei Faellen stellt die naechste Fahrt in eine Endlage sie wieder her.
+In allen drei Fällen stellt die nächste Fahrt in eine Endlage sie wieder her.
 
 ---
 
 ## Sicherung der Konfiguration
 
-Die SQLite-Datei enthaelt die gesamte Einpflegearbeit: jeden benannten Kanal,
+Die SQLite-Datei enthält die gesamte Einpflegearbeit: jeden benannten Kanal,
 jede Raumzuordnung, jede Laufzeit. Sie ist der einzige Teil des Systems, der
-sich nicht neu bauen laesst.
+sich nicht neu bauen lässt.
 
-- **Taeglich automatisch** exportieren, versioniert (Datum im Dateinamen).
+- **Täglich automatisch** exportieren, versioniert (Datum im Dateinamen).
   → gebaut: Timer um 03:30 nach `/var/backup/hausautomation/`, 90 Tage
-  Aufbewahrung, die letzten drei Staende bleiben immer stehen.
-- **Auf ein zweites Geraet**, nicht nur auf dieselbe Platte. Ein Plattenfehler
+  Aufbewahrung, die letzten drei Stände bleiben immer stehen.
+- **Auf ein zweites Gerät**, nicht nur auf dieselbe Platte. Ein Plattenfehler
   darf nicht beides treffen. → **offen.** Die Sicherungen liegen bisher auf
-  derselben Platte wie die Datenbank; wogegen das schuetzt und wogegen nicht,
+  derselben Platte wie die Datenbank; wogegen das schützt und wogegen nicht,
   steht in der README. Bis dahin von Hand abholen.
-- **Vor jedem Update** zusaetzlich sichern. → gebaut als `ExecStartPre`.
-- **Wiederherstellung proben.** Eine Sicherung, die nie zurueckgespielt wurde,
+- **Vor jedem Update** zusätzlich sichern. → gebaut als `ExecStartPre`.
+- **Wiederherstellung proben.** Eine Sicherung, die nie zurückgespielt wurde,
   ist keine Sicherung, sondern eine Vermutung. → Der Weg steht als
   Befehlsfolge in der README.
 
 ### Warum `sqlite3 .backup` und nicht `cp`
 
-Die Datenbank laeuft im WAL-Modus, und der Dienst haelt sie offen. Beim
-Nachmessen an einer frisch gestarteten Anlage: die Hauptdatei war 4 KB gross,
-die 24 gefundenen Kanaele standen vollstaendig im WAL. Eine Dateikopie haette
-also eine **leere** Datenbank gesichert, die sich anstandslos oeffnen laesst.
+Die Datenbank läuft im WAL-Modus, und der Dienst hält sie offen. Beim
+Nachmessen an einer frisch gestarteten Anlage: die Hauptdatei war 4 KB groß,
+die 24 gefundenen Kanäle standen vollständig im WAL. Eine Dateikopie hätte
+also eine **leere** Datenbank gesichert, die sich anstandslos öffnen lässt.
 
 `.backup` benutzt die Sicherungs-Schnittstelle von SQLite und liefert einen in
-sich stimmigen Stand, auch waehrend geschrieben wird.
+sich stimmigen Stand, auch während geschrieben wird.
 
 ### Warum die Sicherung vor dem Start eine Sperre hat
 
 `Restart=always` ohne Aufgabegrenze und "Sicherung vor jedem Start" ergeben
-zusammen eine Falle: bei einem Startproblem entstuende alle fuenf Sekunden eine
-Sicherung. Die Platte liefe voll, und die Aufbewahrung von Monaten waere von
-einer einzigen Nacht aufgefressen — ausgerechnet dann, wenn die alten Staende
+zusammen eine Falle: bei einem Startproblem entstünde alle fünf Sekunden eine
+Sicherung. Die Platte liefe voll, und die Aufbewahrung von Monaten wäre von
+einer einzigen Nacht aufgefressen — ausgerechnet dann, wenn die alten Stände
 gebraucht werden.
 
-Deshalb sichert der Startpfad nur, wenn die juengste vorhandene Sicherung aelter
+Deshalb sichert der Startpfad nur, wenn die jüngste vorhandene Sicherung älter
 als zehn Minuten ist. Vor einem Update ist das immer der Fall.
 
 ---
 
 ## Erkennen, dass etwas nicht stimmt
 
-Die Diagnoseansicht zeigt Zykluszeit, verspaetete Takte, Buszustand und
+Die Diagnoseansicht zeigt Zykluszeit, verspätete Takte, Buszustand und
 fehlende Klemmen. Das ist gut — aber **passive Anzeige reicht nicht**, weil
-niemand regelmaessig hinschaut.
+niemand regelmäßig hinschaut.
 
 Stufenweise, von einfach nach aufwendig:
 
-1. **Neustartzaehler und Laufzeit** im Panel sichtbar. Wer hinschaut, sieht
+1. **Neustartzähler und Laufzeit** im Panel sichtbar. Wer hinschaut, sieht
    sofort, ob der Dienst dauernd neu startet.
 2. **systemd-Watchdog**: der Buszyklus gibt ein Lebenszeichen. Bleibt es aus,
    startet systemd den Dienst neu.
 3. **Aktive Meldung im Haus**: ein Warnbanner im Panel, das nicht wegklickbar
-   ist, solange die Stoerung anliegt. Optional eine Leuchte im Verteiler.
+   ist, solange die Störung anliegt. Optional eine Leuchte im Verteiler.
 
-Stufe 3 gibt es fuer den Bus bereits: ein eigenes Band, das steht, solange die
+Stufe 3 gibt es für den Bus bereits: ein eigenes Band, das steht, solange die
 Steuerung ihre Klemmen nicht erreicht, und das sagt, seit wann und woran es
 liegt. Es ist kein wegklickbarer Hinweis, sondern ein Zustand der Seite.
 
-Keine Cloud, keine Push-Dienste — das ist ein ausdrueckliches Nicht-Ziel.
+Keine Cloud, keine Push-Dienste — das ist ein ausdrückliches Nicht-Ziel.
 Meldungen bleiben im lokalen Netz.
 
 ---
 
-## Abhaengigkeiten aktualisieren
+## Abhängigkeiten aktualisieren
 
-Zwei Fehler sind moeglich, und beide passieren haeufig:
+Zwei Fehler sind möglich, und beide passieren häufig:
 
 - **Nie aktualisieren**, bis irgendwann nichts mehr baut und der Sprung riesig
   ist.
-- **Ungeprueft aktualisieren**, mitten im Betrieb.
+- **Ungeprüft aktualisieren**, mitten im Betrieb.
 
-Regel dagegen: **fester Rhythmus, feste Reihenfolge.** Etwa vierteljaehrlich:
+Regel dagegen: **fester Rhythmus, feste Reihenfolge.** Etwa vierteljährlich:
 
 ```bash
 nix flake update
@@ -667,7 +667,7 @@ cargo run -p ha-dienst -- --mock     # laengere Zeit laufen lassen
 ```
 
 Erst wenn das durch ist, kommt der Stand aufs Haus. `flake.lock` wird
-mitcommittet, damit der geprueft Stand festgehalten ist.
+mitcommittet, damit der geprüft Stand festgehalten ist.
 
 Besonderes Augenmerk auf `ethercrab`: Die Bibliothek hat schon einmal ihre API
 umbenannt (`Client`/`Slave` zu `MainDevice`/`SubDevice`). Ein Versionssprung
@@ -677,62 +677,62 @@ dort ist nie nur ein Zahlenwechsel.
 
 ## Zwei Umgebungen trennen
 
-Entwicklungsstand und Betriebsstand duerfen nicht dasselbe sein.
+Entwicklungsstand und Betriebsstand dürfen nicht dasselbe sein.
 
 - **Betrieb**: gebautes Paket, aus der Flake, per `nixos-rebuild switch`.
-- **Entwicklung**: Arbeitsbaum, `cargo run`, moeglichst im Mock-Modus.
+- **Entwicklung**: Arbeitsbaum, `cargo run`, möglichst im Mock-Modus.
 
-Solange beides auf demselben Mini-PC liegt, gilt mindestens: Der Dienst laeuft
+Solange beides auf demselben Mini-PC liegt, gilt mindestens: Der Dienst läuft
 nie gleichzeitig mit einem Entwicklungslauf — **zwei Master am selben Bus gehen
 nicht**. Der Entwicklungslauf nutzt `--mock`, oder der Dienst wird vorher
 gestoppt.
 
-**Dagegen steht ein Riegel, keine blosse Warnung.** Das Programm belegt seine
+**Dagegen steht ein Riegel, keine bloße Warnung.** Das Programm belegt seine
 Adresse als Allererstes — vor der Datenbank, vor der Quelle, vor dem Scan. Ein
 zweiter Prozess auf demselben Port scheitert daran und endet, **bevor** er den
-Strang durch INIT nach OP faehrt und dabei im ganzen Haus die Ausgaenge umlegt.
+Strang durch INIT nach OP fährt und dabei im ganzen Haus die Ausgänge umlegt.
 
-Frueher belegte erst der Webserver die Adresse, und das war zu spaet: der
+Früher belegte erst der Webserver die Adresse, und das war zu spät: der
 Portkonflikt fiel auf, als der Schaden schon angerichtet war. Eine Warnung in
 der Anleitung liest niemand im falschen Moment.
 
 Der Riegel greift nur bei gleicher Adresse. Wer dem Entwicklungslauf mit
 `--adresse` einen anderen Port gibt und `--mock` vergisst, umgeht ihn.
 
-Spaeter waere ein zweiter Mini-PC als Bastelgeraet die saubere Loesung.
+Später wäre ein zweiter Mini-PC als Bastelgerät die saubere Lösung.
 
 ---
 
 ## Was der Mensch wissen muss
 
-Ein selbstgebautes System ist kein Geraet, das man kauft und vergisst. Es
+Ein selbstgebautes System ist kein Gerät, das man kauft und vergisst. Es
 braucht dauerhaft ein wenig Aufmerksamkeit von genau einer Person.
 
 Deshalb muss dokumentiert bleiben — und zwar so, dass man sich **nach einem
 Jahr ohne Kontakt** wieder hineinfindet:
 
-- **Im Repo**: `CLAUDE.md` und `docs/` — Architektur, Regeln, Begruendungen.
-- **Ausserhalb des Repos**: die Anlagendokumentation. Welcher Kanal haengt an
-  welcher Lampe, wo laeuft welches Kabel, Klemmenreihen im Verteiler, Fotos.
-  Das gehoert nicht in Git, sondern dorthin, wo man es im Keller am Telefon
+- **Im Repo**: `CLAUDE.md` und `docs/` — Architektur, Regeln, Begründungen.
+- **Außerhalb des Repos**: die Anlagendokumentation. Welcher Kanal hängt an
+  welcher Lampe, wo läuft welches Kabel, Klemmenreihen im Verteiler, Fotos.
+  Das gehört nicht in Git, sondern dorthin, wo man es im Keller am Telefon
   nachschlagen kann.
 
 ---
 
-## Bekannte Luecken
+## Bekannte Lücken
 
-Siehe `docs/phasen.md`, Abschnitt "Bekannte Luecken".
+Siehe `docs/phasen.md`, Abschnitt "Bekannte Lücken".
 
-Geschlossen: **Rahmenverlust** fuehrte zum Abbruch der Schleife und damit zum
-Abfallen aller Relais. Der Bus wird jetzt toleriert, ueberwacht und
-selbsttaetig zurueckgeholt.
+Geschlossen: **Rahmenverlust** führte zum Abbruch der Schleife und damit zum
+Abfallen aller Relais. Der Bus wird jetzt toleriert, überwacht und
+selbsttätig zurückgeholt.
 
 Offen aus diesem Dokument:
 
-- **Sicherung auf ein zweites Geraet.** Die taegliche Sicherung liegt auf
+- **Sicherung auf ein zweites Gerät.** Die tägliche Sicherung liegt auf
   derselben Platte wie die Datenbank. Gegen einen Plattenschaden hilft sie
   nicht.
-- **systemd-Watchdog** fuer den Fall, dass der Zyklus haengt statt
-  zurueckzukehren.
-- **Eingebaute Netzwerkkarte statt USB-Adapter** fuer den Dauerbetrieb.
-- **Neustartzaehler und Laufzeit im Panel** (Stufe 1 der Stoerungserkennung).
+- **systemd-Watchdog** für den Fall, dass der Zyklus hängt statt
+  zurückzukehren.
+- **Eingebaute Netzwerkkarte statt USB-Adapter** für den Dauerbetrieb.
+- **Neustartzähler und Laufzeit im Panel** (Stufe 1 der Störungserkennung).
