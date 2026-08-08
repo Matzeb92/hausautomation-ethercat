@@ -18,7 +18,7 @@ mod gemeinsam;
 
 use std::time::{Duration, Instant};
 
-use ha_kern::befehl::{Befehl, Fahrt};
+use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 
@@ -60,13 +60,24 @@ fn fahren(anlage: &Anlage, fahrt: Fahrt) {
     fahren_an(anlage, AUSGANG, fahrt);
 }
 
+/// Ein getasteter Fahrbefehl — der, den die Oberflaeche beim Gedrueckthalten
+/// nachschickt.
+fn tasten(anlage: &Anlage, fahrt: Fahrt) {
+    senden(anlage, AUSGANG, fahrt, Hoechstdauer::Getastet);
+}
+
 /// `datenpunkt` benennt das Paar, nicht die Richtung — die steht in `fahrt`.
 fn fahren_an(anlage: &Anlage, datenpunkt: &str, fahrt: Fahrt) {
+    senden(anlage, datenpunkt, fahrt, Hoechstdauer::Voll);
+}
+
+fn senden(anlage: &Anlage, datenpunkt: &str, fahrt: Fahrt, dauer: Hoechstdauer) {
     anlage
         .absender
         .senden(Befehl::Fahren {
             datenpunkt: DatenpunktId::neu(datenpunkt),
             fahrt,
+            dauer,
         })
         .expect("Zyklus lebt");
 }
@@ -260,6 +271,56 @@ fn nach_der_laufzeitbegrenzung_faehrt_dieselbe_richtung_wieder_an() {
             .abbild()
             .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
         Some(Wert::Digital(false))
+    );
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// Das Totmannprinzip im **Prozessabbild**: bleibt der Nachschub aus, wird der
+/// Ausgang stromlos und der Rollladen steht.
+///
+/// Der Unterschied zum Test in `ha-sicherheit`: dort steht die Frist im
+/// Sollzustand. Hier faehrt ein simulierter Antrieb daran, und geprueft wird,
+/// dass er wirklich anhaelt — eine Frist, die den Sollwert aendert, aber nie
+/// zur Klemme kommt, waere keine.
+#[test]
+fn ohne_nachschub_haelt_der_antrieb_von_selbst_an() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Der Finger liegt: alle 200 ms ein getasteter Befehl, insgesamt 2 s.
+    let takte_je_nachschub = (200 / TAKT.as_millis()) as u32;
+    let mut jetzt = jetzt;
+    for _ in 0..10 {
+        tasten(&anlage, Fahrt::Ab);
+        jetzt = takte(&mut anlage, jetzt, takte_je_nachschub);
+    }
+    let unterwegs = rollladen.position_promille();
+    assert!(
+        unterwegs > 0,
+        "in zwei Sekunden Gedrückthalten hat sich nichts bewegt"
+    );
+
+    // Der Finger geht — und mit ihm der Nachschub. Nach der Totmannfrist ist
+    // der Ausgang stromlos.
+    let jetzt = takte(&mut anlage, jetzt, (300 / TAKT.as_millis()) as u32 + 2);
+    assert_eq!(
+        anlage
+            .zyklus
+            .abbild()
+            .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
+        Some(Wert::Digital(false)),
+        "der Ausgang blieb ohne Nachschub bestromt"
+    );
+
+    // Und er bleibt stehen. Nicht „faehrt langsamer weiter" — steht.
+    let gehalten = rollladen.position_promille();
+    takte(&mut anlage, jetzt, 2000);
+    assert_eq!(
+        rollladen.position_promille(),
+        gehalten,
+        "der Rollladen ist nach dem Loslassen weitergefahren"
     );
     assert_eq!(rollladen.verstoesse(), 0);
 }

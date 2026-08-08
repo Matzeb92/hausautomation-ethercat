@@ -50,6 +50,46 @@ impl Fahrt {
     }
 }
 
+/// Wie lange ein Fahrbefehl laengstens gelten soll.
+///
+/// # Das Totmannprinzip, und warum es hier steht
+///
+/// „Gedrueckthalten" darf nie heissen „fahr los und warte auf das
+/// Loslassen". Ueber eine Weboberflaeche kann das Loslassen **nie** ankommen:
+/// WLAN weg, Browser abgestuerzt, Panel gesperrt, Finger vom Bildschirm
+/// gerutscht waehrend die Seite neu laedt. Der Antrieb fuehre dann weiter, und
+/// zwar genau dann, wenn niemand mehr zusieht.
+///
+/// Umgedreht gilt deshalb: ein getasteter Befehl bedeutet „fahre **hoechstens**
+/// so lange", und die Oberflaeche schickt ihn nach, solange der Finger liegt.
+/// Bleibt der Nachschub aus — gleich warum —, steht der Antrieb von selbst.
+/// Eine Oberflaeche, die aufhoert zu schicken, ist damit kein Sonderfall,
+/// sondern der Normalfall beim Loslassen.
+///
+/// Die Frist selbst steht in `ha-sicherheit` und wird dort erzwungen. Hier
+/// steht nur, welche Sorte Befehl gemeint ist.
+///
+/// Bewusst **nicht** `non_exhaustive`, wie [`Fahrt`] und [`Befehl`]: eine
+/// dritte Sorte muss in der Sicherheitsschicht einen Uebersetzungsfehler
+/// ausloesen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hoechstdauer {
+    /// Bis zur Endlage oder bis zum Ziel. Begrenzt allein die
+    /// Laufzeitbegrenzung des Paares.
+    ///
+    /// Das ist der gewoehnliche Fahrbefehl: kurzes Antippen faehrt durch, und
+    /// weil dabei ueber die reine Fahrzeit hinaus bestromt wird, stoppt der
+    /// Rohrmotor sich an seiner eigenen Endabschaltung — die Position ist
+    /// danach sicher bekannt.
+    Voll,
+    /// Hoechstens die Totmannfrist, danach von selbst aus.
+    ///
+    /// Verlaengert sich mit jedem Nachschub, aber **nie ueber die
+    /// Laufzeitbegrenzung hinaus**. Wer die Taste fuenf Minuten haelt, bekommt
+    /// keine fuenf Minuten Fahrt.
+    Getastet,
+}
+
 /// Eine der beiden Richtungen eines gegenlaeufigen Paares.
 ///
 /// Getrennt von [`Fahrt`], weil hier genau die Faelle stehen, in denen wirklich
@@ -107,6 +147,32 @@ pub enum Befehl {
     Fahren {
         datenpunkt: DatenpunktId,
         fahrt: Fahrt,
+        /// Wie lange dieser Befehl laengstens gelten soll — siehe
+        /// [`Hoechstdauer`].
+        dauer: Hoechstdauer,
+    },
+    /// Faehrt ein Paar auf eine **Position**, statt in eine Richtung.
+    ///
+    /// # Warum das die Sicherheitsschicht nie erreicht
+    ///
+    /// Welche Richtung dorthin fuehrt, ergibt sich erst aus der aktuellen
+    /// Position — und die ist eine Fachfrage, keine Sicherheitsfrage.
+    /// `ha-sicherheit` kennt keine Positionen und soll keine kennen: sie
+    /// erzwingt Grenzen, sie steuert nicht.
+    ///
+    /// Der Zyklus reicht diese Variante deshalb **vor** der Sicherheitsschicht
+    /// an die Positionsschaetzung
+    /// ([`Fahrstrecken`](crate::fahrstrecke::Fahrstrecken)). Die weist sie ab,
+    /// wenn die Position unbekannt ist, und legt sonst einen gewoehnlichen
+    /// [`Befehl::Fahren`] in dieselbe Queue — genau wie eine Verknuepfung eine
+    /// Befehlsquelle ist und kein zweiter Weg. Erreicht diese Variante die
+    /// Sicherheitsschicht doch, ist das ein Fehler im Zyklus und kein
+    /// Bedienfall; sie lehnt dann ausdruecklich ab.
+    FahrenNach {
+        datenpunkt: DatenpunktId,
+        /// Zielposition in Promille. 0 = ganz oben/offen, 1000 = ganz
+        /// unten/geschlossen — die Konvention aus `docs/gestaltung.md`.
+        ziel: u16,
     },
 }
 
@@ -119,7 +185,8 @@ impl Befehl {
         match self {
             Self::Schalten { datenpunkt, .. }
             | Self::Umschalten { datenpunkt }
-            | Self::Fahren { datenpunkt, .. } => datenpunkt,
+            | Self::Fahren { datenpunkt, .. }
+            | Self::FahrenNach { datenpunkt, .. } => datenpunkt,
         }
     }
 }

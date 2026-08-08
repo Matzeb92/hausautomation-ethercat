@@ -21,7 +21,7 @@ use std::error::Error;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use ha_kern::befehl::{Befehl, Fahrt, Fahrtrichtung};
+use ha_kern::befehl::{Befehl, Fahrt, Fahrtrichtung, Hoechstdauer};
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, Wert};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::quelle::Kanalfund;
@@ -37,6 +37,26 @@ use ha_kern::zustandsabbild::{Schreibrecht, Zustandsabbild};
 /// einstellbar: es gibt keinen Antrieb, dem eine halbe Sekunde schadet, und
 /// jede Einstellmoeglichkeit waere eine Einladung, sie kleiner zu machen.
 const UMSCHALTPAUSE: Duration = Duration::from_millis(500);
+
+/// Wie lange ein **getasteter** Fahrbefehl laengstens gilt, ohne dass die
+/// Oberflaeche ihn nachschickt.
+///
+/// Das ist das Totmannprinzip, und es steht hier, weil es hier erzwungen
+/// werden muss. Ueber eine Weboberflaeche kann das Loslassen einer Taste nie
+/// zuverlaessig ankommen — WLAN weg, Browser abgestuerzt, Panel gesperrt,
+/// Finger vom Bildschirm gerutscht waehrend die Seite neu laedt. Eine
+/// Bedienung, die „fahr los" schickt und das „halt" schuldig bleibt, ist
+/// deshalb kein Fehlerfall, sondern der Normalfall.
+///
+/// Umgedreht ist es sicher: der Befehl gilt hoechstens diese Frist, und die
+/// Oberflaeche schickt ihn nach, solange der Finger liegt (etwa alle 200 ms).
+/// Bleibt der Nachschub aus, gleich warum, steht der Antrieb von selbst.
+///
+/// Fest verdrahtet und nicht je Geraet einstellbar, aus demselben Grund wie
+/// die [`UMSCHALTPAUSE`]: jede Einstellmoeglichkeit waere eine Einladung, sie
+/// groesser zu machen, und groesser heisst hier „faehrt laenger weiter,
+/// nachdem niemand mehr hinsieht".
+const TOTMANNFRIST: Duration = Duration::from_millis(300);
 
 /// Ob ein Sollwert eine Busstoerung ueberdauern darf.
 ///
@@ -97,6 +117,25 @@ struct Fahrstand {
     /// Die zuletzt bestromte Richtung und der Augenblick, in dem sie stromlos
     /// wurde. Sie traegt die Umschaltpause.
     zuletzt: Option<(Fahrtrichtung, Instant)>,
+    /// Bis wann ein **getasteter** Befehl laengstens bestromt. `None` heisst:
+    /// keine zusaetzliche Frist, es gilt allein die Laufzeitbegrenzung.
+    ///
+    /// # Warum das eine zweite Frist ist und nicht die erste ersetzt
+    ///
+    /// Die beiden begrenzen Verschiedenes und duerfen sich deshalb nicht
+    /// vertreten:
+    ///
+    /// - Die **Laufzeitbegrenzung** laeuft ab dem Anfahren und laesst sich
+    ///   durch wiederholte Befehle **nicht** verlaengern. Genau das ist ihr
+    ///   Zweck: eine Bedienung, die im Gedrueckthalten nachschickt, soll sie
+    ///   nicht aushebeln koennen.
+    /// - Die **Totmannfrist** laeuft ab dem letzten Befehl und muss sich mit
+    ///   jedem Nachschub verlaengern — sonst gaebe es kein Gedrueckthalten.
+    ///
+    /// Mit nur einer Frist waere eines von beidem kaputt. Bestromt wird
+    /// deshalb nur, solange **beide** offen sind: Wer die Taste fuenf Minuten
+    /// haelt, bekommt trotzdem nur die Laufzeitbegrenzung.
+    getastet_bis: Option<Instant>,
 }
 
 impl Fahrstand {
@@ -106,6 +145,7 @@ impl Fahrstand {
             befohlen: None,
             befohlen_um: jetzt,
             zuletzt: None,
+            getastet_bis: None,
         }
     }
 
@@ -126,15 +166,30 @@ impl Fahrstand {
         }
     }
 
+    /// Wann diese Fahrt spaetestens endet.
+    ///
+    /// Die **fruehere** der beiden Fristen gewinnt, immer. Ein getasteter
+    /// Befehl kann damit nie ueber die Laufzeitbegrenzung hinausreichen, und
+    /// die Laufzeitbegrenzung haelt einen getasteten Befehl nie kuenstlich am
+    /// Leben.
+    fn ende(&self, freigabe: Instant, laufzeit: Duration) -> Instant {
+        let laufzeitende = freigabe + laufzeit;
+        match self.getastet_bis {
+            Some(getastet) => getastet.min(laufzeitende),
+            None => laufzeitende,
+        }
+    }
+
     /// Welche Richtung in diesem Augenblick Strom fuehrt.
     ///
-    /// Hier stehen zwei der drei Regeln nebeneinander: vor der Freigabe ist
-    /// beides aus (Umschaltpause), nach `freigabe + laufzeit` ebenfalls
-    /// (Laufzeitbegrenzung). Dazwischen genau eine Richtung.
+    /// Hier stehen alle Fristen nebeneinander: vor der Freigabe ist beides aus
+    /// (Umschaltpause), ab [`Fahrstand::ende`] ebenfalls (Laufzeitbegrenzung
+    /// und Totmannfrist, je nachdem welche zuerst faellt). Dazwischen genau
+    /// eine Richtung.
     fn bestromt(&self, jetzt: Instant, laufzeit: Duration) -> Option<Fahrtrichtung> {
         let richtung = self.befohlen?;
         let freigabe = self.freigabe();
-        (jetzt >= freigabe && jetzt < freigabe + laufzeit).then_some(richtung)
+        (jetzt >= freigabe && jetzt < self.ende(freigabe, laufzeit)).then_some(richtung)
     }
 
     /// Wann die zuletzt bestromte Richtung stromlos wurde, aus Sicht von
@@ -154,24 +209,83 @@ impl Fahrstand {
             // Noch in der Pause: es floss kein Strom, der alte Stop gilt weiter.
             return self.zuletzt;
         }
-        Some((richtung, jetzt.min(freigabe + laufzeit)))
+        Some((richtung, jetzt.min(self.ende(freigabe, laufzeit))))
+    }
+
+    /// Bis wann ein getasteter Befehl laengstens bestromen darf.
+    ///
+    /// Gerechnet ab dem Augenblick, in dem wirklich Strom fliessen **darf**,
+    /// nicht ab dem Befehl. Bei einem Richtungswechsel liegt die Freigabe
+    /// hinter der Umschaltpause — eine Frist ab „jetzt" waere abgelaufen,
+    /// bevor der Antrieb ueberhaupt anlaufen durfte, und ein getastetes
+    /// Umkehren bewegte nie etwas.
+    fn getastet_bis(&self, dauer: Hoechstdauer, jetzt: Instant) -> Option<Instant> {
+        match dauer {
+            Hoechstdauer::Voll => None,
+            Hoechstdauer::Getastet => Some(self.freigabe().max(jetzt) + TOTMANNFRIST),
+        }
+    }
+
+    /// Ob dieser Befehl dieselbe, ununterbrochene Fahrt **fortsetzt** — oder
+    /// eine neue beginnt.
+    ///
+    /// Daran haengt die Laufzeitbegrenzung: eine Fortsetzung erbt das
+    /// Zeitfenster der laufenden Fahrt, ein neuer Druck bekommt ein eigenes.
+    /// Waere jeder Befehl ein neuer Druck, liesse sich die Begrenzung durch
+    /// blosses Nachschicken beliebig verlaengern.
+    fn fortsetzung(&self, dauer: Hoechstdauer, jetzt: Instant, laufzeit: Duration) -> bool {
+        // Fliesst gerade Strom, ist es dieselbe Fahrt — fuer beide Sorten.
+        if self.bestromt(jetzt, laufzeit).is_some() {
+            return true;
+        }
+
+        match dauer {
+            // Ein gewoehnlicher Fahrbefehl auf einen stehenden Antrieb ist ein
+            // neuer Druck. Das ist gewollt: nach dem Ablauf der
+            // Laufzeitbegrenzung muss „ab" wieder losfahren, sonst haelt der
+            // Bediener die Anlage fuer defekt.
+            Hoechstdauer::Voll => false,
+            // Ein getasteter dagegen setzt fort, **solange sein Vorgaenger
+            // noch gilt** — also solange der Finger ununterbrochen liegt.
+            //
+            // Ohne diese Zeile waere der erste Nachschub nach dem Ablauf der
+            // Laufzeitbegrenzung ein neuer Druck, und ein gehaltener Finger
+            // erneuerte die Begrenzung alle dreissig Sekunden. Sie waere dann
+            // genau fuer den Fall ausser Kraft, fuer den es sie gibt.
+            Hoechstdauer::Getastet => self.getastet_bis.is_some_and(|bis| jetzt < bis),
+        }
     }
 
     /// Nimmt einen Fahrbefehl an.
-    fn befehlen(&mut self, fahrt: Fahrt, jetzt: Instant, laufzeit: Duration) {
+    fn befehlen(&mut self, fahrt: Fahrt, dauer: Hoechstdauer, jetzt: Instant, laufzeit: Duration) {
         let richtung = fahrt.richtung();
 
-        // Schon unterwegs in dieselbe Richtung: nichts tun. Sonst begaenne die
-        // Laufzeitbegrenzung mit jedem wiederholten Befehl von vorn, und ein
-        // Panel, das den Befehl beim Gedrueckthalten nachschickt, haette sie
-        // ausgehebelt.
-        if richtung.is_some() && richtung == self.bestromt(jetzt, laufzeit) {
+        // Dieselbe Fahrt geht weiter: die Laufzeitbegrenzung bleibt, wo sie
+        // ist. Sonst begaenne sie mit jedem wiederholten Befehl von vorn, und
+        // ein Panel, das den Befehl beim Gedrueckthalten nachschickt, haette
+        // sie ausgehebelt.
+        //
+        // **Verschoben wird allein die Totmannfrist** — das ist der Nachschub,
+        // und er ist genau das, was er zu sein vorgibt: eine Verlaengerung um
+        // 300 ms, nicht um eine ganze Laufzeit.
+        if richtung.is_some()
+            && richtung == self.befohlen
+            && self.fortsetzung(dauer, jetzt, laufzeit)
+        {
+            self.getastet_bis = self.getastet_bis(dauer, jetzt);
             return;
         }
 
         self.zuletzt = self.stromlos_seit(jetzt, laufzeit);
         self.befohlen = richtung;
         self.befohlen_um = jetzt;
+        // Erst nach dem Fortschreiben: `getastet_bis` fragt die **neue**
+        // Freigabe, und die haengt an `zuletzt` und `befohlen`.
+        self.getastet_bis = match richtung {
+            Some(_) => self.getastet_bis(dauer, jetzt),
+            // Ein Halt hat nichts zu begrenzen.
+            None => None,
+        };
     }
 
     /// Haelt an, ohne dass jemand es befohlen haette: Busstoerung,
@@ -280,7 +394,11 @@ impl Sicherheitsschicht {
             // `Wiederaufnahme::Erlaubt` liesse sich fuer eine Fahrt nicht
             // einmal ausfuehren, denn „weiterfahren" hiesse, eine Bewegung
             // fortzusetzen, deren Ausgangslage niemand mehr kennt.
-            Befehl::Fahren { datenpunkt, fahrt } => {
+            Befehl::Fahren {
+                datenpunkt,
+                fahrt,
+                dauer,
+            } => {
                 let nummer = self
                     .fahrpaare
                     .nummer(&datenpunkt)
@@ -288,9 +406,27 @@ impl Sicherheitsschicht {
                         "der Datenpunkt gehört zu keinem Antrieb",
                     ))?;
                 let laufzeit = self.laufzeit(nummer);
-                self.fahrstaende[nummer].befehlen(fahrt, jetzt, laufzeit);
+                self.fahrstaende[nummer].befehlen(fahrt, dauer, jetzt, laufzeit);
                 Ok(())
             }
+            // **Diese Variante darf hier gar nicht ankommen.**
+            //
+            // Welche Richtung zu einer Position fuehrt, ergibt sich erst aus
+            // der aktuellen Position. Die ist Fachlogik und wohnt in
+            // `ha_kern::fahrstrecke`; der Zyklus loest den Befehl dort auf und
+            // legt ein gewoehnliches `Befehl::Fahren` in die Queue. Diese
+            // Schicht kennt keine Positionen und soll keine kennen — sie
+            // erzwingt Grenzen, sie steuert nicht.
+            //
+            // Der Zweig steht trotzdem da und lehnt ab, statt zu raten: kommt
+            // der Befehl doch hier an, ist im Zyklus etwas falsch verdrahtet,
+            // und stillschweigend nichts zu tun waere ein Antrieb, der auf
+            // Befehle nicht reagiert. Die Ablehnung wird gezaehlt und faellt
+            // auf.
+            Befehl::FahrenNach { .. } => Err(Sicherheitsfehler::Abgelehnt(
+                "eine Zielposition wird vor der Sicherheitsschicht aufgelöst, \
+                 nicht in ihr — das ist ein Fehler im Buszyklus",
+            )),
         }
     }
 
@@ -873,9 +1009,29 @@ mod tests {
             (an(AUF), an(AB))
         }
 
+        /// Der gewoehnliche Fahrbefehl: bis zur Endlage, ohne Totmannfrist.
         pub fn fahren(
             sicherheit: &mut Sicherheitsschicht,
             fahrt: Fahrt,
+            jetzt: Instant,
+        ) -> Result<(), Sicherheitsfehler> {
+            fahren_mit(sicherheit, fahrt, Hoechstdauer::Voll, jetzt)
+        }
+
+        /// Der getastete Fahrbefehl: gilt nur fuer die Totmannfrist und muss
+        /// nachgeschickt werden.
+        pub fn tasten(
+            sicherheit: &mut Sicherheitsschicht,
+            fahrt: Fahrt,
+            jetzt: Instant,
+        ) -> Result<(), Sicherheitsfehler> {
+            fahren_mit(sicherheit, fahrt, Hoechstdauer::Getastet, jetzt)
+        }
+
+        fn fahren_mit(
+            sicherheit: &mut Sicherheitsschicht,
+            fahrt: Fahrt,
+            dauer: Hoechstdauer,
             jetzt: Instant,
         ) -> Result<(), Sicherheitsfehler> {
             sicherheit.anwenden(
@@ -884,6 +1040,7 @@ mod tests {
                     // nicht ueber die Richtung — die steht in `fahrt`.
                     datenpunkt: DatenpunktId::neu(AB),
                     fahrt,
+                    dauer,
                 },
                 jetzt,
             )
@@ -1060,6 +1217,240 @@ mod tests {
             assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT), (false, false));
         }
 
+        // ----- Das Totmannprinzip ---------------------------------------
+
+        /// **Die Regel.** Ein getasteter Befehl endet von selbst, wenn der
+        /// Nachschub ausbleibt.
+        ///
+        /// Das ist der Normalfall beim Loslassen — und der Fall, in dem ueber
+        /// eine Weboberflaeche gar nichts mehr ankommen kann: WLAN weg,
+        /// Browser abgestuerzt, Panel gesperrt. Ohne diese Frist fuehre der
+        /// Antrieb bis zur Laufzeitbegrenzung weiter, also hundertmal laenger
+        /// als gewollt, und zwar genau dann, wenn niemand mehr hinsieht.
+        #[test]
+        fn ein_getasteter_befehl_endet_ohne_nachschub() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            tasten(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
+
+            assert_eq!(ausgaenge(&sicherheit, start), (false, true));
+            assert_eq!(
+                ausgaenge(&sicherheit, start + TOTMANNFRIST - ms(1)),
+                (false, true)
+            );
+            assert_eq!(
+                ausgaenge(&sicherheit, start + TOTMANNFRIST),
+                (false, false),
+                "ohne Nachschub muss der Antrieb von selbst stehen"
+            );
+            // Und er bleibt aus — nicht erst bis zur Laufzeitbegrenzung.
+            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)), (false, false));
+        }
+
+        /// Solange der Finger liegt, schickt die Oberflaeche nach, und der
+        /// Antrieb faehrt. Alle 200 ms, wie vorgesehen — deutlich unter der
+        /// Frist, damit ein verlorener Befehl nicht sofort stoppt.
+        #[test]
+        fn nachschub_haelt_die_fahrt_am_leben() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            for schritt in 0..25u64 {
+                let jetzt = start + ms(schritt * 200);
+                tasten(&mut sicherheit, Fahrt::Ab, jetzt).expect("nachgeschickt");
+                assert_eq!(
+                    ausgaenge(&sicherheit, jetzt),
+                    (false, true),
+                    "bei {} ms stand der Antrieb",
+                    schritt * 200
+                );
+            }
+        }
+
+        /// **Der Nachschub hebelt die Laufzeitbegrenzung nicht aus.**
+        ///
+        /// Das ist die Stelle, an der die zwei Fristen wirklich zwei sein
+        /// muessen. Wuerde ein getasteter Befehl die Laufzeitbegrenzung
+        /// mitverlaengern, haette ein Bediener, der die Taste haelt — oder ein
+        /// Panel mit einem klemmenden Ereignis — sie vollstaendig ausser Kraft
+        /// gesetzt. Genau davor schuetzt sie.
+        #[test]
+        fn der_nachschub_hebelt_die_laufzeitbegrenzung_nicht_aus() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            // Ueber die Laufzeitbegrenzung hinaus gehalten.
+            let schritte = (LAUFZEIT.as_millis() / 200) as u64 + 20;
+            let mut zuletzt_gefahren = start;
+            for schritt in 0..schritte {
+                let jetzt = start + ms(schritt * 200);
+                tasten(&mut sicherheit, Fahrt::Ab, jetzt).expect("nachgeschickt");
+                if ausgaenge(&sicherheit, jetzt) == (false, true) {
+                    zuletzt_gefahren = jetzt;
+                }
+            }
+
+            assert!(
+                zuletzt_gefahren < start + LAUFZEIT,
+                "der Antrieb fuhr {} ms und damit ueber die Laufzeitbegrenzung hinaus",
+                (zuletzt_gefahren - start).as_millis()
+            );
+            assert_eq!(
+                ausgaenge(&sicherheit, start + LAUFZEIT),
+                (false, false),
+                "gehaltene Taste hat die Laufzeitbegrenzung ausgehebelt"
+            );
+        }
+
+        /// Ein **getastetes Umkehren** muss seine Frist erst ab dem Anfahren
+        /// bekommen, nicht ab dem Befehl.
+        ///
+        /// Sonst waere sie abgelaufen, bevor die Umschaltpause vorbei ist —
+        /// 300 ms Frist gegen 500 ms Pause —, und der Antrieb bewegte sich bei
+        /// einem getasteten Richtungswechsel **nie**. Das waere eine
+        /// Sicherheitsregel, die eine Bedienung unbrauchbar macht, und der
+        /// Bediener drueckte, bis er es aufgibt.
+        #[test]
+        fn ein_getastetes_umkehren_bekommt_seine_frist_erst_nach_der_pause() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
+            let umkehr = start + Duration::from_secs(5);
+            tasten(&mut sicherheit, Fahrt::Auf, umkehr).expect("umkehren ist erlaubt");
+
+            let freigabe = umkehr + UMSCHALTPAUSE;
+            assert_eq!(
+                ausgaenge(&sicherheit, freigabe - ms(1)),
+                (false, false),
+                "die Umschaltpause gilt auch fuer getastete Befehle"
+            );
+            assert_eq!(
+                ausgaenge(&sicherheit, freigabe),
+                (true, false),
+                "die Totmannfrist war schon abgelaufen, als der Antrieb anfahren durfte"
+            );
+            assert_eq!(
+                ausgaenge(&sicherheit, freigabe + TOTMANNFRIST - ms(1)),
+                (true, false),
+                "die getastete Fahrt bekommt ihre volle Frist erst ab dem Anfahren"
+            );
+            assert_eq!(ausgaenge(&sicherheit, freigabe + TOTMANNFRIST), (false, false));
+        }
+
+        /// Die beiden Gesten loesen einander ab, in beide Richtungen.
+        ///
+        /// Wer nach dem Halten kurz antippt, will durchfahren; wer nach dem
+        /// Antippen den Finger auflegt, will wieder selbst bestimmen. Beides
+        /// gilt **ohne** die Laufzeitbegrenzung neu zu starten — die laeuft
+        /// weiter ab dem ersten Anfahren.
+        #[test]
+        fn tippen_und_halten_loesen_einander_ab() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            // Gehalten, dann angetippt: die Frist faellt weg, es faehrt durch.
+            tasten(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
+            fahren(&mut sicherheit, Fahrt::Ab, start + ms(100)).expect("derselbe Antrieb");
+            assert_eq!(
+                ausgaenge(&sicherheit, start + Duration::from_secs(5)),
+                (false, true),
+                "das Antippen hat die getastete Frist nicht abgeloest"
+            );
+            // Aber die Laufzeit zaehlt weiter ab dem ersten Anfahren.
+            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT), (false, false));
+
+            // Angetippt, dann gehalten: die Frist gilt wieder.
+            let (mut sicherheit, _abbild) = anlage(start);
+            fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
+            let griff = start + Duration::from_secs(1);
+            tasten(&mut sicherheit, Fahrt::Ab, griff).expect("derselbe Antrieb");
+            assert_eq!(ausgaenge(&sicherheit, griff + TOTMANNFRIST - ms(1)), (false, true));
+            assert_eq!(
+                ausgaenge(&sicherheit, griff + TOTMANNFRIST),
+                (false, false),
+                "der aufgelegte Finger hat die Frist nicht uebernommen"
+            );
+        }
+
+        /// **Auch abwechselnd nicht.** Ein Bedienpfad, der zwischen den beiden
+        /// Gesten wechselt, darf eine **laufende** Fahrt nicht verlaengern.
+        ///
+        /// Ohne den ersten Zweig von [`Fahrstand::fortsetzung`] waere jeder
+        /// getastete Befehl nach einem gewoehnlichen ein neuer Druck: der
+        /// Vorgaenger hat keine eigene Frist hinterlassen, an der er sich
+        /// festhalten koennte. Abwechselnd geschickt setzte das die
+        /// Laufzeitbegrenzung alle 200 ms zurueck, und der Antrieb liefe
+        /// unbegrenzt — ohne dass jemand die Absicht dazu haette.
+        ///
+        /// # Wo diese Zusage endet
+        ///
+        /// Sie gilt fuer **eine** Fahrt. Ist die Laufzeitbegrenzung einmal
+        /// gefallen und der Antrieb steht, faengt ein gewoehnlicher
+        /// Fahrbefehl eine neue Fahrt an — das ist die Entscheidung aus
+        /// [`nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an`] und
+        /// gewollt: wer „ab" drueckt, erwartet, dass etwas faehrt. Wer den
+        /// Befehl in Dauerschleife schickt, bekommt damit beliebig viele
+        /// Fahrten hintereinander. Dagegen schuetzt nicht diese Schicht,
+        /// sondern die Endabschaltung des Antriebs — dieselbe Grenze, die
+        /// `Fahrpaar::laufzeit` ohnehin zieht.
+        ///
+        /// [`nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an`]: self::nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an
+        #[test]
+        fn abwechselnde_gesten_verlaengern_eine_laufende_fahrt_nicht() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            // Bis kurz vor die Grenze abwechselnd nachschicken.
+            let schritte = (LAUFZEIT.as_millis() / 200) as u64;
+            for schritt in 0..schritte {
+                let jetzt = start + ms(schritt * 200);
+                if schritt % 2 == 0 {
+                    tasten(&mut sicherheit, Fahrt::Ab, jetzt).expect("gehalten");
+                } else {
+                    fahren(&mut sicherheit, Fahrt::Ab, jetzt).expect("angetippt");
+                }
+                assert_eq!(
+                    ausgaenge(&sicherheit, jetzt),
+                    (false, true),
+                    "bei {} ms stand der Antrieb schon",
+                    schritt * 200
+                );
+            }
+
+            assert_eq!(
+                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                (false, true)
+            );
+            assert_eq!(
+                ausgaenge(&sicherheit, start + LAUFZEIT),
+                (false, false),
+                "abwechselnde Gesten haben die laufende Fahrt verlängert"
+            );
+        }
+
+        /// Eine Zielposition erreicht diese Schicht nie — sie kennt keine
+        /// Positionen. Kommt sie doch an, ist im Zyklus etwas falsch
+        /// verdrahtet, und dann muss es auffallen statt stillschweigend nichts
+        /// zu tun.
+        #[test]
+        fn eine_zielposition_wird_in_dieser_schicht_abgewiesen() {
+            let start = jetzt();
+            let (mut sicherheit, _abbild) = anlage(start);
+
+            let fehler = sicherheit.anwenden(
+                Befehl::FahrenNach {
+                    datenpunkt: DatenpunktId::neu(AB),
+                    ziel: 500,
+                },
+                start,
+            );
+
+            assert!(fehler.is_err(), "eine Zielposition gehoert hier nicht hin");
+            assert_eq!(ausgaenge(&sicherheit, start), (false, false));
+        }
+
         /// Der Fall aus dem Betrieb: die Laufzeitbegrenzung hat abgeschaltet,
         /// und der Bediener drueckt **dieselbe** Richtung noch einmal.
         ///
@@ -1201,6 +1592,7 @@ mod tests {
                 Befehl::Fahren {
                     datenpunkt: DatenpunktId::neu("licht.kueche"),
                     fahrt: Fahrt::Ab,
+                    dauer: Hoechstdauer::Voll,
                 },
                 start,
             );

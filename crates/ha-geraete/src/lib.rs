@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
-use ha_kern::befehl::{Befehl, Fahrt};
+use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 
 /// Was fuer ein Geraet das ist.
@@ -208,20 +208,35 @@ impl Geraet {
     /// ist eine Festlegung und keine Bedeutung: die Sicherheitsschicht nimmt
     /// jeden der beiden Datenpunkte als Namen des Paares an, und die Richtung
     /// steht in `fahrt`.
-    pub fn fahrbefehl(&self, fahrt: Fahrt) -> Result<Befehl, Geraetefehler> {
+    pub fn fahrbefehl(&self, fahrt: Fahrt, dauer: Hoechstdauer) -> Result<Befehl, Geraetefehler> {
+        Ok(Befehl::Fahren {
+            datenpunkt: self.antriebspunkt()?.clone(),
+            fahrt,
+            dauer,
+        })
+    }
+
+    /// Der Befehl, mit dem dieses Geraet eine **Position** anfaehrt.
+    ///
+    /// Ob sie erreichbar ist, entscheidet er nicht: bei unbekannter Position
+    /// gibt es keine Richtung dorthin, und das merkt erst die
+    /// Positionsschaetzung im Zyklus. Hier entsteht nur der Befehl — wie bei
+    /// [`Geraet::fahrbefehl`] auch.
+    pub fn fahrzielbefehl(&self, ziel: u16) -> Result<Befehl, Geraetefehler> {
+        Ok(Befehl::FahrenNach {
+            datenpunkt: self.antriebspunkt()?.clone(),
+            ziel,
+        })
+    }
+
+    /// Der Datenpunkt, unter dem dieses Geraet sein Fahrpaar benennt.
+    fn antriebspunkt(&self) -> Result<&DatenpunktId, Geraetefehler> {
         if !self.art.fahrbar() {
             return Err(Geraetefehler::NichtFahrbar(self.art));
         }
-
-        let datenpunkt = self
-            .datenpunkte
+        self.datenpunkte
             .get(&Rolle::Auf)
-            .ok_or(Geraetefehler::RolleFehlt(Rolle::Auf))?;
-
-        Ok(Befehl::Fahren {
-            datenpunkt: datenpunkt.clone(),
-            fahrt,
-        })
+            .ok_or(Geraetefehler::RolleFehlt(Rolle::Auf))
     }
 
     /// Prueft, ob alle Rollen der Art besetzt sind und keine fremde dabei ist.
@@ -405,16 +420,37 @@ mod tests {
     #[test]
     fn ein_rollladen_erzeugt_fahrbefehle() {
         for fahrt in [Fahrt::Auf, Fahrt::Ab, Fahrt::Halt] {
-            assert_eq!(
-                rollladen().fahrbefehl(fahrt),
-                Ok(Befehl::Fahren {
-                    // Immer derselbe Datenpunkt: er benennt das Paar, die
-                    // Richtung steht daneben.
-                    datenpunkt: DatenpunktId::neu("rollladen.sued.auf"),
-                    fahrt,
-                })
-            );
+            for dauer in [Hoechstdauer::Voll, Hoechstdauer::Getastet] {
+                assert_eq!(
+                    rollladen().fahrbefehl(fahrt, dauer),
+                    Ok(Befehl::Fahren {
+                        // Immer derselbe Datenpunkt: er benennt das Paar, die
+                        // Richtung steht daneben.
+                        datenpunkt: DatenpunktId::neu("rollladen.sued.auf"),
+                        fahrt,
+                        dauer,
+                    })
+                );
+            }
         }
+    }
+
+    /// Eine Zielposition benennt dasselbe Paar. Ob sie erreichbar ist, weiss
+    /// dieses Crate nicht — dafuer braeuchte es die Position, und die lebt im
+    /// Zyklus.
+    #[test]
+    fn ein_rollladen_erzeugt_einen_zielbefehl() {
+        assert_eq!(
+            rollladen().fahrzielbefehl(500),
+            Ok(Befehl::FahrenNach {
+                datenpunkt: DatenpunktId::neu("rollladen.sued.auf"),
+                ziel: 500,
+            })
+        );
+        assert_eq!(
+            licht().fahrzielbefehl(500),
+            Err(Geraetefehler::NichtFahrbar(Geraeteart::Licht))
+        );
     }
 
     /// Ein Rollladen hat zwei Richtungen und kein „an". Wer ihn schalten will,
@@ -426,7 +462,7 @@ mod tests {
             Err(Geraetefehler::NichtSchaltbar(Geraeteart::Rollladen))
         );
         assert_eq!(
-            licht().fahrbefehl(Fahrt::Ab),
+            licht().fahrbefehl(Fahrt::Ab, Hoechstdauer::Voll),
             Err(Geraetefehler::NichtFahrbar(Geraeteart::Licht))
         );
     }
@@ -443,7 +479,7 @@ mod tests {
             Err(Geraetefehler::RolleFehlt(Rolle::Auf))
         );
         assert_eq!(
-            halb.fahrbefehl(Fahrt::Auf),
+            halb.fahrbefehl(Fahrt::Auf, Hoechstdauer::Voll),
             Err(Geraetefehler::RolleFehlt(Rolle::Auf))
         );
     }

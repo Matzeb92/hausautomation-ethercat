@@ -49,6 +49,7 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         )
         .route("/api/geraete/{id}/schalten", post(geraet_schalten))
         .route("/api/geraete/{id}/fahren", post(geraet_fahren))
+        .route("/api/geraete/{id}/fahrziel", post(geraet_fahrziel))
         .route("/api/datenpunkte", get(datenpunkte))
         .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
         .route(
@@ -790,6 +791,30 @@ async fn geraet_schalten(
 struct FahrWunsch {
     /// `"auf"`, `"ab"` oder `"halt"`.
     fahrt: String,
+    /// Ob der Finger auf der Taste liegt.
+    ///
+    /// `false` (die Vorgabe) ist das kurze Antippen: der Antrieb faehrt bis in
+    /// die Endlage durch. `true` ist das Gedrueckthalten — dann gilt der
+    /// Befehl nur fuer die Totmannfrist, und die Oberflaeche muss ihn
+    /// nachschicken, solange der Finger liegt.
+    ///
+    /// **Die Vorgabe ist mit Bedacht die harmlosere.** Eine Oberflaeche, die
+    /// das Feld nicht kennt, bekommt einen gewoehnlichen Fahrbefehl mit der
+    /// Laufzeitbegrenzung darueber — nicht einen, der nach 300 ms endet und
+    /// wie ein Wackelkontakt aussieht.
+    #[serde(default)]
+    gehalten: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct FahrzielWunsch {
+    /// Zielposition in Prozent: 0 = ganz oben/offen, 100 = ganz
+    /// unten/geschlossen.
+    ///
+    /// Nach aussen Prozent, nach innen Promille — die Schaetzung rechnet in
+    /// Millisekunden, und bei zwanzig Sekunden Fahrzeit waere ein
+    /// Prozentschritt 200 ms grob.
+    prozent: f64,
 }
 
 /// Faehrt einen Antrieb auf, ab oder haelt ihn an.
@@ -804,6 +829,11 @@ struct FahrWunsch {
 /// Prozessabbild — hier steht keine dieser Regeln, und sie liesse sich hier
 /// auch nicht umgehen.
 ///
+/// Die beiden Gesten unterscheiden sich nur in `gehalten` — die Frist selbst
+/// steht in `ha-sicherheit` und wird dort erzwungen. Diese Schicht darf sie
+/// nicht kennen und schon gar nicht setzen: eine Bedienung, die ihre eigene
+/// Totmannfrist mitbringt, waere keine.
+///
 /// [`Befehl::Fahren`]: ha_kern::befehl::Befehl::Fahren
 async fn geraet_fahren(
     State(welt): State<Arc<Bedienwelt>>,
@@ -816,9 +846,47 @@ async fn geraet_fahren(
             wunsch.fahrt
         ))
     })?;
+    let dauer = if wunsch.gehalten {
+        ha_kern::befehl::Hoechstdauer::Getastet
+    } else {
+        ha_kern::befehl::Hoechstdauer::Voll
+    };
 
     let geraet = geraet_laden(&welt, id)?;
-    befehl_senden(&welt, geraet.fahrbefehl(fahrt)?)
+    befehl_senden(&welt, geraet.fahrbefehl(fahrt, dauer)?)
+}
+
+/// Faehrt einen Antrieb auf eine Position.
+///
+/// # Warum die Ablehnung erst spaeter kommt
+///
+/// Bei **unbekannter** Position gibt es keine Richtung zum Ziel, und der
+/// Befehl ist nicht ausfuehrbar. Das laesst sich hier nicht entscheiden: die
+/// Position lebt im Buszyklus, und was diese Schicht ueber den Schnappschuss
+/// saehe, waere bis zu einen Abholtakt alt. Antworten wird deshalb wie ueberall
+/// „angenommen", und die Ablehnung erscheint als Meldung — dieselbe Zusage wie
+/// bei jedem anderen Befehl: die API sagt nicht „erledigt", sie sagt
+/// „unterwegs".
+async fn geraet_fahrziel(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<FahrzielWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if !(0.0..=100.0).contains(&wunsch.prozent) {
+        return Err(Fehler::Ungueltig(format!(
+            "die Zielposition muss zwischen 0 % (ganz oben) und 100 % (ganz unten) liegen, \
+             nicht {} %",
+            wunsch.prozent
+        )));
+    }
+
+    let geraet = geraet_laden(&welt, id)?;
+    befehl_senden(&welt, geraet.fahrzielbefehl(promille(wunsch.prozent))?)
+}
+
+/// Prozent aus der Oberflaeche in Promille fuer den Kern.
+fn promille(prozent: f64) -> u16 {
+    (prozent * 10.0).round().clamp(0.0, 1000.0) as u16
 }
 
 #[derive(Debug, Deserialize)]
@@ -895,7 +963,12 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
                 )));
             }
         }
-        ha_kern::befehl::Befehl::Fahren { .. } => {}
+        // Beide Fahrwege gehen an der Pruefung oben vorbei — sie **sollen**
+        // ja auf einen Fahrausgang wirken. Der `match` steht trotzdem
+        // ausgeschrieben da: ein neuer Befehlstyp muss hier dieselbe
+        // Entscheidung treffen wie in `ha-sicherheit`.
+        ha_kern::befehl::Befehl::Fahren { .. }
+        | ha_kern::befehl::Befehl::FahrenNach { .. } => {}
     }
 
     welt.befehle

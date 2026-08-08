@@ -15,7 +15,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use ha_kern::befehl::{Befehl, Fahrt};
+use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
 
 use gemeinsam::{aufbauen, ANDERER_AUSGANG, AUSGANG, EINGANG};
@@ -1058,6 +1058,8 @@ mod ein_fahrausgang {
                     // Als Kennung des Paares geht der Auf-Datenpunkt hinunter.
                     datenpunkt: DatenpunktId::neu("rollladen.sued.auf"),
                     fahrt: erwartet,
+                    // Ohne `gehalten` ist es das kurze Antippen: durchfahren.
+                    dauer: Hoechstdauer::Voll,
                 }),
                 "Fahrt {wort}"
             );
