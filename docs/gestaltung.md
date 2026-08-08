@@ -1,12 +1,12 @@
 # Gestaltung
 
-Verbindliche Vorgaben fuer die Weboberflaeche. Abgeleitet aus dem Entwurf,
+Verbindliche Vorgaben für die Weboberfläche. Abgeleitet aus dem Entwurf,
 der als Screenshots unter `web/entwurf/` liegt.
 
 Der Entwurf selbst ist **nicht** als Vorlage verwendbar — er stammt aus einem
-Entwurfswerkzeug mit eigenem Format. Was zaehlt, steht hier.
+Entwurfswerkzeug mit eigenem Format. Was zählt, steht hier.
 
-Bei Zweifelsfaellen gilt: dieses Dokument vor dem Screenshot, `CLAUDE.md` vor
+Bei Zweifelsfällen gilt: dieses Dokument vor dem Screenshot, `CLAUDE.md` vor
 diesem Dokument.
 
 ---
@@ -89,45 +89,45 @@ und die Wahl bleibt erhalten.
 }
 ```
 
-**Farbzuordnung ist verbindlich:** Bernstein gehoert dem Licht, Blau dem
-Rollladen. Gruen und Rot sind fuer die spaetere Diagnoseansicht reserviert und
+**Farbzuordnung ist verbindlich:** Bernstein gehört dem Licht, Blau dem
+Rollladen. Grün und Rot sind für die spätere Diagnoseansicht reserviert und
 kommen in der Bedienung nicht vor.
 
 ---
 
-## Die fuenf Zustaende
+## Die fünf Zustände
 
-Jedes Geraet zeigt genau einen davon. Sie muessen ohne Text unterscheidbar
-sein — der Text ist Bestaetigung, nicht Traeger.
+Jedes Gerät zeigt genau einen davon. Sie müssen ohne Text unterscheidbar
+sein — der Text ist Bestätigung, nicht Träger.
 
 | Zustand | Woher | Darstellung |
 |---|---|---|
-| **an** | Wert vorhanden, wahr | volle Farbflaeche (Licht: Bernstein) |
-| **aus** | Wert vorhanden, falsch | neutrale Flaeche mit Rand |
+| **an** | Wert vorhanden, wahr | volle Farbfläche (Licht: Bernstein) |
+| **aus** | Wert vorhanden, falsch | neutrale Fläche mit Rand |
 | **unbekannt** | Wert ist `null` — die Quelle hat nie gemeldet | Schraffur. Nicht wie "aus" |
 | **wird geschaltet** | befohlen, Wert noch nicht nachgezogen | ruhiger Puls, Text "wird geschaltet …" |
-| **keine Rueckmeldung** | laenger als 1 s befohlen ohne Aenderung | heller Rand, Text "keine Rueckmeldung" |
+| **keine Rückmeldung** | länger als 1 s befohlen ohne Änderung | heller Rand, Text "keine Rückmeldung" |
 
 `null` ist **nicht** `false`. Ein Datenpunkt ohne Wert darf niemals als "aus"
 erscheinen — er sagt nichts aus, und das muss man sehen.
 
 ---
 
-## Masse und Trefferflaechen
+## Maße und Trefferflächen
 
-- Jede bedienbare Flaeche mindestens **48 x 48 px**, am Wandpanel besser 60.
-- Schriftgroessen und Trefferflaechen skalieren **nicht** mit der
-  Bildschirmbreite. Ein Finger ist immer gleich gross.
+- Jede bedienbare Fläche mindestens **48 x 48 px**, am Wandpanel besser 60.
+- Schriftgrößen und Trefferflächen skalieren **nicht** mit der
+  Bildschirmbreite. Ein Finger ist immer gleich groß.
 - Zwischen benachbarten Bedienelementen mindestens **12 px** Abstand, zwischen
   Anzeige und Tastenreihe mehr — sonst greift man daneben.
-- Sichtbare Marken duerfen schmal sein; ihre Greifflaeche nicht.
+- Sichtbare Marken dürfen schmal sein; ihre Greiffläche nicht.
 
 ### Zwei Anordnungen
 
-- **breit** (Wandpanel): Raeume als Zeilen untereinander, Geraete nebeneinander
-  in der Zeile. Bei acht Raeumen mit je zwei bis vier Geraeten moeglichst ohne
+- **breit** (Wandpanel): Räume als Zeilen untereinander, Geräte nebeneinander
+  in der Zeile. Bei acht Räumen mit je zwei bis vier Geräten möglichst ohne
   Scrollen.
-- **schmal** (Handy): Raeume als gestapelte Karten, Geraete darin. Scrollen ist
+- **schmal** (Handy): Räume als gestapelte Karten, Geräte darin. Scrollen ist
   hier normal.
 
 Dieselben Bedienelemente, nur andere Anordnung.
@@ -138,8 +138,8 @@ Dieselben Bedienelemente, nur andere Anordnung.
 
 ### Grundsatz
 
-Schaltflaechen aendern beim Druecken **weder Groesse noch Position**. Sonst
-verrutscht das Layout und man tippt daneben. Rueckmeldung ueber Helligkeit,
+Schaltflächen ändern beim Drücken **weder Größe noch Position**. Sonst
+verrutscht das Layout und man tippt daneben. Rückmeldung über Helligkeit,
 Rand oder einen kurzen Impuls.
 
 Die Anzeige zeigt das **Ist**, nie den Wunsch. Nach dem Antippen erscheint der
@@ -190,61 +190,61 @@ Antippen schaltet um. Mehr nicht.
 
 ### Dimmbares Licht (Phase 5)
 
-Antippen schaltet an/aus. Auf der Kachel ein Fuellstand mit Prozentwert.
+Antippen schaltet an/aus. Auf der Kachel ein Füllstand mit Prozentwert.
 Der Schieber zum Dimmen sitzt in der Detailansicht.
 
 ### Rollladen
 
 > **Stand heute:** Die Positionsverfolgung gibt es seit Phase 2b — im
-> **Backend**. Position und Fahrziel stehen ueber REST und WebSocket bereit,
-> das Totmannprinzip fuer das Gedrueckthalten ist in der Sicherheitsschicht
-> erzwungen, und eine Zielposition laesst sich anfahren.
+> **Backend**. Position und Fahrziel stehen über REST und WebSocket bereit,
+> das Totmannprinzip für das Gedrückthalten ist in der Sicherheitsschicht
+> erzwungen, und eine Zielposition lässt sich anfahren.
 >
-> Die **Oberflaeche** dazu fehlt noch: gebaut ist weiterhin nur die reduzierte
+> Die **Oberfläche** dazu fehlt noch: gebaut ist weiterhin nur die reduzierte
 > Fassung — drei Tasten (Auf, Stop, Ab) und der Zustand als Text. Kein
-> Schieber, keine zwei Marken, keine Prozentangabe, kein Gedruecktahlten. Alles
+> Schieber, keine zwei Marken, keine Prozentangabe, kein Gedrückthalten. Alles
 > Folgende beschreibt, was daraus wird.
 >
-> Waehrend der Umschaltpause zeigt die Kachel den Wartezustand — dieselbe
+> Während der Umschaltpause zeigt die Kachel den Wartezustand — dieselbe
 > Strichelung wie beim Schalten. Das ist Absicht: die Anlage arbeitet dann
-> korrekt, sie ist nur absichtlich langsam. Als Stoerung darf das nie
-> erscheinen; die Frist dafuer steht in `js/zustand.js`.
+> korrekt, sie ist nur absichtlich langsam. Als Störung darf das nie
+> erscheinen; die Frist dafür steht in `js/zustand.js`.
 
-**Prozent-Konvention, ueberall gleich:**
+**Prozent-Konvention, überall gleich:**
 ```
 0 %   = ganz oben, Fenster frei
 100 % = ganz unten, geschlossen
 ```
 
-Die Fuellung stellt den **Rollladen selbst** dar und waechst **von oben nach
-unten** — wie das Behanglaufwerk am Fenster. Ein leerer Balken heisst offen.
+Die Füllung stellt den **Rollladen selbst** dar und wächst **von oben nach
+unten** — wie das Behanglaufwerk am Fenster. Ein leerer Balken heißt offen.
 
 **Auf/Ab-Tasten, zwei Gesten:**
-- kurzes Antippen: faehrt bis zur Endlage durch
-- Gedruecktahlten: faehrt nur, solange der Finger liegt; Loslassen stoppt
+- kurzes Antippen: fährt bis zur Endlage durch
+- Gedrückthalten: fährt nur, solange der Finger liegt; Loslassen stoppt
 
-**Schieber auf der Kachel** ist bedienbar, aber gegen Streifen geschuetzt: Er
+**Schieber auf der Kachel** ist bedienbar, aber gegen Streifen geschützt: Er
 folgt dem Finger erst nach kurzem Halten (~300 ms) und einem sichtbaren
 "entriegelt"-Impuls.
 
 **Zwei Marken, solange gefahren wird:**
-- Ist-Position: kraeftig, die Hauptmarke
-- Soll-Position: schwaecher, als Umriss oder gestrichelt
+- Ist-Position: kräftig, die Hauptmarke
+- Soll-Position: schwächer, als Umriss oder gestrichelt
 
-Waehrend der Fahrt wandert die Ist-Marke zur Soll-Marke. Am Ziel verschwindet
-die Soll-Marke. Grund: Ein Rollladen faehrt etwa zwanzig Sekunden — ohne die
-zweite Marke spraenge der Griff unter dem Finger zurueck.
+Während der Fahrt wandert die Ist-Marke zur Soll-Marke. Am Ziel verschwindet
+die Soll-Marke. Grund: Ein Rollladen fährt etwa zwanzig Sekunden — ohne die
+zweite Marke spränge der Griff unter dem Finger zurück.
 
 **Position unbekannt:** Strich statt Prozentzahl, Bedienelement schraffiert.
-Gilt nach jedem Neustart und nach jeder Busstoerung, bis der Rollladen einmal
-in einer Endlage war — und dauerhaft, solange fuer ihn keine Fahrzeit gemessen
-ist. Die API schickt dafuer `null`, und `null` ist **nicht** null Prozent:
+Gilt nach jedem Neustart und nach jeder Busstörung, bis der Rollladen einmal
+in einer Endlage war — und dauerhaft, solange für ihn keine Fahrzeit gemessen
+ist. Die API schickt dafür `null`, und `null` ist **nicht** null Prozent:
 ein Rollladen, dessen Lage niemand kennt, darf nie als „ganz offen"
 erscheinen. Dieselbe Regel wie bei einem Datenpunkt ohne Wert.
 
 ### Schiebergriffe
 
-Der Griff ist **breiter als seine Bahn** und ueberragt sie beidseitig. Ein
+Der Griff ist **breiter als seine Bahn** und überragt sie beidseitig. Ein
 Griff, der schmaler ist als die Bahn, wirkt aufgesetzt.
 
 ### Zentralbefehle
@@ -253,7 +253,7 @@ Griff, der schmaler ist als die Bahn, wirkt aufgesetzt.
 aus zwei Metern erkennbar, ohne den Kleintext zu lesen.
 
 Beide verlangen eine **bewusste Ziehgeste**, keinen Tastendruck. Der
-Rollladen-Schieber laesst sich aus der Mitte nach beiden Seiten ziehen (auf /
+Rollladen-Schieber lässt sich aus der Mitte nach beiden Seiten ziehen (auf /
 ab), damit es keinen Mischfall gibt, in dem eine Richtung fehlt.
 
 ---
@@ -272,13 +272,13 @@ jede Ansicht einzeln angefasst werden muss.
 
 ## Was nicht
 
-- **Keine Mischmodi** (`mix-blend-mode`) fuer Fuellungen. Auf farbigem
-  Untergrund wird der Balken damit unlesbar. Feste Farbwerte mit geprueftem
+- **Keine Mischmodi** (`mix-blend-mode`) für Füllungen. Auf farbigem
+  Untergrund wird der Balken damit unlesbar. Feste Farbwerte mit geprüftem
   Kontrast, notfalls je Zustand eigene.
 - **Keine Farbe als alleinige Positionsanzeige.** Ein halb gefahrener Rollladen
-  waere als Mischfarbe nicht ablesbar. Fuellstand traegt die Information;
-  Farbe nur zusaetzlich fuer "ganz geschlossen".
-- **Keine erfundenen Werte.** Kein Wetter, keine Statistik, keine Kacheln fuer
+  wäre als Mischfarbe nicht ablesbar. Füllstand trägt die Information;
+  Farbe nur zusätzlich für "ganz geschlossen".
+- **Keine erfundenen Werte.** Kein Wetter, keine Statistik, keine Kacheln für
   Funktionen, die es nicht gibt.
-- **Kein grelles Weiss im dunklen Thema.** Das Panel haengt im Flur und soll
+- **Kein grelles Weiß im dunklen Thema.** Das Panel hängt im Flur und soll
   nachts nicht blenden.
