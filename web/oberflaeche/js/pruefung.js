@@ -21,6 +21,12 @@ import {
   schaltziel,
   UMSCHALTPAUSE,
   vermerkNoetig,
+  nachschubErlaubt,
+  positionstext,
+  fuellhoehe,
+  ziehbarkeit,
+  HALTE_HOECHSTDAUER,
+  NACHSCHUBTAKT,
   zustandAbleiten,
   zustandstext,
   ZUSTAND,
@@ -364,6 +370,115 @@ pruefen("Stop an einem fahrenden Antrieb wartet", () => {
 pruefen("Nach der Laufzeitbegrenzung wartet dieselbe Richtung wieder", () => {
   const ziele = fahrziele("ab");
   gleich(vermerkNoetig(false, ziele.ab), true, "Ab-Ausgang muss wieder anziehen");
+});
+
+// ----- Der Nachschub beim Gedrückthalten -------------------------------------
+
+/*
+ * Die wichtigste Regel dieses Auftrags.
+ *
+ * Ein gehaltener Fahrbefehl gilt im Backend nur 300 ms; die Oberfläche schickt
+ * ihn nach, solange der Finger liegt. Das **Aufhören** ist dabei die
+ * Sicherheitsfunktion, und sauberes Loslassen ist nur einer von vielen Wegen,
+ * wie ein Finger verschwindet.
+ *
+ * Deshalb ist die Frage andersherum gestellt: nachgeschickt wird nur, solange
+ * positiv feststeht, dass der Finger liegt. Was hier geprüft wird, ist genau
+ * dieses „nur".
+ */
+
+/** Ein Zustand, in dem alles stimmt — Ausgangspunkt jeder Gegenprobe. */
+function haltend(abweichung = {}) {
+  return {
+    fingerLiegt: true,
+    sichtbar: true,
+    fokus: true,
+    verbunden: true,
+    imDokument: true,
+    seit: T,
+    jetzt: T + 1000,
+    ...abweichung,
+  };
+}
+
+pruefen("Solange alles stimmt, wird nachgeschickt", () => {
+  gleich(nachschubErlaubt(haltend()), true, "Nachschub");
+});
+
+/*
+ * Jede einzelne Bedingung muss für sich genügen, den Nachschub zu beenden.
+ * Diese Schleife ist der Grund, warum die Regel als Zustandsfrage gebaut ist
+ * und nicht als Liste von Endereignissen: Ereignisse muss man aufzählen,
+ * Zustände nicht.
+ */
+pruefen("Jede fehlende Bedingung beendet den Nachschub", () => {
+  for (const feld of ["fingerLiegt", "sichtbar", "fokus", "verbunden", "imDokument"]) {
+    gleich(nachschubErlaubt(haltend({ [feld]: false })), false, `ohne ${feld}`);
+  }
+});
+
+/*
+ * Ein unbekannter Zustand ist kein Beweis. `undefined` heißt „ich weiß es
+ * nicht", und wer es nicht weiß, schickt nicht nach — sonst hinge die
+ * Sicherheit daran, dass jeder Aufrufer alle Felder füllt.
+ */
+pruefen("Ein unbekannter Zustand gilt nicht als liegender Finger", () => {
+  gleich(nachschubErlaubt({ jetzt: T, seit: T }), false, "leere Lage");
+  gleich(nachschubErlaubt(haltend({ fingerLiegt: undefined })), false, "Finger unbekannt");
+});
+
+/*
+ * Der eine Fall, den weder die Zustandsprüfung noch der Totmann im Backend
+ * abfangen: ein Touch-Treiber, der das Loslassen verschluckt. Der Zeiger gilt
+ * dann weiter als erfasst, und die Seite schickt brav weiter nach.
+ */
+pruefen("Nach der Höchsthaltedauer hört das Halten von selbst auf", () => {
+  gleich(nachschubErlaubt(haltend({ jetzt: T + HALTE_HOECHSTDAUER - 1 })), true, "davor");
+  gleich(nachschubErlaubt(haltend({ jetzt: T + HALTE_HOECHSTDAUER })), false, "danach");
+});
+
+pruefen("Der Nachschubtakt liegt unter der Totmannfrist", () => {
+  // 300 ms hält der Befehl im Backend. Läge der Takt darüber, stotterte jede
+  // gehaltene Fahrt; läge er genau darauf, hinge sie an einem einzelnen
+  // Befehl, der nicht verloren gehen darf.
+  if (!(NACHSCHUBTAKT < 300)) {
+    throw new Error(`Takt ${NACHSCHUBTAKT} ms ist nicht kürzer als die Totmannfrist`);
+  }
+});
+
+// ----- Position und Schieber -------------------------------------------------
+
+pruefen("Eine unbekannte Position ist ein Strich und keine Null", () => {
+  gleich(positionstext(null), "—", "null");
+  gleich(positionstext(undefined), "—", "undefined");
+  gleich(positionstext(0), "0 %", "wirklich ganz oben");
+  gleich(positionstext(47.4), "47 %", "gerundet");
+});
+
+pruefen("Die Füllung wächst von oben nach unten", () => {
+  gleich(fuellhoehe(0), 0, "offen ist leer");
+  gleich(fuellhoehe(100), 100, "geschlossen ist voll");
+  gleich(fuellhoehe(null), 0, "unbekannt füllt nichts");
+  gleich(fuellhoehe(140), 100, "über den Anschlag hinaus");
+  gleich(fuellhoehe(-20), 0, "unter den Anschlag");
+});
+
+pruefen("Ohne Fahrzeit lässt sich der Schieber nicht ziehen", () => {
+  const lage = ziehbarkeit({ fahrzeit_ms: null, position_prozent: null });
+  gleich(lage.ziehbar, false, "ziehbar");
+  if (!lage.grund.includes("Fahrzeit")) throw new Error(`Grund war: ${lage.grund}`);
+});
+
+pruefen("Ohne Position lässt sich der Schieber nicht ziehen", () => {
+  const lage = ziehbarkeit({ fahrzeit_ms: 20000, position_prozent: null });
+  gleich(lage.ziehbar, false, "ziehbar");
+  if (!lage.grund.includes("Endlagen")) throw new Error(`Grund war: ${lage.grund}`);
+});
+
+pruefen("Mit Fahrzeit und Position ist er ziehbar", () => {
+  const lage = ziehbarkeit({ fahrzeit_ms: 20000, position_prozent: 0 });
+  gleich(lage.ziehbar, true, "ziehbar");
+  gleich(lage.grund, null, "Grund");
 });
 
 // ----- Ergebnis zeigen -------------------------------------------------------

@@ -243,3 +243,142 @@ export function fahrziele(fahrt) {
       return { auf: false, ab: false };
   }
 }
+
+// ----- Position und Schieber -------------------------------------------------
+
+/**
+ * Wie oft ein gehaltener Fahrbefehl nachgeschickt wird, in Millisekunden.
+ *
+ * Deutlich unter der Totmannfrist des Backends (300 ms), damit ein einzelner
+ * verlorener Befehl den Antrieb nicht sofort anhalten laesst. Zu kurz waere
+ * es auch nicht besser: jeder Nachschub ist eine HTTP-Anfrage.
+ */
+export const NACHSCHUBTAKT = 200;
+
+/**
+ * Nach dieser Zeit hoert das Halten von selbst auf, auch wenn der Finger noch
+ * zu liegen scheint.
+ *
+ * # Wogegen das schuetzt
+ *
+ * Gegen den einen Fall, den weder die Zustandspruefung noch der Totmann im
+ * Backend abfangen: ein Touch-Treiber, der das Loslassen verschluckt. Der
+ * Zeiger gilt dann weiter als erfasst, die Seite schickt brav nach, und das
+ * Backend sieht einen Finger, der nie losgelassen wird.
+ *
+ * Eine Minute ist reichlich — ein Rollladen faehrt zwanzig Sekunden. Wer so
+ * lange haelt, haelt nicht mehr; er ist weg. Die Laufzeitbegrenzung im Backend
+ * faenge es ohnehin, das hier ist die frueher greifende Bremse.
+ */
+export const HALTE_HOECHSTDAUER = 60_000;
+
+/**
+ * Ob in diesem Augenblick nachgeschickt werden darf.
+ *
+ * # Warum das eine Frage nach dem Zustand ist und keine nach Ereignissen
+ *
+ * „Der Finger ist weg" laesst sich auf viele Arten mitteilen: `pointerup`,
+ * `pointercancel`, `pointerleave`, ein Fokuswechsel, ein Tabwechsel, ein
+ * `pagehide`, ein Verbindungsabriss — und auf Arten, die hier niemand
+ * aufgezaehlt hat. Eine Liste von Endereignissen ist eine Sperrliste, und
+ * Sperrlisten sind unvollstaendig; die vergessene Zeile ist ein Antrieb, der
+ * weiterfaehrt, wenn niemand mehr zusieht.
+ *
+ * Deshalb steht die Frage andersherum: **nachgeschickt wird nur, solange
+ * positiv feststeht, dass der Finger liegt.** Jeder Takt prueft das neu. Ein
+ * verpasstes Ereignis kostet dann hoechstens einen Takt, keine Zusage — und
+ * die Ereignisse selbst sind nur der schnellere Weg zum selben Ergebnis.
+ *
+ * Faellt die Seite ganz aus — gedrosselter Tab, haengender Renderer,
+ * geschlossener Deckel —, feuert der Takt nicht, also wird nichts geschickt,
+ * also stoppt der Antrieb. **Der Ausfall des Nachschubs ist der sichere
+ * Zustand.** Genau dafuer ist das Totmannprinzip so herum gebaut.
+ *
+ * @param {object} lage
+ * @param {boolean} lage.fingerLiegt  Der Zeiger ist noch von dieser Taste erfasst
+ * @param {boolean} lage.sichtbar     `document.visibilityState === "visible"`
+ * @param {boolean} lage.fokus        `document.hasFocus()`
+ * @param {boolean} lage.verbunden    Der WebSocket steht
+ * @param {boolean} lage.imDokument   Die Taste haengt noch im Dokument
+ * @param {number}  lage.seit         Wann das Halten begann
+ * @param {number}  lage.jetzt        Zeitstempel in ms
+ */
+export function nachschubErlaubt({
+  fingerLiegt,
+  sichtbar,
+  fokus,
+  verbunden,
+  imDokument,
+  seit,
+  jetzt,
+}) {
+  return (
+    fingerLiegt === true &&
+    sichtbar === true &&
+    fokus === true &&
+    verbunden === true &&
+    imDokument === true &&
+    jetzt - seit < HALTE_HOECHSTDAUER
+  );
+}
+
+/**
+ * Die Position als Text. `null` heisst unbekannt und wird zum Strich.
+ *
+ * Ein Strich und keine Null: ein Rollladen, dessen Lage niemand kennt, darf nie
+ * als „ganz offen" erscheinen. Dieselbe Regel wie bei einem Datenpunkt ohne
+ * Wert.
+ */
+export function positionstext(prozent) {
+  if (typeof prozent !== "number" || Number.isNaN(prozent)) return "—";
+  return `${Math.round(prozent)} %`;
+}
+
+/**
+ * Wie hoch die Fuellung des Schiebers steht, in Prozent von oben.
+ *
+ * Die Fuellung stellt den **Rollladen selbst** dar und waechst von oben nach
+ * unten — wie der Behang am Fenster. Ein leerer Balken heisst offen.
+ * Unbekannt heisst keine Fuellung: lieber nichts zeigen als etwas Falsches.
+ */
+export function fuellhoehe(prozent) {
+  if (typeof prozent !== "number" || Number.isNaN(prozent)) return 0;
+  return Math.min(100, Math.max(0, prozent));
+}
+
+/** Um wie viel Prozent eine Feintaste die Position verschiebt. */
+export const FEINSCHRITT = 5;
+
+/**
+ * Ob sich der Schieber ziehen laesst — und wenn nicht, warum.
+ *
+ * # Warum der Grund hier entsteht und nicht erst beim Abweisen
+ *
+ * Das Backend weist eine Zielposition ohne bekannte Position ohnehin ab. Ein
+ * Bedienelement, das sich ziehen laesst und erst **beim Loslassen** sagt, dass
+ * es nicht ging, ist aber schlechter als eines, das es vorher sagt: der
+ * Bediener hat dann schon gezielt und bekommt eine Absage auf etwas, das
+ * aussah, als ginge es.
+ *
+ * @param {object} geraet  Wie ihn die API liefert
+ * @returns {{ziehbar: boolean, grund: string|null}}
+ */
+export function ziehbarkeit(geraet) {
+  if (!Number.isFinite(geraet?.fahrzeit_ms)) {
+    return {
+      ziehbar: false,
+      grund:
+        "Für diesen Antrieb ist keine Fahrzeit eingetragen — ohne sie gibt es " +
+        "keine Position. Nachtragen lässt sie sich in der Konfiguration.",
+    };
+  }
+  if (typeof geraet?.position_prozent !== "number") {
+    return {
+      ziehbar: false,
+      grund:
+        "Die Position ist unbekannt. Einmal ganz auf oder ganz zu fahren " +
+        "stellt sie wieder her; bis dahin sind nur die Endlagen erreichbar.",
+    };
+  }
+  return { ziehbar: true, grund: null };
+}
