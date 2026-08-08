@@ -596,6 +596,36 @@ body[data-verbindung="getrennt"] .kanalschalter {
   overflow-wrap: anywhere;
 }
 
+/*
+ * Die gemessene Fahrzeit eines Antriebs, in der Geraeteliste nachtragbar.
+ *
+ * Sie steht hier und nicht nur im Anlegen-Formular, weil man sie beim Anlegen
+ * noch gar nicht kennen kann: gemessen wird sie, indem man den Antrieb einmal
+ * von Endlage zu Endlage laufen laesst.
+ */
+.fahrzeit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.fahrzeit input {
+  width: 7.5ch;
+  text-align: right;
+}
+
+/*
+ * Fehlt die Fahrzeit, gibt es keine Position — und niemand saehe der Kachel
+ * an, warum sie dauerhaft „unbekannt" zeigt. Der Grund steht deshalb hier, wo
+ * er sich beheben laesst.
+ */
+.fahrzeit-fehlt {
+  margin-left: 6px;
+  font-size: var(--schrift-klein);
+  color: var(--stoerung);
+}
+
 /* ----- Klemmen und Kanaele ------------------------------------------------- */
 
 .klemme {

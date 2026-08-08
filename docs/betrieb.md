@@ -513,6 +513,77 @@ Behang laenger als abwaerts; gemessen wird deshalb die **langsamere** Richtung.
 
 ---
 
+## Die Fahrzeit eines Antriebs eintragen
+
+Neben der Laufzeitbegrenzung hat jeder Antrieb eine zweite Zeit:
+`geraet.fahrzeit_ms`, die **gemessene** Dauer von Endlage zu Endlage. Sie ist
+die Grundlage der Positionsschaetzung.
+
+Die beiden werden leicht verwechselt, bedeuten aber Gegensaetzliches:
+
+| | Laufzeitbegrenzung | Fahrzeit |
+|---|---|---|
+| Was sie ist | eine **Grenze** | eine **Messung** |
+| Wenn sie zu gross ist | der Antrieb laeuft im Fehlerfall zu lange | die Position wandert zu langsam |
+| Wenn sie zu klein ist | sie greift mitten in der Fahrt | die Position wandert zu schnell |
+| Wenn sie fehlt | gibt es nicht — es gilt die Vorgabe | die Position bleibt **unbekannt** |
+
+Aus einer Zahl beide zu machen ginge nicht: die Grenze soll ueber der echten
+Fahrzeit liegen, die Messung soll sie genau treffen.
+
+### Wie der Wert ermittelt wird
+
+Dieselbe Messung wie oben, nur ohne Zuschlag:
+
+1. Den Rollladen ganz nach oben fahren.
+2. Ganz nach unten fahren und die Zeit stoppen, vom Anfahren bis zum
+   Stillstand.
+3. Den Wert in der Konfigurationsansicht beim Geraet eintragen, **in
+   Sekunden**. Das Feld steht in der Geraeteliste neben dem Namen.
+
+Beide Richtungen teilen sich auch hier einen Wert. Fuer die Schaetzung ist der
+**Mittelwert** der beiden Richtungen der bessere; sie soll nicht in eine
+Richtung sicher sein, sondern in beide gleich genau.
+
+### Was ohne sie passiert
+
+Der Antrieb faehrt vollstaendig normal — auf, ab, Stop, Gedrueckthalten. Nur
+seine **Position** gibt es nicht: die Kachel zeigt dauerhaft „unbekannt", und
+eine Zwischenposition laesst sich nicht anfahren, weil es keine Richtung
+dorthin gibt. Erreichbar sind dann nur die Endlagen.
+
+Das ist Absicht und kein Mangel. Ein gerechneter Vorgabewert — etwa
+Laufzeitbegrenzung geteilt durch 1,1 — waere geraten, und eine geratene
+Fahrzeit erzeugt eine Position, die echt aussieht und falsch ist. Niemand
+saehe ihr an, dass sie nie gemessen wurde. Deshalb: keine erfundenen Werte.
+
+### Warum die Laufzeitbegrenzung darueber liegen muss
+
+Eine Fahrt in die Endlage laeuft mit **Zuschlag** (zehn Prozent), damit der
+Rohrmotor sich an seiner eigenen Endabschaltung stoppt. Danach ist die Position
+nicht mehr geschaetzt, sondern bekannt — das ist die Selbstreferenzierung, und
+weil Rollladen im Alltag regelmaessig ganz hochfahren, richtet sich das System
+praktisch taeglich selbst.
+
+Liegt die Laufzeitbegrenzung unter Fahrzeit plus Zuschlag, schneidet sie jede
+Referenzfahrt ab. Die Position wuerde dann nie wieder sicher und driftete von
+Fahrt zu Fahrt weiter — es saehe aus, als wuerde der Rollladen „ungenau".
+Deshalb weist der Stimmigkeitstrichter diese Kombination ab, bevor sie
+entsteht.
+
+### Wann die Position verloren geht
+
+- **Nach jedem Neustart** des Dienstes. Sicherheitsregel 4: niemand weiss, ob
+  waehrend des Stillstands von Hand gekurbelt wurde.
+- **Nach jeder Busstoerung.** Waehrend der Toleranz wurde bestromte Zeit
+  gezaehlt, von der niemand weiss, ob die Klemmen sie ausgefuehrt haben.
+- **Wenn die Fahrzeit geaendert wird.** Die alte Position stammt aus der alten
+  Rechnung.
+
+In allen drei Faellen stellt die naechste Fahrt in eine Endlage sie wieder her.
+
+---
+
 ## Sicherung der Konfiguration
 
 Die SQLite-Datei enthaelt die gesamte Einpflegearbeit: jeden benannten Kanal,

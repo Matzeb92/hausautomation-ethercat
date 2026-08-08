@@ -556,6 +556,15 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
             // "Nicht verfuegbar" ist nicht dasselbe wie "aus": haengt der
             // Datenpunkt an einer Klemme, die nicht am Bus ist, hat er keinen
             // Wert, und die Oberflaeche darf keinen vortaeuschen.
+            // Der Antriebsstand haengt am Fahrpaar, nicht am Datenpunkt: die
+            // Position gehoert dem Geraet als Ganzem. Benannt wird das Paar
+            // ueber den Auf-Ausgang, dieselbe Festlegung wie beim Fahrbefehl.
+            let antrieb = zeile
+                .rollen
+                .get(Rolle::Auf.als_text())
+                .and_then(|name| welt.fahrpaare().nummer(&DatenpunktId::neu(name.as_str())))
+                .and_then(|nummer| stand.antrieb(nummer));
+
             let verfuegbar = zeile.rollen.values().all(|name| {
                 zuordnung
                     .eintrag(&DatenpunktId::neu(name.as_str()))
@@ -579,6 +588,11 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // Nur bei Antrieben von Bedeutung; die Konfigurationsansicht
                 // zeigt damit den geltenden Wert an, statt ihn zu raten.
                 "laufzeit_ms": zeile.laufzeit_ms,
+                // **Schaetzung aus Fahrzeit, keine Messung** — es gibt keinen
+                // Geber am Rollladen. `null` heisst unbekannt und ist nicht
+                // null Prozent.
+                "position_prozent": antrieb.map(|stand| prozent(stand.position)).unwrap_or(Value::Null),
+                "fahrziel_prozent": antrieb.map(|stand| prozent(stand.ziel)).unwrap_or(Value::Null),
                 // Die gemessene Fahrzeit, oder `null`. Ohne sie gibt es keine
                 // Position — die Oberflaeche macht daran ihren Hinweis fest
                 // und muss die Bedingung nicht selbst kennen.
@@ -887,6 +901,21 @@ async fn geraet_fahrziel(
 /// Prozent aus der Oberflaeche in Promille fuer den Kern.
 fn promille(prozent: f64) -> u16 {
     (prozent * 10.0).round().clamp(0.0, 1000.0) as u16
+}
+
+/// Promille aus dem Kern in Prozent fuer die Oberflaeche.
+///
+/// `None` wird zu `null` und heisst **unbekannt** — nicht null Prozent. Das ist
+/// dieselbe Unterscheidung wie bei einem Datenpunkt ohne Wert, und sie ist
+/// hier genauso wichtig: ein Rollladen, dessen Lage niemand kennt, darf nicht
+/// als „ganz offen" erscheinen.
+pub(crate) fn prozent(promille: Option<ha_kern::fahrstrecke::Promille>) -> Value {
+    match promille {
+        // Eine Nachkommastelle: mehr behauptet eine Schaetzung aus Fahrzeit
+        // nicht, und weniger liesse den Balken springen.
+        Some(wert) => json!(f64::from(wert) / 10.0),
+        None => Value::Null,
+    }
 }
 
 #[derive(Debug, Deserialize)]

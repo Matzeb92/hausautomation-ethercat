@@ -489,6 +489,12 @@ function geraeteZeichnen() {
     angabe.className = "leise";
     angabe.textContent = geraeteangabe(geraet);
 
+    // Die Fahrzeit lässt sich erst **nach** dem Anlegen kennen: man misst sie,
+    // indem man den Antrieb einmal von Endlage zu Endlage laufen lässt. Ein
+    // Feld, das es nur im Anlegen-Formular gäbe, wäre deshalb keins — man
+    // müsste das Gerät löschen und neu anlegen, um eine Messung nachzutragen.
+    const zusatz = geraet.fahrbar ? fahrzeitfeld(geraet) : null;
+
     const loeschen = document.createElement("button");
     loeschen.type = "button";
     loeschen.className = "taste";
@@ -504,9 +510,85 @@ function geraeteZeichnen() {
       await vorgang(geraet.name, () => api.geraetLoeschen(geraet.id));
     });
 
-    zeile.append(name, raumwahl, angabe, loeschen);
+    zeile.append(name, raumwahl, angabe);
+    if (zusatz) zeile.append(zusatz);
+    zeile.append(loeschen);
     liste.append(zeile);
   }
+}
+
+/**
+ * Das Eingabefeld für die gemessene Fahrzeit eines Antriebs.
+ *
+ * Leer heißt **nicht gemessen**, und das ist etwas anderes als null: ohne
+ * Fahrzeit gibt es keine Position, nur die Endlagen sind anfahrbar, und die
+ * Kachel zeigt dauerhaft „unbekannt". Damit niemand rätselt, warum, steht der
+ * Grund daneben statt in der Dokumentation.
+ *
+ * Das Feld lässt sich auch wieder **leeren**: eine falsch gemessene Fahrzeit
+ * ist schlimmer als gar keine, weil sie eine Position erzeugt, die echt
+ * aussieht und falsch ist.
+ */
+function fahrzeitfeld(geraet) {
+  const kasten = document.createElement("label");
+  kasten.className = "fahrzeit";
+  kasten.title = "Gemessene Fahrzeit von Endlage zu Endlage, in Sekunden";
+
+  // Eine nackte Zahl neben dem Namen sagt niemandem, was sie bedeutet — und
+  // ein Platzhalter verschwindet genau dann, wenn ein Wert dasteht. Die
+  // Beschriftung bleibt deshalb sichtbar.
+  const titel = document.createElement("span");
+  titel.className = "leise";
+  titel.textContent = "Fahrzeit";
+
+  const feld = document.createElement("input");
+  feld.type = "number";
+  feld.min = "1";
+  feld.step = "1";
+  feld.inputMode = "numeric";
+  feld.autocomplete = "off";
+  feld.placeholder = "—";
+  feld.setAttribute("aria-label", `${geraet.name}: Fahrzeit in Sekunden`);
+
+  const einheit = document.createElement("span");
+  einheit.className = "leise";
+  einheit.textContent = "s";
+  const gemessen = Number.isFinite(geraet.fahrzeit_ms);
+  feld.value = gemessen ? String(Math.round(geraet.fahrzeit_ms / 1000)) : "";
+
+  feld.addEventListener("change", async () => {
+    const roh = feld.value.trim();
+    // Leer heißt ausdrücklich „doch nicht gemessen" — `null`, nicht
+    // „unverändert". Deshalb das doppelte Optional in der API.
+    const fahrzeit_ms = roh === "" ? null : Math.round(Number(roh) * 1000);
+    if (fahrzeit_ms !== null && (!Number.isFinite(fahrzeit_ms) || fahrzeit_ms <= 0)) {
+      melden(`${geraet.name}: die Fahrzeit muss größer als null sein.`, "fehler");
+      feld.value = gemessen ? String(Math.round(geraet.fahrzeit_ms / 1000)) : "";
+      return;
+    }
+
+    const { ok } = await vorgang(geraet.name, () =>
+      api.geraetAendern(geraet.id, { fahrzeit_ms })
+    );
+    if (!ok) {
+      feld.value = gemessen ? String(Math.round(geraet.fahrzeit_ms / 1000)) : "";
+    }
+  });
+
+  kasten.append(titel, feld, einheit);
+
+  if (!gemessen) {
+    // Kurz, damit die Zeile nicht umbricht; das Ganze steht im `title`.
+    const hinweis = document.createElement("span");
+    hinweis.className = "fahrzeit-fehlt";
+    hinweis.textContent = "Position unbekannt";
+    hinweis.title =
+      "Ohne gemessene Fahrzeit gibt es keine Position. Der Antrieb fährt " +
+      "normal, aber nur die Endlagen sind anfahrbar.";
+    kasten.append(hinweis);
+  }
+
+  return kasten;
 }
 
 /**
@@ -672,8 +754,9 @@ function doppelwahlAufloesen() {
 
 /** Die Laufzeitbegrenzung gibt es nur, wo etwas faehrt. */
 function laufzeitfeldZeigen(art) {
-  const feld = document.getElementById("geraet-laufzeit-feld");
-  feld.hidden = !FAHRBARE_ARTEN.has(art);
+  const fahrbar = FAHRBARE_ARTEN.has(art);
+  document.getElementById("geraet-laufzeit-feld").hidden = !fahrbar;
+  document.getElementById("geraet-fahrzeit-feld").hidden = !fahrbar;
 }
 
 // ----- Verknuepfungen --------------------------------------------------------
@@ -892,17 +975,31 @@ export function aufsetzen(beiAenderung) {
     // PATCH, mit dem sie sich spaeter aendern laesst. Zwei Schritte heissen:
     // der zweite kann fehlschlagen, waehrend der erste steht. Dann bleibt ein
     // Geraet mit der Vorgabe zurueck — und das wird gesagt, nicht verschluckt.
-    const sekunden = Number(geraetformular.elements.laufzeit.value);
     if (!FAHRBARE_ARTEN.has(art) || !angelegt?.id) return;
-    if (!Number.isFinite(sekunden) || sekunden <= 0 || sekunden === LAUFZEIT_VORGABE) return;
+
+    const sekunden = Number(geraetformular.elements.laufzeit.value);
+    const fahrsekunden = Number(geraetformular.elements.fahrzeit.value);
+    const aenderung = {};
+    if (Number.isFinite(sekunden) && sekunden > 0 && sekunden !== LAUFZEIT_VORGABE) {
+      aenderung.laufzeit_ms = Math.round(sekunden * 1000);
+    }
+    // Die Fahrzeit kennt man beim Anlegen meist noch gar nicht — gemessen wird
+    // sie, indem man den Antrieb einmal laufen lässt. Leer zu lassen ist
+    // deshalb der Normalfall und kein Versäumnis; nachtragen lässt sie sich in
+    // der Geräteliste.
+    if (Number.isFinite(fahrsekunden) && fahrsekunden > 0) {
+      aenderung.fahrzeit_ms = Math.round(fahrsekunden * 1000);
+    }
+    geraetformular.elements.fahrzeit.value = "";
+    if (Object.keys(aenderung).length === 0) return;
 
     try {
-      await api.geraetAendern(angelegt.id, { laufzeit_ms: Math.round(sekunden * 1000) });
+      await api.geraetAendern(angelegt.id, aenderung);
       await listenLaden();
     } catch (fehler) {
       melden(
-        `${name} ist angelegt, aber die Laufzeitbegrenzung blieb bei ` +
-          `${LAUFZEIT_VORGABE} s: ${fehler.message}`,
+        `${name} ist angelegt, aber Laufzeit und Fahrzeit blieben unverändert: ` +
+          `${fehler.message}`,
         "fehler"
       );
     }

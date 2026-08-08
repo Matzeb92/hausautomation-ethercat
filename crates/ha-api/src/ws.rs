@@ -74,8 +74,14 @@ pub async fn verteilen(welt: Arc<Bedienwelt>) {
         }
 
         let aenderungen = jetzt.unterschied_zu(&letzter);
+        let antriebe = antriebe_als_json(&jetzt);
+        let antriebe_gleich = antriebe == antriebe_als_json(&letzter);
         letzter = jetzt;
-        if aenderungen.is_empty() {
+        // Waehrend einer Fahrt aendert sich kein Wert — der Ausgang steht
+        // durchgehend an —, aber die Position wandert. Ohne diesen zweiten
+        // Grund bliebe die Anzeige die ganze Fahrt ueber stehen und spraenge
+        // erst am Ende.
+        if aenderungen.is_empty() && antriebe_gleich {
             continue;
         }
 
@@ -90,6 +96,7 @@ pub async fn verteilen(welt: Arc<Bedienwelt>) {
                 "art": "aenderung",
                 "stand": letzter.stand(),
                 "werte": werte,
+                "antriebe": antriebe,
             })
             .to_string(),
         );
@@ -171,7 +178,34 @@ fn vollbild(stand: &Zustandsschnappschuss, busstand: &Busstand) -> String {
         "art": "vollbild",
         "stand": stand.stand(),
         "werte": werte,
+        "antriebe": antriebe_als_json(stand),
         "bus": crate::rest::busstand_als_json(busstand),
     })
     .to_string()
+}
+
+/// Position und Fahrziel je Antrieb, in der Reihenfolge der Fahrpaare.
+///
+/// **Beides sind Schaetzungen aus Fahrzeit, keine Messungen.** Es gibt keinen
+/// Geber am Rollladen; was hier steht, ist gerechnete bestromte Zeit.
+/// `null` heisst unbekannt und ist **nicht** null Prozent — das ist nach jedem
+/// Neustart und nach jeder Busstoerung der Fall, bis der Antrieb einmal in
+/// einer Endlage war.
+///
+/// Anders als die Werte geht das **immer vollstaendig** hinaus und nicht als
+/// Unterschied: es sind eine Handvoll Zahlen je Anlage, und ein Unterschied
+/// darauf waere mehr Verwaltung als Ersparnis.
+fn antriebe_als_json(stand: &Zustandsschnappschuss) -> Value {
+    Value::Array(
+        stand
+            .antriebe()
+            .iter()
+            .map(|antrieb| {
+                json!({
+                    "position_prozent": crate::rest::prozent(antrieb.position),
+                    "fahrziel_prozent": crate::rest::prozent(antrieb.ziel),
+                })
+            })
+            .collect(),
+    )
 }

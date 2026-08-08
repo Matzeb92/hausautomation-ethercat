@@ -371,6 +371,38 @@ ueber einen Fahrbefehl, nicht als einzelner Kanal. Welches Geraet ein Fahrpaar
 beschreibt, steht dabei nur einmal da (`fahrpaar_aus`): der laufende Stand und
 die Stimmigkeitsregel fragen dieselbe Funktion.
 
+### Die Positionsschaetzung: eine zweite Befehlsquelle im Takt
+
+Ein Rollladen hat keinen Geber. Wo er steht, ist die Summe der **bestromten**
+Millisekunden geteilt durch die gemessene Fahrzeit — eine Schaetzung, und jede
+Stelle, die sie herausreicht, sagt das dazu.
+
+Gezaehlt wird in `ha_kern::fahrstrecke`, ausgewertet **im Buszyklus**. Das ist
+dieselbe Ausnahme wie bei den Verknuepfungen und hat dieselben zwei Gruende:
+der Abholtakt der Bedien-Welt liegt bei 20 ms gegen 5 ms hier, und die
+Laufzeitbegrenzung beendet eine Fahrt, ohne dass die Bedien-Welt davon
+erfaehrt. Wer nur jeden vierten Takt sieht, zaehlt falsch; wer den **Befehl**
+zaehlt statt den Strom, rechnet die Umschaltpause mit.
+
+Die Auskunft „welche Richtung fuehrt jetzt Strom" kommt aus
+`Sicherheitsschicht::bestromt`. Das ist **keine neue Befugnis**: `sollwert`
+gibt dieselbe Tatsache heute schon je Datenpunkt heraus. Die Schicht bekommt
+dadurch keine Fachlogik — sie wiederholt, was sie in diesem Takt ohnehin ins
+Prozessabbild schreibt — und die Schaetzung keine Sicherheitsregel.
+
+Erreicht eine Fahrt ihr Ziel, legt die Schaetzung einen `Befehl::Fahren`
+mit `Fahrt::Halt` in **dieselbe Queue** wie ein Tastendruck. Sie ist damit eine
+Befehlsquelle wie eine Verknuepfung und kein zweiter Weg: es gibt weiterhin
+genau eine Einmuendung in die Sicherheitsschicht. Der Preis sind 5 ms
+Ueberfahrt, bei zwanzig Sekunden Fahrzeit ein Vierzigstel Promille.
+
+`Befehl::FahrenNach` ist der eine Befehl, der die Sicherheitsschicht **nie**
+erreicht: welche Richtung zu einer Position fuehrt, ergibt sich erst aus der
+Position, und die kennt sie nicht. Der Zyklus loest ihn vorher auf und schickt
+ein gewoehnliches `Befehl::Fahren`. In `anwenden` steht trotzdem ein
+ablehnender Zweig — kommt der Befehl doch dort an, ist etwas falsch verdrahtet,
+und das soll auffallen statt stillzustehen.
+
 Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand
 fortschreiben muesste. Die Gegenwart kommt dabei als **Argument** herein: der
