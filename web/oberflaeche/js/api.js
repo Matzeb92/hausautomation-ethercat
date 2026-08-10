@@ -23,14 +23,56 @@ function deuten(rohtext) {
   }
 }
 
-async function anfragen(verfahren, weg, koerper) {
-  const einstellungen = { method: verfahren, headers: {} };
+/**
+ * Zeitgrenze fuer einen gewoehnlichen Aufruf.
+ *
+ * `fetch` hat von sich aus **keine**. Bleibt eine Anfrage haengen — Netz weg
+ * mitten in der Verbindung, Gegenstelle antwortet nicht mehr —, wartet der
+ * Aufrufer unbegrenzt. Fuer eine Liste ist das laestig; fuer einen Befehl,
+ * hinter dem weitere Befehle in einer Reihe warten, legt es die Taste still.
+ */
+const ZEITGRENZE = 8000;
+
+/**
+ * Zeitgrenze fuer einen Fahrbefehl. Deutlich kuerzer — aus zwei Gruenden.
+ *
+ * **Bedienbarkeit:** hinter einem Fahrbefehl warten die uebrigen Befehle
+ * derselben Taste. Haengt er, reagiert diese Taste bis zur Grenze nicht, und
+ * niemand saehe warum.
+ *
+ * **Richtigkeit:** ein getasteter Befehl gilt im Backend 300 ms. Einer, der
+ * laenger als eine Sekunde unterwegs war, kommt in eine Lage, die es nicht
+ * mehr gibt — der Finger ist weg, der Antrieb steht. Ihn dann noch
+ * auszuliefern hiesse, eine Fahrt zu starten, die niemand mehr will. Frueh
+ * abzubrechen ist hier nicht nur schneller, sondern richtiger.
+ */
+const ZEITGRENZE_BEFEHL = 1000;
+
+async function anfragen(verfahren, weg, koerper, zeitgrenze = ZEITGRENZE) {
+  const einstellungen = {
+    method: verfahren,
+    headers: {},
+    signal: AbortSignal.timeout(zeitgrenze),
+  };
   if (koerper !== undefined) {
     einstellungen.headers["content-type"] = "application/json";
     einstellungen.body = JSON.stringify(koerper);
   }
 
-  const antwort = await fetch(weg, einstellungen);
+  let antwort;
+  try {
+    antwort = await fetch(weg, einstellungen);
+  } catch (fehler) {
+    // Ein Abbruch ist kein Netzfehler und darf nicht so heissen: „failed to
+    // fetch" schickt den Nutzer auf die Suche nach einem Kabel, das in
+    // Ordnung ist.
+    if (fehler.name === "TimeoutError") {
+      throw new Error(
+        `die Anlage hat nicht innerhalb von ${zeitgrenze / 1000} s geantwortet`
+      );
+    }
+    throw fehler;
+  }
 
   // Einmal lesen, dann deuten. Ein Rumpf laesst sich nur einmal abholen, und
   // Erfolgs- wie Fehlerfall brauchen ihn.
@@ -104,11 +146,11 @@ export const geraetSchalten = (id, an) => anfragen("POST", `/api/geraete/${id}/s
  * nicht.
  */
 export const geraetFahren = (id, fahrt, gehalten = false) =>
-  anfragen("POST", `/api/geraete/${id}/fahren`, { fahrt, gehalten });
+  anfragen("POST", `/api/geraete/${id}/fahren`, { fahrt, gehalten }, ZEITGRENZE_BEFEHL);
 
 /** Faehrt auf eine Position in Prozent. 0 = ganz oben, 100 = ganz unten. */
 export const geraetFahrziel = (id, prozent) =>
-  anfragen("POST", `/api/geraete/${id}/fahrziel`, { prozent });
+  anfragen("POST", `/api/geraete/${id}/fahrziel`, { prozent }, ZEITGRENZE_BEFEHL);
 
 // ----- Verknuepfungen --------------------------------------------------------
 

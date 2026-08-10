@@ -85,6 +85,33 @@ const ANTIPPGRENZE = 250;
  * Ein **gescheiterter** Befehl haelt die Kette nicht auf. Sonst bliebe nach
  * einem abgelehnten Nachschub der Halt liegen — der eine Befehl, der niemals
  * ausfallen darf.
+ *
+ * # Eine Kette je Taste, nicht je Geste und nicht fuer alle
+ *
+ * **Nicht global:** eine haengende Anfrage darf nicht das ganze Panel
+ * stillegen. Jede Taste hat ihre eigene Kette, und der Schieber benutzt gar
+ * keine — betroffen waere hoechstens die eine Taste, an der es haengt.
+ *
+ * **Aber auch nicht je Geste**, und das ist kein Versehen: die Ketten
+ * ueberdauern die Geste absichtlich. Beginnt eine neue, waehrend der Halt der
+ * vorigen noch unterwegs ist, muss sie sich dahinter einreihen — sonst
+ * ueberholte ihr erster Fahrbefehl den alten Halt, und der wuerde die **neue**
+ * Fahrt stoppen. Je Geste zu ketten hiesse, den Wettlauf an der Nahtstelle
+ * zwischen zwei Gesten wieder aufzumachen.
+ *
+ * # Was bleibt
+ *
+ * Die Kette wartet, solange eine Anfrage laeuft. Begrenzt wird das nicht hier,
+ * sondern an der Anfrage selbst: `api.js` gibt jedem Fahrbefehl eine
+ * Zeitgrenze von einer Sekunde. Laenger zu warten waere ohnehin sinnlos — ein
+ * getasteter Befehl gilt 300 ms, danach ist er ueberholt.
+ *
+ * Ein abgebrochener Befehl kann trotzdem noch ankommen: der Abbruch beendet
+ * das Warten, nicht die Zustellung. Traefe er nach dem Halt ein, faehre der
+ * Antrieb noch einmal 300 ms. Das ist der Rest, den diese Kette nicht deckt —
+ * begrenzt durch die Totmannfrist, und erst erreichbar, wenn eine Anfrage im
+ * eigenen Netz laenger als eine Sekunde braucht und danach doch zugestellt
+ * wird.
  */
 export function befehlskette() {
   let letzte = Promise.resolve();
