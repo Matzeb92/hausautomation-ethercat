@@ -51,6 +51,64 @@ import { verbunden } from "./verbindung.js";
 const ANTIPPGRENZE = 250;
 
 /**
+ * Reiht die Befehle **einer Geste** so ein, dass sie in der Reihenfolge
+ * ankommen, in der sie gemeint waren.
+ *
+ * # Der Wettlauf, den das ausschliesst
+ *
+ * Eine Geste schickt mehrere Befehle: beim Tipper den getasteten (Aufsetzen)
+ * und den durchfahrenden (Loslassen), beim Halten eine Reihe von Nachschueben
+ * und danach den Halt. Ueber HTTP ist die Reihenfolge des **Eintreffens**
+ * nicht garantiert — zwei Anfragen koennen ueber zwei Verbindungen laufen und
+ * sich ueberholen.
+ *
+ * Dreht sich dabei ein Paar um, ist das Ergebnis jedes Mal dasselbe: der
+ * getastete Befehl gilt zuletzt, und der Antrieb steht nach 300 ms.
+ *
+ * - Beim **Tipper**: der durchfahrende kommt zuerst an, der getastete
+ *   ueberholt ihn. Ein Antippen, das bis zur Endlage sollte, bewegt den
+ *   Rollladen einen Fingerbreit.
+ * - Beim **Loslassen**: ein noch fliegender Nachschub kommt nach dem Halt an
+ *   und startet neue 300 ms — der Antrieb faehrt nach dem Loslassen weiter.
+ *
+ * Beides ist selten und kaum nachzustellen, also genau die Sorte Fehler, die
+ * spaeter niemand findet.
+ *
+ * # Warum eine Kette genuegt
+ *
+ * Die API antwortet mit „angenommen", **nachdem** der Befehl in der
+ * Befehlsqueue liegt. Wer den naechsten erst nach dieser Antwort abschickt,
+ * legt ihn zwangslaeufig dahinter — und die Queue ist eine Reihe, die der
+ * Zyklus der Reihe nach leert. Aus „in der richtigen Reihenfolge abgeschickt"
+ * wird damit „in der richtigen Reihenfolge angewendet".
+ *
+ * Ein **gescheiterter** Befehl haelt die Kette nicht auf. Sonst bliebe nach
+ * einem abgelehnten Nachschub der Halt liegen — der eine Befehl, der niemals
+ * ausfallen darf.
+ */
+export function befehlskette() {
+  let letzte = Promise.resolve();
+  let offen = 0;
+
+  return {
+    /** Wie viele Befehle dieser Geste noch unterwegs sind. */
+    get offen() {
+      return offen;
+    },
+    einreihen(handlung) {
+      offen += 1;
+      letzte = letzte
+        .then(handlung, handlung)
+        .catch(() => {})
+        .finally(() => {
+          offen -= 1;
+        });
+      return letzte;
+    },
+  };
+}
+
+/**
  * Macht eine Taste tipp- und haltbar.
  *
  * @param {HTMLElement} taste
@@ -62,6 +120,10 @@ const ANTIPPGRENZE = 250;
  */
 export function haltbar(taste, { getastet, durchfahren, anhalten }) {
   let lauf = null;
+  // Eine Kette je Taste: alle Befehle dieser Geste gehen der Reihe nach
+  // hinunter. Siehe [`befehlskette`] — ohne sie koennen sich der getastete
+  // und der durchfahrende Befehl eines Tippers ueberholen.
+  const kette = befehlskette();
 
   /**
    * Beendet den Nachschub. **Mehrfach aufrufbar** — das ist wesentlich: die
@@ -85,11 +147,12 @@ export function haltbar(taste, { getastet, durchfahren, anhalten }) {
     // Ein sauberes Loslassen sagt es der Anlage sofort, statt sie in die
     // Totmannfrist laufen zu lassen. **Eine Beschleunigung, keine Zusage:**
     // geht dieser Befehl verloren, steht der Antrieb 300 ms spaeter trotzdem.
-    if (Date.now() - gelaufen.seit < ANTIPPGRENZE) {
-      durchfahren();
-    } else {
-      anhalten();
-    }
+    //
+    // Durch die Kette und damit **hinter** allem, was diese Geste sonst noch
+    // abgeschickt hat: ein Nachschub, der danach ankaeme, startete neue
+    // 300 ms.
+    const tipper = Date.now() - gelaufen.seit < ANTIPPGRENZE;
+    kette.einreihen(() => (tipper ? durchfahren() : anhalten()));
   }
 
   function pruefen() {
@@ -111,14 +174,12 @@ export function haltbar(taste, { getastet, durchfahren, anhalten }) {
       beenden(false);
       return;
     }
-    // Kein zweiter Befehl, solange der erste unterwegs ist: an langsamem Netz
-    // stauten sie sich sonst, und der Antrieb bekaeme nach dem Loslassen noch
-    // eine Handvoll Nachzuegler.
-    if (lauf.unterwegs) return;
-    lauf.unterwegs = true;
-    Promise.resolve(getastet()).finally(() => {
-      if (lauf) lauf.unterwegs = false;
-    });
+    // Kein zweiter Nachschub, solange der erste unterwegs ist: an langsamem
+    // Netz stauten sie sich sonst, und der Antrieb bekaeme nach dem Loslassen
+    // noch eine Handvoll Nachzuegler. Ein ausgelassener Takt kostet nichts —
+    // die Totmannfrist ist laenger als der Takt.
+    if (kette.offen > 0) return;
+    kette.einreihen(getastet);
   }
 
   function beginnen(ereignis) {
@@ -138,7 +199,6 @@ export function haltbar(taste, { getastet, durchfahren, anhalten }) {
       taste,
       zeigerId: ereignis.pointerId,
       seit: Date.now(),
-      unterwegs: false,
       takt: setInterval(pruefen, NACHSCHUBTAKT),
     };
     taste.dataset.gehalten = "ja";

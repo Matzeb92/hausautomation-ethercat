@@ -31,14 +31,34 @@ import {
   zustandstext,
   ZUSTAND,
 } from "./zustand.js";
+import { befehlskette } from "./halten.js";
 import { umschalten } from "./thema.js";
 
 const T = 100000;
 const faelle = [];
 
+/**
+ * Noch laufende Pruefungen.
+ *
+ * Die meisten Behauptungen sind reine Rechnung und sofort entschieden. Die
+ * Reihenfolge abgeschickter Befehle laesst sich aber nur ueber die Zeit
+ * pruefen — und gerade sie muss geprueft werden, weil ein Fehler dort selten
+ * ist und im Betrieb niemand ihn findet.
+ */
+const laeufe = [];
+
 function pruefen(name, handlung) {
   try {
-    handlung();
+    const ergebnis = handlung();
+    if (ergebnis && typeof ergebnis.then === "function") {
+      laeufe.push(
+        ergebnis.then(
+          () => faelle.push({ name, bestanden: true }),
+          (fehler) => faelle.push({ name, bestanden: false, grund: fehler.message })
+        )
+      );
+      return;
+    }
     faelle.push({ name, bestanden: true });
   } catch (fehler) {
     faelle.push({ name, bestanden: false, grund: fehler.message });
@@ -481,7 +501,104 @@ pruefen("Mit Fahrzeit und Position ist er ziehbar", () => {
   gleich(lage.grund, null, "Grund");
 });
 
+// ----- Die Reihenfolge der Befehle einer Geste -------------------------------
+
+/*
+ * Der Wettlauf, um den es hier geht.
+ *
+ * Eine Geste schickt mehrere Befehle. Über HTTP ist die Reihenfolge des
+ * Eintreffens nicht garantiert — zwei Anfragen können über zwei Verbindungen
+ * laufen und sich überholen. Dreht sich dabei ein Paar um, gilt am Ende der
+ * getastete Befehl, und der Antrieb steht nach 300 ms:
+ *
+ * - Beim Tipper: der durchfahrende kommt zuerst an, der getastete überholt
+ *   ihn. Ein Antippen, das bis zur Endlage sollte, bewegt den Rollladen einen
+ *   Fingerbreit.
+ * - Beim Loslassen: ein noch fliegender Nachschub kommt nach dem „halt" an und
+ *   startet neue 300 ms.
+ *
+ * Beides ist selten und kaum nachzustellen — also genau die Sorte Fehler, die
+ * später niemand findet. Deshalb steht sie hier.
+ */
+
+/** Ein Absender, der sich Zeit lässt und mitschreibt, was ankommt. */
+function langsamerAbsender() {
+  const angekommen = [];
+  return {
+    angekommen,
+    // Der erste Befehl braucht am längsten. Ohne Kette überholt ihn jeder
+    // folgende — genau der Fall aus dem Betrieb.
+    schicken: (name, dauer) =>
+      new Promise((fertig) =>
+        setTimeout(() => {
+          angekommen.push(name);
+          fertig();
+        }, dauer)
+      ),
+  };
+}
+
+pruefen("Ein langsamer erster Befehl wird nicht überholt", async () => {
+  const netz = langsamerAbsender();
+  const kette = befehlskette();
+
+  kette.einreihen(() => netz.schicken("getastet", 40));
+  await kette.einreihen(() => netz.schicken("durchfahren", 0));
+
+  gleich(netz.angekommen.join(" → "), "getastet → durchfahren", "Reihenfolge");
+});
+
+pruefen("Der Halt kommt hinter jedem Nachschub an", async () => {
+  const netz = langsamerAbsender();
+  const kette = befehlskette();
+
+  kette.einreihen(() => netz.schicken("nachschub 1", 30));
+  kette.einreihen(() => netz.schicken("nachschub 2", 20));
+  await kette.einreihen(() => netz.schicken("halt", 0));
+
+  gleich(
+    netz.angekommen.join(" → "),
+    "nachschub 1 → nachschub 2 → halt",
+    "Reihenfolge"
+  );
+});
+
+/*
+ * Der Halt ist der eine Befehl, der niemals ausfallen darf. Hielte ein
+ * abgelehnter Nachschub die Kette auf, bliebe er liegen — und der Antrieb
+ * führe, bis der Totmann greift.
+ */
+pruefen("Ein gescheiterter Befehl hält die Kette nicht auf", async () => {
+  const netz = langsamerAbsender();
+  const kette = befehlskette();
+
+  kette.einreihen(() => Promise.reject(new Error("abgelehnt")));
+  await kette.einreihen(() => netz.schicken("halt", 0));
+
+  gleich(netz.angekommen.join(" → "), "halt", "Reihenfolge");
+});
+
+/*
+ * Solange etwas unterwegs ist, wird kein Nachschub nachgelegt: an langsamem
+ * Netz stauten sie sich sonst. Ein ausgelassener Takt kostet nichts, die
+ * Totmannfrist ist länger.
+ */
+pruefen("Die Kette sagt, ob noch etwas unterwegs ist", async () => {
+  const netz = langsamerAbsender();
+  const kette = befehlskette();
+
+  gleich(kette.offen, 0, "vorher");
+  const lauf = kette.einreihen(() => netz.schicken("nachschub", 10));
+  gleich(kette.offen, 1, "während");
+  await lauf;
+  gleich(kette.offen, 0, "danach");
+});
+
 // ----- Ergebnis zeigen -------------------------------------------------------
+
+// Erst abwarten, was noch laeuft. Ohne das stuende die Seite fertig da,
+// waehrend die interessantesten Faelle noch unterwegs sind.
+await Promise.all(laeufe);
 
 const liste = document.getElementById("faelle");
 for (const fall of faelle) {

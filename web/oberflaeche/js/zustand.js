@@ -295,6 +295,18 @@ export const HALTE_HOECHSTDAUER = 60_000;
  * Zustand.** Genau dafuer ist das Totmannprinzip so herum gebaut.
  *
  * @param {object} lage
+ * # Wenn eine Bedingung je herausfaellt
+ *
+ * Jede steht fuer sich, und jede laesst sich einzeln entfernen. Wer eine
+ * herausnimmt, **schreibt hier hin, welche und warum** — sonst sieht die Liste
+ * hinterher aus wie eine, die nie vollstaendig war, und der naechste raeumt
+ * die restlichen gleich mit weg.
+ *
+ * Unter Beobachtung steht `fokus`. Im Kioskbetrieb sollte `document.hasFocus()`
+ * durchgehend wahr sein; liefert das Panel dort `false`, endet jede gehaltene
+ * Fahrt nach 300 ms. Das faellt sofort auf und ist ungefaehrlich — aber falls
+ * es so kommt, faellt **nur diese eine** Bedingung weg, nicht die Pruefung.
+ *
  * @param {boolean} lage.fingerLiegt  Der Zeiger ist noch von dieser Taste erfasst
  * @param {boolean} lage.sichtbar     `document.visibilityState === "visible"`
  * @param {boolean} lage.fokus        `document.hasFocus()`
