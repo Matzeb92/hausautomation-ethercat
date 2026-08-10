@@ -26,8 +26,6 @@ use serde_json::json;
 struct Datei {
     /// Der Weg, unter dem sie erreichbar ist.
     weg: &'static str,
-    /// Der Inhaltstyp mitsamt Zeichensatz.
-    typ: &'static str,
     inhalt: &'static str,
 }
 
@@ -35,12 +33,70 @@ const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml; charset=utf-8";
+const ROH: &str = "application/octet-stream";
+
+/// Der Inhaltstyp mitsamt Zeichensatz, abgeleitet aus der Endung des Wegs.
+///
+/// Abgeleitet und nicht je Eintrag von Hand notiert: ein Inhaltstyp, den man
+/// beim Eintragen mitschreiben muss, ist beim naechsten Modul falsch. Und
+/// falsch ist er nicht halb — ein Modul, das nicht als JavaScript ankommt,
+/// lehnt der Browser ab, und die Oberflaeche bleibt leer.
+const fn inhaltstyp(weg: &str) -> Option<&'static str> {
+    if endet_auf(weg, ".html") {
+        Some(HTML)
+    } else if endet_auf(weg, ".css") {
+        Some(CSS)
+    } else if endet_auf(weg, ".js") {
+        Some(JS)
+    } else if endet_auf(weg, ".svg") {
+        Some(SVG)
+    } else {
+        None
+    }
+}
+
+const fn endet_auf(text: &str, endung: &str) -> bool {
+    let (text, endung) = (text.as_bytes(), endung.as_bytes());
+    if text.len() < endung.len() {
+        return false;
+    }
+    let versatz = text.len() - endung.len();
+    let mut i = 0;
+    while i < endung.len() {
+        if text[versatz + i] != endung[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Eine Endung, fuer die es keinen Inhaltstyp gibt, faellt beim Uebersetzen
+/// auf — nicht erst am Panel. Wer eine neue Art Datei ausliefert, ergaenzt
+/// `inhaltstyp`.
+const _: () = {
+    let mut i = 0;
+    while i < DATEIEN.len() {
+        assert!(
+            inhaltstyp(DATEIEN[i].weg).is_some(),
+            "unbekannte Endung in DATEIEN — inhaltstyp ergaenzen"
+        );
+        i += 1;
+    }
+    let mut i = 0;
+    while i < ENTWICKLUNG.len() {
+        assert!(
+            inhaltstyp(ENTWICKLUNG[i].weg).is_some(),
+            "unbekannte Endung in ENTWICKLUNG — inhaltstyp ergaenzen"
+        );
+        i += 1;
+    }
+};
 
 /// Alles, was ausgeliefert wird. Eine neue Datei gehoert hier hinein.
 const DATEIEN: &[Datei] = &[
     Datei {
         weg: "/index.html",
-        typ: HTML,
         inhalt: include_str!("../../../web/oberflaeche/index.html"),
     },
     // Ohne diesen Eintrag fragt jeder Browser nach dem Sinnbild fuers Tab und
@@ -49,62 +105,54 @@ const DATEIEN: &[Datei] = &[
     // Browser, der dieses Panel bedient.
     Datei {
         weg: "/favicon.svg",
-        typ: SVG,
         inhalt: include_str!("../../../web/oberflaeche/favicon.svg"),
     },
     Datei {
         weg: "/gestaltung.css",
-        typ: CSS,
         inhalt: include_str!("../../../web/oberflaeche/gestaltung.css"),
     },
     Datei {
         weg: "/oberflaeche.css",
-        typ: CSS,
         inhalt: include_str!("../../../web/oberflaeche/oberflaeche.css"),
     },
     Datei {
         weg: "/js/haupt.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/haupt.js"),
     },
     Datei {
         weg: "/js/api.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/api.js"),
     },
     Datei {
         weg: "/js/befehle.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/befehle.js"),
     },
     Datei {
         weg: "/js/bedienung.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/bedienung.js"),
     },
     Datei {
+        weg: "/js/halten.js",
+        inhalt: include_str!("../../../web/oberflaeche/js/halten.js"),
+    },
+    Datei {
         weg: "/js/konfiguration.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/konfiguration.js"),
     },
     Datei {
         weg: "/js/meldung.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/meldung.js"),
     },
     Datei {
         weg: "/js/thema.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/thema.js"),
     },
     Datei {
         weg: "/js/verbindung.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/verbindung.js"),
     },
     Datei {
         weg: "/js/zustand.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/zustand.js"),
     },
 ];
@@ -120,12 +168,10 @@ const DATEIEN: &[Datei] = &[
 const ENTWICKLUNG: &[Datei] = &[
     Datei {
         weg: "/pruefung.html",
-        typ: HTML,
         inhalt: include_str!("../../../web/oberflaeche/pruefung.html"),
     },
     Datei {
         weg: "/js/pruefung.js",
-        typ: JS,
         inhalt: include_str!("../../../web/oberflaeche/js/pruefung.js"),
     },
 ];
@@ -150,9 +196,13 @@ pub(crate) async fn ausliefern(uri: Uri) -> Response {
         .chain(ENTWICKLUNG.iter())
         .find(|datei| datei.weg == weg)
     {
+        // Der Inhaltstyp ist hier immer bekannt — die Zusicherung oben laesst
+        // keinen Eintrag mit unbekannter Endung uebersetzen. Der Ausweichwert
+        // ist deshalb nur die Form, in der das hier ohne `unwrap` steht, und
+        // absichtlich einer, den kein Browser ausfuehrt.
         Some(datei) => (
             [
-                (header::CONTENT_TYPE, datei.typ),
+                (header::CONTENT_TYPE, inhaltstyp(datei.weg).unwrap_or(ROH)),
                 // Die Oberflaeche steckt im Binary. Nach einem Update darf das
                 // Panel nicht die alte Fassung aus seinem Zwischenspeicher
                 // zeigen — es haengt an der Wand, und niemand leert dort

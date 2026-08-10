@@ -420,6 +420,18 @@ damit **eine Datei**: kein Verzeichnis, das zur Laufzeit am richtigen Ort liegen
 muss, und kein Weg, den ein Client zusammensetzen könnte. Ausgeliefert wird
 ausschließlich, was in der Tabelle in `crates/ha-api/src/oberflaeche.rs` steht.
 
+Der Inhaltstyp steht dort **nicht** je Eintrag, sondern wird aus der Endung
+abgeleitet — was man beim Eintragen mitschreiben muss, ist beim nächsten Modul
+falsch. Für eine Endung ohne Inhaltstyp scheitert schon der Übersetzungslauf.
+
+Ein fehlender Eintrag ist kein kleiner Fehler: der Weg endet dann im
+404-Zweig, und der antwortet mit `application/json`. Ein Modul, das so ankommt,
+lehnt der Browser ab — die Seite bleibt leer, obwohl eine Antwort kam. Deshalb
+holt sich `alle_module_der_oberflaeche_sind_abrufbar` seine Liste aus dem
+Quellbaum statt aus einer zweiten Aufzählung im Test und prüft je Weg **auch
+den Inhaltstyp**. Eine neue Datei unter `web/oberflaeche/`, die niemand
+einträgt, macht damit den Paketbau rot.
+
 ### Der Entwicklungsstand liefert mehr aus als der Betriebsstand
 
 Unter `/pruefung.html` liegt eine Seite, die `js/zustand.js` im Browser
