@@ -1012,3 +1012,37 @@ dialog h2 {
   background: var(--rollladen);
   color: var(--rollladen-zu-text);
 }
+
+/*
+ * Die Schieberlagen nebeneinander auf der Pruefseite.
+ *
+ * `.detail` ist sonst ein Dialog; hier stehen mehrere davon als gewoehnliche
+ * Kaesten in einer Reihe. Dieselben Klassen wie im Betrieb — eine eigene
+ * Nachbildung waere die Sorte Schau, die noch stimmt, wenn die Wirklichkeit
+ * es nicht mehr tut.
+ */
+.schieberschau {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--abstand);
+}
+
+.schieberprobe {
+  position: static;
+  display: block;
+  min-width: 0;
+  width: 11rem;
+}
+
+/*
+ * Ein Antrieb ohne eingetragene Fahrzeit.
+ *
+ * Seine Position ist nicht „gerade unbekannt", sondern **dauerhaft** — bis
+ * jemand die Fahrzeit misst und einträgt. Der Strich allein sagt das nicht:
+ * er sieht aus wie der nach einem Neustart, der sich von selbst erledigt.
+ * Deshalb ein eigenes Zeichen, und der Grund im `title`.
+ */
+.kachel-position[data-ohne-fahrzeit="ja"]::before {
+  content: "⚠ ";
+  color: var(--stoerung);
+}

@@ -626,6 +626,9 @@ ergebnis.classList.toggle("band-fehler", gebrochen > 0);
 
 // ----- Die Zustaende zum Ansehen ---------------------------------------------
 
+/** Eine Position, an der man sieht, dass gerundet und nicht gerechnet wird. */
+const BEISPIELPOSITION = 45;
+
 const schau = document.getElementById("schau");
 for (const zustand of Object.values(ZUSTAND)) {
   const kachel = document.createElement("div");
@@ -677,10 +680,25 @@ for (const zustand of Object.values(FAHRZUSTAND)) {
   const name = document.createElement("span");
   name.className = "kachel-name";
   name.textContent = "Südfenster";
+  const unterzeile = document.createElement("span");
+  unterzeile.className = "kachel-unterzeile";
+
+  // Die Position gehoert zur Schau dazu: „unbekannt" muss als Strich
+  // erscheinen und nicht als Null, und das sieht man nur nebeneinander.
+  const position = document.createElement("span");
+  position.className = "kachel-position";
+  const bekannt = zustand !== FAHRZUSTAND.unbekannt;
+  position.textContent = positionstext(bekannt ? BEISPIELPOSITION : null);
   const unten = document.createElement("span");
   unten.className = "kachel-zustand";
   unten.textContent = fahrzustandstext(zustand);
-  text.append(name, unten);
+  unterzeile.append(position, unten);
+  text.append(name, unterzeile);
+
+  const oeffner = document.createElement("button");
+  oeffner.type = "button";
+  oeffner.className = "kachel-oeffnen";
+  oeffner.append(sinnbild, text);
 
   const tasten = document.createElement("div");
   tasten.className = "fahrtasten";
@@ -692,8 +710,64 @@ for (const zustand of Object.values(FAHRZUSTAND)) {
     tasten.append(taste);
   }
 
-  kachel.append(sinnbild, text, tasten);
+  kachel.append(oeffner, tasten);
   schau.append(kachel);
+}
+
+// ----- Der Schieber zum Ansehen ----------------------------------------------
+
+/**
+ * Die Lagen des Schiebers nebeneinander.
+ *
+ * Drei Dinge muessen sich dabei ohne Text unterscheiden: eine Fahrt mit Ziel
+ * (zwei Marken), eine ohne (eine Marke) und eine gesperrte Bahn. Am Panel
+ * sind sie durch zwanzig Sekunden Fahrt getrennt — hier stehen sie
+ * nebeneinander.
+ */
+const SCHIEBERLAGEN = [
+  { titel: "offen", ist: 0, ziel: null, ziehbar: true },
+  { titel: "halb offen", ist: 45, ziel: null, ziehbar: true },
+  { titel: "fährt auf ein Ziel", ist: 45, ziel: 80, ziehbar: true },
+  { titel: "geschlossen", ist: 100, ziel: null, ziehbar: true },
+  { titel: "Position unbekannt", ist: null, ziel: null, ziehbar: false },
+];
+
+const schieberschau = document.getElementById("schieberschau");
+for (const lage of SCHIEBERLAGEN) {
+  const kasten = document.createElement("div");
+  kasten.className = "detail schieberprobe";
+  kasten.dataset.ziehbar = lage.ziehbar ? "ja" : "nein";
+
+  const titel = document.createElement("p");
+  titel.className = "detail-prozent";
+  titel.textContent = positionstext(lage.ist);
+
+  const untertitel = document.createElement("p");
+  untertitel.className = "detail-zustand leise";
+  untertitel.textContent = lage.titel;
+
+  const schieber = document.createElement("div");
+  schieber.className = "schieber";
+  const bahn = document.createElement("div");
+  bahn.className = "schieber-bahn";
+
+  const fuellung = document.createElement("div");
+  fuellung.className = "schieber-fuellung";
+  fuellung.style.height = `${fuellhoehe(lage.ist)}%`;
+
+  const zielmarke = document.createElement("div");
+  zielmarke.className = "schieber-ziel";
+  zielmarke.hidden = lage.ziel === null;
+  if (lage.ziel !== null) zielmarke.style.top = `${fuellhoehe(lage.ziel)}%`;
+
+  const griff = document.createElement("div");
+  griff.className = "schieber-griff";
+  griff.style.top = `${fuellhoehe(lage.ist)}%`;
+
+  bahn.append(fuellung, zielmarke, griff);
+  schieber.append(bahn);
+  kasten.append(titel, untertitel, schieber);
+  schieberschau.append(kasten);
 }
 
 document.getElementById("knopf-thema-pruefung").addEventListener("click", umschalten);

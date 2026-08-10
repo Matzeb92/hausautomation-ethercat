@@ -268,6 +268,7 @@ function fahrtastenreihe(geraet) {
         getastet: () => fahren(geraet, fahrt, true),
         durchfahren: () => fahren(geraet, fahrt),
         anhalten: () => fahren(geraet, "halt"),
+        verbunden,
       });
     }
     tasten.append(taste);
@@ -318,6 +319,17 @@ export function zeichnen() {
       // ihren Zustand. Beides sagt dasselbe, keins ersetzt das andere.
       teile.position.dataset.bekannt = typeof prozent === "number" ? "ja" : "nein";
       beschriftung += `, ${positionstext(prozent)}`;
+
+      // **Fehlt die Fahrzeit, fehlt die Position dauerhaft** — und das ist
+      // etwas anderes als „gerade unbekannt". Ohne diesen Hinweis suchte der
+      // Nutzer den Fehler an der Anlage, obwohl eine Angabe fehlt, die nur er
+      // eintragen kann. Der Grund steht im `title`, der Weg dorthin in der
+      // Konfigurationsansicht.
+      const { ziehbar, grund } = ziehbarkeit(teile.geraet);
+      const ohneFahrzeit = !Number.isFinite(teile.geraet.fahrzeit_ms);
+      teile.position.dataset.ohneFahrzeit = ohneFahrzeit ? "ja" : "nein";
+      teile.position.title = ziehbar ? "" : grund;
+      if (ohneFahrzeit) beschriftung += " — keine Fahrzeit eingetragen";
     }
 
     // Der Name allein sagt nichts ueber den Zustand — fuer die Sprachausgabe

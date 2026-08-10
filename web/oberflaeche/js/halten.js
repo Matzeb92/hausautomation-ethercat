@@ -40,7 +40,6 @@
  */
 
 import { NACHSCHUBTAKT, nachschubErlaubt } from "./zustand.js";
-import { verbunden } from "./verbindung.js";
 
 /**
  * Bis hierhin gilt ein Druck als Tipper.
@@ -143,9 +142,10 @@ export function befehlskette() {
  * @param {() => void} handlungen.getastet   Ein gehaltener Fahrbefehl
  * @param {() => void} handlungen.durchfahren Ein Tipper: bis zur Endlage
  * @param {() => void} handlungen.anhalten   Nach dem Loslassen eines Halters
+ * @param {() => boolean} handlungen.verbunden Ob die Anlage erreichbar ist
  * @returns {() => void} loest die Ueberwachung wieder
  */
-export function haltbar(taste, { getastet, durchfahren, anhalten }) {
+export function haltbar(taste, { getastet, durchfahren, anhalten, verbunden }) {
   let lauf = null;
   // Eine Kette je Taste: alle Befehle dieser Geste gehen der Reihe nach
   // hinunter. Siehe [`befehlskette`] — ohne sie koennen sich der getastete
@@ -192,6 +192,9 @@ export function haltbar(taste, { getastet, durchfahren, anhalten }) {
       sichtbar: document.visibilityState === "visible",
       fokus: document.hasFocus(),
       verbunden: verbunden(),
+      // Alle fuenf Angaben kommen von aussen oder aus dem DOM. Dieses Modul
+      // haengt an keinem anderen — die Pruefseite kann es laden, ohne die
+      // halbe Anwendung mitzuziehen.
       imDokument: lauf.taste.isConnected,
       seit: lauf.seit,
       jetzt: Date.now(),

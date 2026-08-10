@@ -16,20 +16,27 @@ Drei klar getrennte Bereiche.
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
 
-### Was davon heute gebaut ist
+### Rollladen am Panel
 
-Die Rollladenkachel ist bewusst auf das Nötigste beschränkt: **drei Tasten —
-Auf, Stop, Ab** — und darunter der Zustand (fährt auf, fährt ab, steht,
-unbekannt, keine Rückmeldung).
+Die Rollladenkachel zeigt **drei Tasten — Auf, Stop, Ab** — und darunter
+Position und Zustand („45 % · fährt ab"). Antippen der Kachel öffnet die
+**Detailansicht**: große Prozentanzeige, senkrechter Schieber mit zwei Marken,
+Feintasten in Fünf-Prozent-Schritten, noch einmal Auf/Stop/Ab.
 
-**Kein Schieber, keine Positionsanzeige, kein Gedrückthalten.** Die volle
-Gestaltung steht in `docs/gestaltung.md` und kommt mit Phase 2b und 2c; sie
-setzt eine Positionsverfolgung voraus, die es noch nicht gibt.
+**In der Raumzeile gibt es keinen Schieber.** Er würde beim Vorbeigehen
+verstellt; eine Zeile ist eine Übersicht. Das ist zugleich der Streifschutz,
+den `docs/gestaltung.md` verlangt — nicht über eine Verzögerung, sondern
+dadurch, dass man den Schieber erst aufmachen muss.
 
-Der Zweck dieser kleinen Fassung ist ein anderer: Bis dahin war ein Antrieb vom
-Panel aus überhaupt nicht zu bewegen — es gab keinen Weg zu `Befehl::Fahren`.
-Verriegelung, Umschaltpause und Laufzeitbegrenzung waren gebaut und getestet,
-aber an echter Hardware nie erprobt.
+Auf und Ab können zweierlei: kurzes Antippen fährt bis in die Endlage durch
+und referenziert dabei die Position, Gedrückthalten fährt nur, solange der
+Finger liegt. Wie das Aufhören abgesichert ist, steht in `docs/gestaltung.md`
+und in `js/halten.js`.
+
+Ein Antrieb **ohne eingetragene Fahrzeit** ist als solcher markiert: seine
+Position bleibt dauerhaft unbekannt, und das ist etwas anderes als „gerade
+unbekannt". Der Grund steht an der Kachel, eintragen lässt sich die Fahrzeit
+in der Konfigurationsansicht.
 
 ## 2. Konfiguration
 

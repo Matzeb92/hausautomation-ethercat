@@ -195,15 +195,23 @@ Der Schieber zum Dimmen sitzt in der Detailansicht.
 
 ### Rollladen
 
-> **Stand heute:** Die Positionsverfolgung gibt es seit Phase 2b — im
-> **Backend**. Position und Fahrziel stehen über REST und WebSocket bereit,
-> das Totmannprinzip für das Gedrückthalten ist in der Sicherheitsschicht
-> erzwungen, und eine Zielposition lässt sich anfahren.
+> **Stand heute: gebaut** — Backend in Phase 2b, Oberfläche in Phase 2c.
+> Positionsanzeige, Detailansicht mit Schieber, zwei Marken, Feintasten,
+> Tippen und Gedrückthalten. Was hier steht, beschreibt den Zustand und nicht
+> mehr das Ziel.
 >
-> Die **Oberfläche** dazu fehlt noch: gebaut ist weiterhin nur die reduzierte
-> Fassung — drei Tasten (Auf, Stop, Ab) und der Zustand als Text. Kein
-> Schieber, keine zwei Marken, keine Prozentangabe, kein Gedrückthalten. Alles
-> Folgende beschreibt, was daraus wird.
+> Zwei Abweichungen von dem, was unten stand, beide aus dem Bauen heraus:
+>
+> Die **Positionsanzeige der Kachel** steht in der Zustandszeile („45 % ·
+> fährt ab") und nicht als eigene Spalte. Als Spalte nahm sie dem Gerätenamen
+> die letzten Pixel, und breiter lässt sich die Kachel nicht machen — ihre
+> Breite ergibt sich aus der Spaltenzahl des Rasters.
+>
+> Der **Streifschutz** des Schiebers ist keine Verzögerung, sondern seine
+> Lage: in der Raumzeile gibt es keinen Schieber, er steht in der
+> Detailansicht. Wer eine genaue Position will, macht sie auf; beim
+> Vorbeigehen lässt sich nichts verstellen. Das erfüllt denselben Zweck ohne
+> ein Bedienelement, das erst nach 300 ms reagiert.
 >
 > Während der Umschaltpause zeigt die Kachel den Wartezustand — dieselbe
 > Strichelung wie beim Schalten. Das ist Absicht: die Anlage arbeitet dann
@@ -220,12 +228,37 @@ Die Füllung stellt den **Rollladen selbst** dar und wächst **von oben nach
 unten** — wie das Behanglaufwerk am Fenster. Ein leerer Balken heißt offen.
 
 **Auf/Ab-Tasten, zwei Gesten:**
-- kurzes Antippen: fährt bis zur Endlage durch
-- Gedrückthalten: fährt nur, solange der Finger liegt; Loslassen stoppt
+- kurzes Antippen: fährt bis zur Endlage durch — und referenziert dabei die
+  Position, weil eine Endlagenfahrt mit Zuschlag läuft
+- Gedrückthalten: fährt nur, solange der Finger liegt
 
-**Schieber auf der Kachel** ist bedienbar, aber gegen Streifen geschützt: Er
-folgt dem Finger erst nach kurzem Halten (~300 ms) und einem sichtbaren
-"entriegelt"-Impuls.
+**Das Aufhören ist dabei die Sicherheitsfunktion, nicht das Anfangen.** Ein
+gehaltener Fahrbefehl gilt im Backend 300 ms; die Oberfläche schickt ihn nach,
+solange der Finger liegt. Sauberes Loslassen ist nur einer von vielen Wegen,
+wie ein Finger verschwindet — daneben ein abgebrochener Zeiger, ein
+Fokuswechsel, ein Tabwechsel, ein Verbindungsabriss, ein abgestürzter
+Renderer.
+
+Eine Liste solcher Ereignisse wäre eine Sperrliste, und die vergessene Zeile
+ist ein Antrieb, der weiterfährt, wenn niemand mehr zusieht. Die Regel steht
+deshalb andersherum: **nachgeschickt wird nur, solange positiv feststeht, dass
+der Finger liegt** — geprüft in jedem Takt, nicht bei einem Ereignis. Fällt
+die Seite ganz aus, wird nichts geschickt, und der Antrieb steht. Der Ausfall
+ist der sichere Zustand. Umgesetzt in `js/halten.js`.
+
+**Der Schieber sitzt in der Detailansicht**, nicht auf der Kachel. Das ist der
+Streifschutz: in einer Raumzeile würde er beim Vorbeigehen verstellt, und eine
+Zeile ist eine Übersicht. Wer eine genaue Position will, tippt die Kachel an.
+
+Beim Ziehen folgt der Griff dem Finger; erst beim Loslassen geht ein
+Fahrbefehl auf die Zielposition. Während des Ziehens geht **nichts** hinunter
+— sonst wäre jede Fingerbewegung eine Fahrt, und der Antrieb ruckelte
+hinterher.
+
+Bei **unbekannter Position ist das Ziehen gesperrt**, mit sichtbarem Grund:
+ohne Position gibt es keine Richtung zum Ziel. Das Backend weist es ohnehin
+ab, aber ein Bedienelement, das sich ziehen lässt und erst beim Loslassen
+absagt, hat den Bediener schon zielen lassen.
 
 **Zwei Marken, solange gefahren wird:**
 - Ist-Position: kräftig, die Hauptmarke
