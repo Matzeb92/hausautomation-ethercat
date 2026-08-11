@@ -21,7 +21,13 @@ Drei klar getrennte Bereiche.
 Die Rollladenkachel zeigt **drei Tasten — Auf, Stop, Ab** — und darunter
 Position und Zustand („45 % · fährt ab"). Antippen der Kachel öffnet die
 **Detailansicht**: große Prozentanzeige, senkrechter Schieber mit zwei Marken,
-Feintasten in Fünf-Prozent-Schritten, noch einmal Auf/Stop/Ab.
+Feintasten in Fünf-Prozent-Schritten, noch einmal Auf/Stop/Ab. Oben rechts ein
+**Zahnrad**, das durch die Fahrzeitmessung führt.
+
+Das Zahnrad sitzt hier und nicht in der Konfigurationsansicht, weil man beim
+Messen den Rollladen sehen muss: gemessen wird, was der Bediener am Fenster
+beobachtet, und der steht dabei nicht vor der Geräteliste. Der Ablauf selbst
+steht in `docs/betrieb.md`.
 
 **In der Raumzeile gibt es keinen Schieber.** Er würde beim Vorbeigehen
 verstellt; eine Zeile ist eine Übersicht. Das ist zugleich der Streifschutz,

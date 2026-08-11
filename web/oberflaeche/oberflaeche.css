@@ -880,6 +880,60 @@ dialog h2 {
   background: oklch(0% 0 0 / 0.5);
 }
 
+/*
+ * Name links, Zahnrad rechts. Das Zahnrad bleibt klein: es fuehrt zu einer
+ * Einrichtung, nicht zu einer Bedienung, und darf den Fahrtasten daneben
+ * nicht den Rang ablaufen.
+ */
+.detail-kopf {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--abstand);
+}
+
+.detail-kopf h2 {
+  margin-bottom: var(--abstand);
+}
+
+.detail-messen {
+  flex: none;
+}
+
+/* ----- Fahrzeitmessung ----------------------------------------------------- */
+
+.messung {
+  min-width: min(92vw, 26rem);
+}
+
+/*
+ * Die laufende Sekundenzahl. Gross und mit festen Ziffernbreiten — sie
+ * zaehlt waehrend einer Fahrt hoch, und eine springende Breite laese sich
+ * schlechter ablesen als die Zahl selbst wert ist.
+ */
+.messung-uhr {
+  margin: var(--abstand-gross) 0 0;
+  font-size: var(--schrift-titel);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Untereinander und ueber die volle Breite: die Haupttaste wird waehrend
+ * einer Messfahrt im Stehen und mit Blick auf das Fenster getroffen, nicht
+ * mit Blick auf den Bildschirm.
+ */
+.messung-tasten {
+  display: flex;
+  flex-direction: column;
+  gap: var(--abstand);
+  margin-top: var(--abstand-gross);
+}
+
+.messung-tasten .taste {
+  width: 100%;
+}
+
 .detail-prozent {
   margin: 0;
   font-size: var(--schrift-titel);

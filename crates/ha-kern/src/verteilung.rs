@@ -79,6 +79,15 @@ pub struct Antriebsstand {
     /// Rollladen faehrt zwanzig Sekunden, und ohne sie spraenge der Griff
     /// unter dem Finger zurueck.
     pub ziel: Option<Promille>,
+    /// Was dieser Antrieb je aufwaerts bestromt wurde, seit der Dienst laeuft.
+    ///
+    /// Anders als `position` **keine Schaetzung, sondern gezaehlte Zeit** —
+    /// und damit das, woraus die Kalibrierung eine Fahrzeit macht. Die
+    /// Oberflaeche nimmt die Differenz zwischen dem Beginn einer Messfahrt und
+    /// dem Augenblick, in dem der Nutzer den Stillstand meldet.
+    pub bestromt_auf: Duration,
+    /// Dasselbe abwaerts. Siehe [`Antriebsstand::bestromt_auf`].
+    pub bestromt_ab: Duration,
 }
 
 impl Zustandsschnappschuss {

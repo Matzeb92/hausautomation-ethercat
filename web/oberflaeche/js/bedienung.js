@@ -12,6 +12,7 @@ import * as befehle from "./befehle.js";
 import { melden } from "./meldung.js";
 import { antriebsstand, verbunden, wert } from "./verbindung.js";
 import { haltbar } from "./halten.js";
+import * as kalibrierung from "./kalibrierung.js";
 import {
   fahrziele,
   fahrzustandAbleiten,
@@ -435,7 +436,11 @@ function detailBauen() {
   const dialog = document.createElement("dialog");
   dialog.className = "detail";
   dialog.innerHTML = `
-    <h2 class="detail-name"></h2>
+    <div class="detail-kopf">
+      <h2 class="detail-name"></h2>
+      <button type="button" class="taste taste-klein detail-messen"
+              aria-label="Fahrzeit messen" title="Fahrzeit messen">⚙</button>
+    </div>
     <p class="detail-prozent"></p>
     <p class="detail-zustand leise"></p>
     <div class="schieber">
@@ -464,6 +469,19 @@ function detailBauen() {
     taste.addEventListener("click", () => feinschritt(schritt));
     fein.append(taste);
   }
+
+  // Das Zahnrad fuehrt durch die Fahrzeitmessung. Es sitzt hier und nicht in
+  // der Konfiguration, weil man dabei den Rollladen sehen muss: gemessen wird,
+  // was der Bediener am Fenster beobachtet.
+  //
+  // Die Detailansicht geht zu — zwei offene Dialoge uebereinander waeren zwei
+  // Stellen, an denen derselbe Antrieb bedient wird.
+  dialog.querySelector(".detail-messen").addEventListener("click", () => {
+    const geraet = detail.geraet;
+    if (!geraet) return;
+    dialog.close();
+    kalibrierung.oeffnen(geraet, () => laden());
+  });
 
   dialog
     .querySelector(".detail-schliessen")

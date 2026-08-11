@@ -1,53 +1,44 @@
 # Hausautomatisierung — Projektregeln
 
-Dieses Dokument gilt in **jeder** Sitzung. Bei Widerspruch zwischen einem
-Auftrag und diesen Regeln: nachfragen, nicht stillschweigend abweichen.
+Gilt in **jeder** Sitzung. Widerspricht ein Auftrag diesen Regeln: nachfragen,
+nicht stillschweigend abweichen.
 
-Vertiefende Dokumente (bei Bedarf lesen):
-- `docs/architektur.md` — Schichten, Datenmodell, Laufzeitverhalten
-- `docs/hardware.md` — EtherCAT, Klemmen, Topologie, Watchdog
-- `docs/oberflaeche.md` — Aufbau der drei UI-Bereiche
-- `docs/gestaltung.md` — Farben, Zustände, Bedienregeln der Oberfläche
-- `docs/phasen.md` — Phasenplan und Abnahmekriterien
+Bei Bedarf lesen: `docs/architektur.md` (Schichten, Datenmodell, Laufzeit) ·
+`docs/hardware.md` (EtherCAT, Klemmen, Topologie, Watchdog) ·
+`docs/oberflaeche.md` (drei UI-Bereiche) · `docs/gestaltung.md` (Farben,
+Zustände, Bedienregeln) · `docs/phasen.md` (Phasenplan, Abnahmekriterien)
 
-## /goal
+## Ziel
 
-Ein selbst entwickeltes, dauerhaft laufendes Hausautomatisierungs-System auf
-Basis von EtherCAT-Klemmen, bedient als **Webanwendung** über ein Touch-Panel.
+Selbst entwickelte Hausautomatisierung auf EtherCAT-Klemmen, bedient als
+Webanwendung über ein Touch-Panel. Der Nutzer richtet seine Installation
+vollständig in der Oberfläche ein — Bus scannen, Kanäle benennen, Räumen und
+Gerätetypen zuordnen, bedienen — ohne Codeänderung und ohne Handarbeit an
+Konfigurationsdateien.
 
-Der Nutzer konfiguriert seine Installation vollständig in der Oberfläche:
-Bus scannen, Kanäle benennen, Räumen und Gerätetypen zuordnen, bedienen.
-Ohne Codeänderung, ohne Handarbeit an Konfigurationsdateien.
+Das System läuft über Jahre unbeaufsichtigt und bleibt über Jahre erweiterbar:
+neue Klemmentypen, Gerätearten, Hersteller, später andere Datenquellen (PV).
 
-Das System muss über Jahre unbeaufsichtigt laufen und über Jahre erweiterbar
-bleiben: neue Klemmentypen, neue Gerätearten, neue Hersteller, später auch
-ganz andere Datenquellen (z. B. Photovoltaik).
-
-## Nicht-Ziele
-
-- Kein Ersatz für sicherheitsgerichtete Technik (Brandmelder, Alarm, Not-Aus)
-- Keine Cloud, kein Fernzugriff aus dem Internet — nur lokales Netz
-- Keine Sprachassistenten, keine Fremd-Ökosysteme
-- Kein Multi-Haus-Betrieb
+**Nicht-Ziele:** kein Ersatz für sicherheitsgerichtete Technik (Brandmelder,
+Alarm, Not-Aus) · keine Cloud, kein Fernzugriff · keine Sprachassistenten oder
+Fremd-Ökosysteme · kein Multi-Haus-Betrieb
 
 ## Technologie
 
-- Backend: **Rust**, EtherCAT-Master: `ethercrab`
-- Frontend: **Webanwendung** im Browser, touch-optimiert (Kiosk-Modus am Panel)
-- Transport: REST für Befehle und Konfiguration, WebSocket für Live-Zustand
-- Konfiguration: **SQLite** (eine Datei, transaktionssicher, exportierbar)
-- Zielsystem: NixOS, Betrieb als systemd-Dienst
+Rust, EtherCAT-Master `ethercrab` · Webanwendung im Browser, touch-optimiert
+(Kiosk-Modus) · REST für Befehle und Konfiguration, WebSocket für Live-Zustand
+· SQLite als Konfiguration (eine Datei, transaktionssicher, exportierbar) ·
+NixOS, Betrieb als systemd-Dienst
 
 ## Grundprinzipien
 
-1. **Klein anfangen und benutzbar bleiben.** Jede Phase muss für sich allein
-   im Alltag nutzbar sein. Keine Vorgriffe auf spätere Phasen.
+1. **Klein anfangen, benutzbar bleiben.** Jede Phase ist für sich im Alltag
+   nutzbar. Keine Vorgriffe auf spätere Phasen.
 2. **Sicherheit gehört nach unten.** Verriegelungen und Grenzwerte werden in
    der untersten Schicht erzwungen, nicht in Oberfläche oder Automatik.
-3. **Der Kern kennt keine Hardware.** Fachlogik arbeitet mit Datenpunkten,
-   nie mit Klemmen, Bytes oder Bits.
-4. **Ohne Hardware entwickelbar.** Alles muss im Mock-Modus lauffähig und
-   testbar sein.
+3. **Der Kern kennt keine Hardware.** Fachlogik arbeitet mit Datenpunkten, nie
+   mit Klemmen, Bytes oder Bits.
+4. **Ohne Hardware entwickelbar.** Alles im Mock-Modus lauffähig und testbar.
 5. **Konfiguration ist Nutzersache.** Was der Nutzer über seine Installation
    weiß, gehört in die UI, nicht in den Code.
 6. **Der Mensch entscheidet.** Automatiken sind abwählbar — bewusst bei der
@@ -55,86 +46,60 @@ ganz andere Datenquellen (z. B. Photovoltaik).
 
 ## Sicherheitsregeln (unverhandelbar)
 
-Werden in der Sicherheitsschicht erzwungen und gelten für **jeden** Befehl:
-Touch-Panel, Diagnose, Szene, Zeitplan, API.
+Erzwungen in der Sicherheitsschicht, für **jeden** Befehl: Touch-Panel,
+Diagnose, Szene, Zeitplan, API.
 
-1. **Richtungsverriegelung.** Bei gegenläufigen Ausgängen (Rollladen,
-   Markise, Tor) dürfen nie beide gleichzeitig aktiv sein. Erzwungen beim
-   Schreiben ins Prozessabbild.
+1. **Richtungsverriegelung.** Gegenläufige Ausgänge (Rollladen, Markise, Tor)
+   nie gleichzeitig aktiv. Erzwungen beim Schreiben ins Prozessabbild.
 2. **Umschaltpause.** Vor Richtungswechsel mindestens 500 ms beide Ausgänge
    aus (Motor auslaufen lassen).
 3. **Laufzeitbegrenzung.** Jede Fahrbewegung hat eine konfigurierte
    Maximaldauer, danach Abschaltung.
-4. **Definierter Zustand nach Neustart.** Ausgänge starten aus. Positionen
-   von Fahrgeräten gelten als unbekannt bis zur Referenzfahrt.
+4. **Definierter Zustand nach Neustart.** Ausgänge starten aus, Positionen von
+   Fahrgeräten gelten bis zur Referenzfahrt als unbekannt.
 5. **Grenzwerte bei Analogausgängen** werden hart begrenzt.
 
-### Wetter-/Windautomatik
+**Wetter-/Windautomatik:** pro Gerät konfigurierbar, standardmäßig aktiv,
+abwählbar nur bewusst bei der Einrichtung. Ist sie aktiv, übersteuert sie
+weder Szene noch Zeitplan noch Bedienung. Fachlich unterscheiden: Markisen
+fahren bei Wind ein (Geräteschutz), Rollladen sind meist nicht gefährdet —
+kein pauschales Verhalten.
 
-Pro Gerät konfigurierbar, **standardmäßig aktiv**. Abwählen nur bewusst
-bei der Einrichtung. Ist sie aktiv, darf sie im Betrieb nicht durch Szene,
-Zeitplan oder Bedienung übersteuert werden.
-
-Fachlich unterscheiden: Markisen fahren bei Wind ein (Geräteschutz),
-Rollladen sind bei Wind meist nicht gefährdet. Kein pauschales Verhalten.
-
-### Prioritätenordnung
-
-```
-1. Sicherheit (Wind, Laufzeit, Verriegelung)   höchste
-2. Handbedienung durch den Nutzer
-3. Automatik (Zeitplan, Astro, Sensorik)
-4. Szene / Voreinstellung                      niedrigste
-```
+**Prioritätenordnung:** Sicherheit (Wind, Laufzeit, Verriegelung) > Handbedienung
+> Automatik (Zeitplan, Astro, Sensorik) > Szene/Voreinstellung
 
 ## Konventionen
 
-- **Sprache:** Code, Bezeichner, Kommentare, Commits und Oberfläche auf
-  **Deutsch**. Wo die Umlaute stehen, entscheidet nicht der Rang des Textes,
-  sondern **wer ihn wo liest**.
+**Sprache.** Alles auf Deutsch. Wo Umlaute stehen, entscheidet, **wer den Text
+wo liest**:
 
-  **In Quelldateien ein Alphabet: Bezeichner und Kommentare ohne Umlaute und
-  ohne ß** — also `hoehe`, `verzoegerung`, `groesse`, und daneben „die
-  Verzoegerung“ im Kommentar. Bezeichner müssen ASCII sein; schriebe der
-  Kommentar darüber dasselbe Wort anders, stünden im selben Blick zwei
-  Schreibweisen desselben Begriffs. Das gilt für Variablen, Funktionen, Typen,
-  Felder, Dateinamen, Datenpunktnamen, CSS-Klassen und für jeden Kommentar,
-  auch für Doc-Kommentare. Ausnahme: Namen aus Fremdbibliotheken bleiben, wie
-  sie sind.
+- **In Quelldateien ein Alphabet: Bezeichner und Kommentare ohne Umlaute und
+  ohne ß** — `hoehe`, `verzoegerung`, `groesse`, und daneben „die Verzoegerung"
+  im Kommentar. Sonst stünden im selben Blick zwei Schreibweisen desselben
+  Begriffs. Gilt für Variablen, Funktionen, Typen, Felder, Dateinamen,
+  Datenpunktnamen, CSS-Klassen und jeden Kommentar samt Doc-Kommentar. Namen
+  aus Fremdbibliotheken bleiben unverändert.
+- **Was ein Mensch ohne den Code daneben liest, ist richtiges Deutsch** mit
+  Umlauten und ß: Oberflächentexte, Fehlermeldungen (auch die aus der API, denn
+  sie erscheinen in der Oberfläche), Namen von Prüfungen, die auf einer Seite
+  erscheinen, Commit-Nachrichten, dieses Dokument, alles unter `docs/`.
+  „Übernehmen", nicht „Uebernehmen".
+- **Zitate bleiben wörtlich, in beide Richtungen.** Nennt ein Kommentar eine
+  Beschriftung oder Fehlermeldung, steht sie da wie sie ist:
+  `// die Taste heisst „Übernehmen"`. Und in `docs/` behalten Bezeichner,
+  Pfade, Befehle, CSS-Variablen und SQL ihre Code-Schreibweise, auch mitten im
+  Fließtext: `Oeffnungsfehler` heißt so — „Öffnungsfehler" benennt nichts, was
+  es gibt. Umgestellt wird allein die Prosa.
+- **Faustregel:** wer einen Bezeichner meint, setzt ihn in Backticks. Was in
+  Backticks steht, wird nie umgeschrieben.
 
-  **Alles, was ein Mensch ohne den Code daneben liest, ist richtiges Deutsch**
-  — mit Umlauten und ß: Oberflächentexte, Fehlermeldungen (auch die aus der
-  API, denn sie erscheinen in der Oberfläche), Namen von Prüfungen, die auf
-  einer Seite erscheinen, Commit-Nachrichten, dieses Dokument und alles unter
-  `docs/`. „Übernehmen“, nicht „Uebernehmen“. „Längste Taktlücke“, nicht
-  „Laengste Taktluecke“.
-
-  **Ein wörtliches Zitat bleibt wörtlich.** Nennt ein Kommentar eine
-  Oberflächenbeschriftung, eine Fehlermeldung oder eine Formulierung, um die
-  es gerade geht, steht sie in Anführungszeichen genau so da, wie sie ist:
-  `// die Taste heisst „Übernehmen“`. Ein Zitat, das anders geschrieben ist als
-  das Zitierte, ist keins mehr — und der Zweck der Regel oben, Wort und
-  Bezeichner zur Deckung zu bringen, verlangt hier dasselbe.
-
-  **Umgekehrt gilt es genauso: in Menschentexten behalten zitierte Bezeichner,
-  Pfade und Befehle ihre Schreibweise aus dem Code.** In `docs/` stehen
-  Codeblöcke, Typnamen, Dateipfade, Befehlszeilen, CSS-Variablen und SQL — die
-  bleiben wörtlich, auch mitten im Fließtext. `Oeffnungsfehler` heißt im Code
-  so; eine Dokumentation, die „Öffnungsfehler“ schreibt, benennt nichts mehr,
-  was es gibt. Umgestellt wird allein die Prosa.
-
-  Daraus folgt eine Faustregel fürs Schreiben: **wer einen Bezeichner meint,
-  setzt ihn in Backticks.** Dann ist ohne Nachdenken klar, was wörtlich bleibt
-  — und was in Backticks steht, wird nie umgeschrieben.
-- **Fehlerbehandlung:** kein `unwrap()`/`expect()` außerhalb von Tests und
-  Startup. Fehler typisiert und nach oben reichen.
-- **Logging:** strukturiert mit Ebenen. Der Echtzeit-Thread loggt nicht im
-  Zyklus, sondern reicht Ereignisse weiter.
-- **Tests:** Fachlogik und Sicherheitsregeln sind ohne Hardware testbar und
-  haben Tests. Jede Sicherheitsregel hat einen Test im Mock-Modus.
-- **Migrationen:** Datenbankschema versioniert. Eine bestehende Konfiguration
-  darf durch ein Update nie verloren gehen.
-- **Abhängigkeiten:** sparsam, jede neue begründen.
+**Weiteres.** Kein `unwrap()`/`expect()` außerhalb von Tests und Startup,
+Fehler typisiert nach oben reichen · Logging strukturiert mit Ebenen, der
+Echtzeit-Thread loggt nicht im Zyklus, sondern reicht Ereignisse weiter ·
+Fachlogik und Sicherheitsregeln sind ohne Hardware testbar, jede
+Sicherheitsregel hat einen Test im Mock-Modus · Datenbankschema versioniert,
+eine bestehende Konfiguration geht durch ein Update nie verloren ·
+Abhängigkeiten sparsam, jede neue begründen
 
 ## Was niemals passieren darf
 
@@ -145,14 +110,13 @@ Rollladen sind bei Wind meist nicht gefährdet. Kein pauschales Verhalten.
 - Ein Update löscht oder beschädigt die Nutzerkonfiguration
 - Neue Klemmentypen erfordern Änderungen am Kern
 - Das System ist ohne angeschlossene Hardware nicht startbar
-- `#[non_exhaustive]` auf Typen, die die Sicherheitsschicht auswertet. Eine
-  neue Variante muss dort einen Übersetzungsfehler auslösen, damit bewusst
-  entschieden wird, welche Sicherheitsregeln für sie gelten.
+- `#[non_exhaustive]` auf Typen, die die Sicherheitsschicht auswertet — eine
+  neue Variante muss dort einen Übersetzungsfehler auslösen
 
-## Arbeitsweise in diesem Projekt
+## Arbeitsweise
 
-- Vor größeren Änderungen erst einen Plan zeigen, dann umsetzen.
-- Nach jeder Aufgabe: `cargo build` und `cargo test` müssen fehlerfrei sein.
-- Kleine, nachvollziehbare Commits. Eine Aufgabe, ein Commit.
-- Keine ungefragten Zusatzfunktionen. Was nicht beauftragt ist, wird
-  vorgeschlagen, nicht gebaut.
+- Vor größeren Änderungen erst einen Plan zeigen, dann umsetzen
+- Nach jeder Aufgabe: `cargo build` und `cargo test` fehlerfrei
+- Kleine, nachvollziehbare Commits — eine Aufgabe, ein Commit
+- Keine ungefragten Zusatzfunktionen: was nicht beauftragt ist, wird
+  vorgeschlagen, nicht gebaut

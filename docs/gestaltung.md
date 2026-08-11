@@ -229,8 +229,10 @@ unten** — wie das Behanglaufwerk am Fenster. Ein leerer Balken heißt offen.
 
 **Auf/Ab-Tasten, zwei Gesten:**
 - kurzes Antippen: fährt bis zur Endlage durch — und referenziert dabei die
-  Position, weil eine Endlagenfahrt mit Zuschlag läuft
-- Gedrückthalten: fährt nur, solange der Finger liegt
+  Position
+- Gedrückthalten: fährt nur, solange der Finger liegt — referenziert ebenso,
+  sobald zusammen eine Fahrzeit in dieselbe Richtung zusammengekommen ist,
+  auch über mehrere Drücke hinweg
 
 **Das Aufhören ist dabei die Sicherheitsfunktion, nicht das Anfangen.** Ein
 gehaltener Fahrbefehl gilt im Backend 300 ms; die Oberfläche schickt ihn nach,

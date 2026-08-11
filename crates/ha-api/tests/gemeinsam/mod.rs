@@ -82,6 +82,12 @@ impl Aufbau {
             .schreiben(&mut self.recht, &DatenpunktId::neu(id), Wert::Digital(wert));
         self.veroeffentlicher.veroeffentlichen(&mut self.abbild, &[]);
     }
+
+    /// Legt Antriebsstaende hin, wie der Zyklus sie nach einem Takt sammelt.
+    pub fn antriebe_melden(&mut self, antriebe: &[ha_kern::verteilung::Antriebsstand]) {
+        self.veroeffentlicher
+            .veroeffentlichen(&mut self.abbild, antriebe);
+    }
 }
 
 pub fn aufbauen() -> Aufbau {

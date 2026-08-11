@@ -545,17 +545,51 @@ Fahrzeit liegen, die Messung soll sie genau treffen.
 
 ### Wie der Wert ermittelt wird
 
-Dieselbe Messung wie oben, nur ohne Zuschlag:
+**Mit dem geführten Ablauf**, und nicht von Hand: In der Detailansicht des
+Antriebs — die Kachel antippen — steht oben rechts ein Zahnrad. Es führt durch
+die Messung:
 
-1. Den Rollladen ganz nach oben fahren.
-2. Ganz nach unten fahren und die Zeit stoppen, vom Anfahren bis zum
-   Stillstand.
-3. Den Wert in der Konfigurationsansicht beim Gerät eintragen, **in
-   Sekunden**. Das Feld steht in der Geräteliste neben dem Namen.
+1. Der Antrieb fährt ganz nach unten. Sie sehen hin und drücken **„Steht
+   unten"**, sobald sich nichts mehr bewegt. Diese erste Fahrt stellt nur die
+   Ausgangslage her.
+2. Er fährt ganz nach oben. Wieder **„Steht oben"** drücken. Das ist die
+   eigentliche Messung.
+3. Der Ablauf zeigt beide Zeiten und trägt die **größere** ein. Übernehmen.
+4. Optional die **Kontrollfahrt auf 50 %**: steht der Behang danach auf halber
+   Höhe, stimmt die Zahl.
 
-Beide Richtungen teilen sich auch hier einen Wert. Für die Schätzung ist der
-**Mittelwert** der beiden Richtungen der bessere; sie soll nicht in eine
-Richtung sicher sein, sondern in beide gleich genau.
+Gemessen wird dabei die **bestromte Zeit aus dem Buszyklus**, nicht die Uhr
+des Browsers — Umschaltpause, Befehlsweg und Netzlaufzeit fallen heraus. Der
+verbleibende Fehler ist Ihre Reaktionszeit, rund eine halbe Sekunde auf zwanzig,
+und er zeigt immer in dieselbe Richtung: gedrückt wird *nach* dem Stillstand.
+Das ist die sichere Seite, denn eine zu kurze Fahrzeit meldete die Endlage zu
+früh.
+
+Beide Richtungen teilen sich einen Wert, und eingetragen wird der größere:
+aufwärts läuft ein schwerer Behang langsamer als abwärts, und die längere Zeit
+referenziert eher zu spät als zu früh.
+
+> **Warum die Software den Stillstand nicht selbst erkennt.** Es gibt keinen
+> Geber am Rollladen und keine Strommessung an der Klemme. Steht der Motor an
+> seiner eigenen Endabschaltung, bleibt der Ausgang trotzdem bestromt — von
+> außen sieht das genauso aus wie eine laufende Fahrt. Jede Heuristik darüber
+> wäre geraten, und eine geratene Fahrzeit erzeugt Positionen, die echt
+> aussehen und falsch sind. Deshalb misst nicht die Software, sondern Ihr Auge;
+> der Ablauf ist nur dazu da, Ihren Tastendruck so eindeutig wie möglich zu
+> machen.
+
+### Nach dem Übernehmen ist die Position kurz unbekannt
+
+Das ist Absicht. Die Schätzung rechnet in Zeit, und eine Zeit aus der alten
+Rechnung zeigt mit der neuen Fahrzeit auf eine andere Stelle. Die
+Kontrollfahrt stellt die Position wieder her: sie fährt zuerst noch einmal
+gegen die obere Endlage — der Behang steht dabei schon oben und bewegt sich
+nicht — und erst danach auf 50 %. Wer die Kontrollfahrt überspringt,
+referenziert bei der nächsten gewöhnlichen Fahrt in eine Endlage.
+
+Falls die **Laufzeitbegrenzung** zuschlägt, bevor Sie eine Endlage melden
+konnten, sagt der Ablauf das und nennt den geltenden Wert. Dann erst die
+Begrenzung erhöhen, dann erneut messen.
 
 ### Was ohne sie passiert
 
@@ -571,13 +605,27 @@ sähe ihr an, dass sie nie gemessen wurde. Deshalb: keine erfundenen Werte.
 
 ### Warum die Laufzeitbegrenzung darüber liegen muss
 
-Eine Fahrt in die Endlage läuft mit **Zuschlag** (zehn Prozent), damit der
-Rohrmotor sich an seiner eigenen Endabschaltung stoppt. Danach ist die Position
-nicht mehr geschätzt, sondern bekannt — das ist die Selbstreferenzierung, und
-weil Rollladen im Alltag regelmäßig ganz hochfahren, richtet sich das System
-praktisch täglich selbst.
+Die Schätzung führt keinen Punkt mit, sondern einen **Bereich**: die früheste
+und die späteste Lage, die mit allem vereinbar sind, was bisher bestromt wurde.
+Nach dem Start ist das der ganze Weg. Jede Fahrt verschiebt beide Schranken um
+dieselbe Zeit, und die Endlagen stauchen sie — wer abwärts fährt, kommt nicht
+weiter als bis unten. Fallen die Schranken zusammen, ist die Position bekannt:
+nicht weil jemand sie gemessen hätte, sondern weil kein anderer Stand mehr
+übrig ist. Das ist die **Selbstreferenzierung**, und weil Rollladen im Alltag
+regelmäßig ganz hochfahren, richtet sich das System praktisch täglich selbst.
 
-Liegt die Laufzeitbegrenzung unter Fahrzeit plus Zuschlag, schneidet sie jede
+Eine Fahrzeit in dieselbe Richtung genügt dafür — mit oder ohne Pausen
+dazwischen. Ein stehender Behang bewegt sich nicht, also bleibt gültig, was er
+schon gefahren ist; zwei Drücke von je sechs Sekunden legen denselben Weg
+zurück wie einer von zwölf. Nur eine Fahrt in die **Gegenrichtung** macht den
+Bereich wieder breit. Das ist wesentlich für die Bedienung im
+Gedrückthalten: dort geht der Finger hoch, sobald sich nichts mehr bewegt —
+also nach ungefähr einer Fahrzeit und nie darüber hinaus.
+
+Eine Fahrt in die Endlage läuft zusätzlich mit **Zuschlag** (zehn Prozent),
+damit der Rohrmotor sich sicher an seiner eigenen Endabschaltung stoppt, auch
+wenn die eingetragene Fahrzeit etwas zu kurz geraten ist. Liegt die
+Laufzeitbegrenzung unter Fahrzeit plus Zuschlag, schneidet sie jede
 Referenzfahrt ab. Die Position würde dann nie wieder sicher und driftete von
 Fahrt zu Fahrt weiter — es sähe aus, als würde der Rollladen „ungenau".
 Deshalb weist der Stimmigkeitstrichter diese Kombination ab, bevor sie

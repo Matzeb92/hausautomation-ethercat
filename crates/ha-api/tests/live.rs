@@ -127,3 +127,50 @@ async fn verbinden(
         }
     }
 }
+
+/// **Der Vertrag, auf den die Kalibrierung baut:** die bestromte Zeit steht im
+/// Antriebsstand, den der Browser ohnehin bekommt.
+///
+/// Die Fahrzeitmessung in `kalibrierung.js` nimmt die Differenz zweier
+/// Ablesungen dieser Felder. Fehlten sie — oder hiessen sie anders —, maesse
+/// sie stumm nichts und traege am Ende eine Null ein.
+#[tokio::test(flavor = "multi_thread")]
+async fn der_antriebsstand_traegt_die_bestromte_zeit() {
+    let mut aufbau = gemeinsam::aufbauen();
+    let adresse = freier_port();
+
+    let bedienwelt = Arc::clone(&aufbau.bedienwelt);
+    let weiterlaufen = Arc::new(AtomicBool::new(true));
+    let signal = Arc::clone(&weiterlaufen);
+    let horcher = ha_api::adresse_belegen(adresse).expect("Adresse belegbar");
+    thread::Builder::new()
+        .name(String::from("testserver-antriebe"))
+        .spawn(move || {
+            let _ = ha_api::bedienen(bedienwelt, horcher, signal);
+        })
+        .expect("Thread startbar");
+
+    let (mut verbindung, _) = verbinden(adresse).await;
+    let _vollbild = naechste_nachricht(&mut verbindung).await;
+
+    // Ein Antrieb ohne Fahrzeit — also ohne Position —, der gerade acht
+    // Sekunden abwaerts bestromt wurde. Genau die Lage waehrend einer Messung.
+    aufbau.antriebe_melden(&[ha_kern::verteilung::Antriebsstand {
+        position: None,
+        ziel: None,
+        bestromt_auf: Duration::ZERO,
+        bestromt_ab: Duration::from_millis(8_000),
+    }]);
+
+    let nachricht = naechste_nachricht(&mut verbindung).await;
+    let antrieb = &nachricht["antriebe"][0];
+    assert_eq!(
+        antrieb["bestromt_ab_ms"],
+        json!(8_000),
+        "die bestromte Zeit fehlt im Antriebsstand: {nachricht}"
+    );
+    assert_eq!(antrieb["bestromt_auf_ms"], json!(0));
+    // Und sie steht **neben** der Position, nicht an ihrer Stelle: gemessen
+    // wird gerade der Antrieb, der noch keine hat.
+    assert_eq!(antrieb["position_prozent"], Value::Null);
+}

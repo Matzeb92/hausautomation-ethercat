@@ -434,6 +434,8 @@ impl Zyklus {
             self.antriebsstaende.push(Antriebsstand {
                 position: self.fahrstrecken.position(nummer),
                 ziel: self.fahrstrecken.ziel(nummer),
+                bestromt_auf: self.fahrstrecken.bestromt(nummer, Fahrtrichtung::Auf),
+                bestromt_ab: self.fahrstrecken.bestromt(nummer, Fahrtrichtung::Ab),
             });
         }
     }
@@ -706,6 +708,15 @@ impl Zyklus {
     /// aufhaelt.
     pub fn position(&self, nummer: usize) -> Option<Promille> {
         self.fahrstrecken.position(nummer)
+    }
+
+    /// Was ein Antrieb je in eine Richtung bestromt wurde — die Zahl, aus der
+    /// die Kalibrierung eine Fahrzeit macht.
+    ///
+    /// **Keine Schaetzung, sondern gezaehlte Zeit**, und sie steigt nur. Die
+    /// Bedien-Welt bekommt sie wie die Position ueber den `Zustandsverteiler`.
+    pub fn bestromt(&self, nummer: usize, richtung: Fahrtrichtung) -> Duration {
+        self.fahrstrecken.bestromt(nummer, richtung)
     }
 
     /// Lesender Blick auf die Zuordnung.

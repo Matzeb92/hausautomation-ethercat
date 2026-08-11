@@ -204,6 +204,11 @@ fn antriebe_als_json(stand: &Zustandsschnappschuss) -> Value {
                 json!({
                     "position_prozent": crate::rest::prozent(antrieb.position),
                     "fahrziel_prozent": crate::rest::prozent(antrieb.ziel),
+                    // Rohe bestromte Zeit, aus der die Kalibrierung eine
+                    // Fahrzeit macht. Steigt nur — die Oberflaeche nimmt die
+                    // Differenz zweier Ablesungen.
+                    "bestromt_auf_ms": antrieb.bestromt_auf.as_millis() as u64,
+                    "bestromt_ab_ms": antrieb.bestromt_ab.as_millis() as u64,
                 })
             })
             .collect(),

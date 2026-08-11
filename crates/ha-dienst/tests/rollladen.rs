@@ -18,7 +18,7 @@ mod gemeinsam;
 
 use std::time::{Duration, Instant};
 
-use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
+use ha_kern::befehl::{Befehl, Fahrt, Fahrtrichtung, Hoechstdauer};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 
@@ -532,5 +532,106 @@ fn ohne_position_wird_ein_fahrziel_abgewiesen() {
         0,
         "es ist in eine geratene Richtung gefahren"
     );
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// **Der gemeldete Fehler:** wer haltend bedient, referenziert nie.
+///
+/// Der Bediener legt den Finger auf „Ab" und laesst ihn liegen, bis der
+/// Behang unten steht — genau so, wie man einen Rollladen bedient, den man
+/// sieht. Danach muesste die Position bekannt sein: der Antrieb steht in der
+/// Endlage, und dass er dort steht, hat der Bediener mit eigenen Augen
+/// geprueft.
+///
+/// Heute bleibt sie unbekannt. Die Selbstreferenzierung verlangt Fahrzeit
+/// **plus Zuschlag** an ununterbrochenem Strom, und die letzten zehn Prozent
+/// davon faehrt niemand freiwillig: da bewegt sich nichts mehr, und der Finger
+/// geht hoch.
+#[test]
+fn ein_gehaltener_fahrbefehl_bis_in_die_endlage_referenziert() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let mut jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Der Finger liegt und schickt alle 200 ms nach — bis der Behang unten
+    // ankommt. Dort hoert die Bewegung auf, und genau dort geht der Finger.
+    let takte_je_nachschub = (200 / TAKT.as_millis()) as u32;
+    for _ in 0..200 {
+        tasten(&anlage, Fahrt::Ab);
+        jetzt = takte(&mut anlage, jetzt, takte_je_nachschub);
+        if rollladen.position_promille() >= 1000 {
+            break;
+        }
+    }
+    assert_eq!(
+        rollladen.position_promille(),
+        1000,
+        "der Behang ist im Gedrückthalten nicht bis unten gekommen"
+    );
+
+    // Finger hoch, der Antrieb steht.
+    fahren(&anlage, Fahrt::Halt);
+    takte(&mut anlage, jetzt, 4);
+
+    assert_eq!(
+        anlage.zyklus.position(0),
+        Some(1000),
+        "der Behang steht sichtbar unten, die Position gilt trotzdem als unbekannt"
+    );
+    assert_eq!(rollladen.verstoesse(), 0);
+}
+
+/// **Die Grundlage der Kalibrierung im Durchstich:** was die Oberflaeche als
+/// bestromte Zeit sieht, ist die Zeit, die der Behang wirklich gefahren ist.
+///
+/// Nachgestellt wird der gefuehrte Ablauf: ganz ab fahren, beim beobachteten
+/// Stillstand anhalten, ganz auf fahren, wieder anhalten. Die Differenz der
+/// Zaehler muss die Fahrzeit des simulierten Antriebs treffen — sonst traegt
+/// die Messung eine Zahl ein, die zu nichts passt.
+#[test]
+fn die_bestromte_zeit_misst_die_fahrzeit_des_antriebs() {
+    // Der Antrieb faehrt 20 s, die Anlage weiss davon nichts: genau die Lage,
+    // in der gemessen wird.
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(Fahrpaare::neu(vec![Fahrpaar {
+        auf: DatenpunktId::neu(AUSGANG),
+        ab: DatenpunktId::neu(ANDERER_AUSGANG),
+        laufzeit: LAUFZEIT,
+        fahrzeit: None,
+    }]));
+    let mut jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Ohne Fahrzeit gibt es keine Position — und trotzdem eine Messung.
+    assert_eq!(anlage.zyklus.position(0), None);
+
+    for (fahrt, richtung, ende) in [
+        (Fahrt::Ab, Fahrtrichtung::Ab, 1000),
+        (Fahrt::Auf, Fahrtrichtung::Auf, 0),
+    ] {
+        let vorher = anlage.zyklus.bestromt(0, richtung);
+        fahren(&anlage, fahrt);
+        // Der Bediener sieht hin und drueckt, sobald der Behang steht.
+        for _ in 0..1000 {
+            jetzt = takte(&mut anlage, jetzt, 10);
+            if rollladen.position_promille() == ende {
+                break;
+            }
+        }
+        assert_eq!(rollladen.position_promille(), ende);
+        let gemessen = anlage.zyklus.bestromt(0, richtung) - vorher;
+        fahren(&anlage, Fahrt::Halt);
+        jetzt = takte(&mut anlage, jetzt, 2);
+
+        // Der Messfehler ist die Reaktionszeit — hier zehn Takte, weil nur
+        // alle zehn hingesehen wird. Er zeigt immer nach oben: gedrueckt wird
+        // **nach** dem Stillstand.
+        assert!(
+            gemessen >= FAHRZEIT && gemessen < FAHRZEIT + Duration::from_millis(200),
+            "{richtung:?} gemessen: {gemessen:?}, gefahren: {FAHRZEIT:?}"
+        );
+    }
+
     assert_eq!(rollladen.verstoesse(), 0);
 }

@@ -9,11 +9,19 @@
 //! Motor braucht eine Anlaufzeit, und die gemessene Fahrzeit ist selbst nur
 //! ungefaehr. **Jede Stelle, die diese Zahl herausreicht, muss das dazusagen.**
 //!
-//! Gegen die Drift steht die **Selbstreferenzierung**: eine Fahrt in eine
-//! Endlage laeuft mit Zuschlag, der Rohrmotor stoppt sich an seiner eigenen
-//! Endabschaltung, und danach ist die Position nicht geschaetzt, sondern
-//! bekannt. Da Rollladen im Alltag ohnehin regelmaessig ganz hochfahren,
-//! richtet sich das System praktisch taeglich selbst.
+//! Gegen die Drift steht die **Selbstreferenzierung**: wer eine Fahrzeit samt
+//! Zuschlag in dieselbe Richtung gefahren ist, ohne zwischendurch
+//! zurueckzufahren, steht in der Endlage — der Rohrmotor hat sich dort an
+//! seiner eigenen Endabschaltung gestoppt, und danach ist die Position nicht
+//! geschaetzt, sondern bekannt. Da Rollladen im Alltag ohnehin regelmaessig
+//! ganz hochfahren, richtet sich das System praktisch taeglich selbst.
+//!
+//! Gezaehlt wird dabei **ueber Pausen hinweg**: ein stehender Behang bewegt
+//! sich nicht, und zwei Druecke von je sechs Sekunden legen denselben Weg
+//! zurueck wie ein Druck von zwoelf. Wer haltend bedient, laesst los, sobald
+//! nichts mehr faehrt — also vor dem Zuschlag. Verlangte die Referenzierung
+//! einen ununterbrochenen Druck, referenzierte er nie. Siehe
+//! [`Strecke::gefahren`].
 //!
 //! Solange das noch nicht geschehen ist, gibt es **keine** Position — nicht
 //! null, nicht „ungefaehr". `None` heisst unbekannt, und das ist eine Aussage
@@ -145,12 +153,33 @@ impl std::fmt::Display for Fahrzielfehler {
 impl std::error::Error for Fahrzielfehler {}
 
 /// Der Stand eines einzelnen Antriebs.
+///
+/// # Was hier steht, ist ein Bereich und kein Punkt
+///
+/// Wo der Behang steht, weiss dieses Modul nie genau — es weiss nur, **worauf
+/// er sich eingrenzen laesst**. Deshalb stehen hier zwei Schranken und nicht
+/// ein Wert: der frueheste und der spaeteste Stand, die mit allem vereinbar
+/// sind, was bisher bestromt wurde.
+///
+/// Nach dem Start ist das der ganze Weg — von ganz oben bis ganz unten. Jede
+/// Fahrt verschiebt **beide** Schranken um dieselbe Zeit, und die Endlagen
+/// **stauchen** sie: wer abwaerts faehrt, kann nicht weiter als bis unten, und
+/// dort laeuft die obere Schranke gegen den Anschlag, waehrend die untere
+/// nachrueckt. Fallen die beiden zusammen, ist die Position bekannt — nicht
+/// weil jemand sie gemessen hat, sondern weil kein anderer Stand mehr
+/// uebrigbleibt.
+///
+/// **Das ist die Selbstreferenzierung, und sie faellt hier als Rechnung an
+/// statt als Sonderfall.** Eine Fahrt von einer Fahrzeit in dieselbe Richtung
+/// staucht den Bereich in jedem Fall auf null, gleich wie breit er vorher war
+/// und gleich ob sie am Stueck gefahren wurde oder in mehreren Druecken: ein
+/// stehender Behang bewegt sich nicht, und die Schranken stehen still, solange
+/// kein Strom fliesst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Strecke {
     /// Die gemessene Fahrzeit. Ohne sie gibt es keine Schaetzung.
     fahrzeit: Option<Duration>,
-    /// Wo er steht, als **Fahrzeit ab der oberen Endlage**. `None` heisst
-    /// unbekannt — **nicht** null.
+    /// Die kleinstmoegliche Entfernung von der oberen Endlage.
     ///
     /// # Warum hier eine Dauer steht und keine Promille
     ///
@@ -160,27 +189,58 @@ struct Strecke {
     /// Schaetzung steht still. In der Waehrung der Messung, also in Zeit,
     /// summiert sich jeder Takt exakt auf, und Promille entsteht erst beim
     /// Herausreichen.
-    abstand_von_oben: Option<Duration>,
-    ziel: Option<Fahrziel>,
-    /// Wie lange ununterbrochen in der aktuellen Richtung bestromt wurde.
+    frueheste: Duration,
+    /// Die groesstmoegliche Entfernung von der oberen Endlage.
     ///
-    /// Traegt die Selbstreferenzierung: erreicht sie die Endlagenfahrt, steht
-    /// der Antrieb sicher in der Endlage, gleich wo er vorher stand oder ob
-    /// wir es wussten.
-    ununterbrochen: Duration,
-    /// Die Richtung, auf die sich [`Strecke::ununterbrochen`] bezieht.
+    /// Nie kleiner als [`Strecke::frueheste`]. Sind beide gleich, ist die
+    /// Position bekannt.
+    spaeteste: Duration,
+    ziel: Option<Fahrziel>,
+    /// Die gerade bestromte Richtung, `None` im Stillstand.
+    ///
+    /// Nur fuer die Zielfahrt: daran erkennt [`Strecke::ziel_pruefen`], ob
+    /// jemand von Hand gegen das Ziel gefahren ist.
     richtung: Option<Fahrtrichtung>,
+    /// Was dieser Antrieb je aufwaerts bestromt wurde, seit der Dienst laeuft.
+    ///
+    /// # Wofuer eine Zahl, die nur steigt
+    ///
+    /// Fuer die Kalibrierung. Die Oberflaeche nimmt die Differenz zwischen dem
+    /// Beginn einer Messfahrt und dem Augenblick, in dem der Nutzer meldet,
+    /// dass der Behang steht — das ist die Fahrzeit.
+    ///
+    /// **Monoton, damit die Differenz nie luegen kann.** Ein Zaehler, der bei
+    /// jedem Richtungswechsel oder Neustart auf null zurueckspringt, macht aus
+    /// einer verpassten Ruecksetzung eine negative oder viel zu kleine
+    /// Messung, und niemand saehe der Zahl das an. Ein Zaehler, der nur
+    /// steigt, hat diesen Fall nicht.
+    ///
+    /// **Gezaehlt wird auch ohne eingetragene Fahrzeit** — sonst liesse sich
+    /// gerade der Fall nicht messen, fuer den es die Messung gibt.
+    bestromt_auf: Duration,
+    /// Dasselbe abwaerts. Siehe [`Strecke::bestromt_auf`].
+    bestromt_ab: Duration,
 }
 
 impl Strecke {
     fn neu(fahrzeit: Option<Duration>) -> Self {
         Self {
             fahrzeit,
-            abstand_von_oben: None,
+            frueheste: Duration::ZERO,
+            spaeteste: fahrzeit.unwrap_or(Duration::ZERO),
             ziel: None,
-            ununterbrochen: Duration::ZERO,
             richtung: None,
+            bestromt_auf: Duration::ZERO,
+            bestromt_ab: Duration::ZERO,
         }
+    }
+
+    /// Setzt den Bereich auf den ganzen Weg zurueck: Position unbekannt.
+    fn vergessen(&mut self) {
+        self.frueheste = Duration::ZERO;
+        self.spaeteste = self.fahrzeit.unwrap_or(Duration::ZERO);
+        self.ziel = None;
+        self.richtung = None;
     }
 
     /// Uebernimmt, was von einem gleich gebliebenen Antrieb weitergilt.
@@ -189,8 +249,15 @@ impl Strecke {
     /// der Nutzer nachgemessen hat, und dann ist jede daraus gerechnete
     /// Position eine Zahl aus der alten Rechnung.
     fn erben_von(&mut self, alt: &Strecke) {
+        // Die Bestromungszaehler ueberdauern jede Umkonfiguration. Sie sind
+        // keine Position, sondern rohe Zeit, und eine laufende Messfahrt soll
+        // nicht dadurch unbrauchbar werden, dass jemand nebenan einen Raum
+        // umbenennt — die Differenz spraenge sonst ins Negative.
+        self.bestromt_auf = alt.bestromt_auf;
+        self.bestromt_ab = alt.bestromt_ab;
         if self.fahrzeit == alt.fahrzeit {
-            self.abstand_von_oben = alt.abstand_von_oben;
+            self.frueheste = alt.frueheste;
+            self.spaeteste = alt.spaeteste;
         }
     }
 }
@@ -266,6 +333,21 @@ impl Fahrstrecken {
         Some(self.strecken.get(nummer)?.ziel?.position)
     }
 
+    /// Was dieser Antrieb je in eine Richtung bestromt wurde — eine Zahl, die
+    /// nur steigt.
+    ///
+    /// Fuer die Kalibrierung gedacht: die Differenz zweier Ablesungen ist die
+    /// dazwischen gefahrene Zeit. Siehe [`Strecke::bestromt_auf`].
+    pub fn bestromt(&self, nummer: usize, richtung: Fahrtrichtung) -> Duration {
+        let Some(strecke) = self.strecken.get(nummer) else {
+            return Duration::ZERO;
+        };
+        match richtung {
+            Fahrtrichtung::Auf => strecke.bestromt_auf,
+            Fahrtrichtung::Ab => strecke.bestromt_ab,
+        }
+    }
+
     pub fn anzahl(&self) -> usize {
         self.strecken.len()
     }
@@ -323,10 +405,7 @@ impl Fahrstrecken {
     /// wieder her, und das ist im Alltag taeglich der Fall.
     pub fn bus_gestoert(&mut self) {
         for strecke in &mut self.strecken {
-            strecke.abstand_von_oben = None;
-            strecke.ziel = None;
-            strecke.ununterbrochen = Duration::ZERO;
-            strecke.richtung = None;
+            strecke.vergessen();
         }
     }
 
@@ -368,23 +447,46 @@ impl Fahrstrecken {
 
 impl Strecke {
     /// Die Position in Promille, aus der gefahrenen Zeit gerechnet.
+    ///
+    /// `None`, solange der Bereich noch breit ist: ein Rollladen, der
+    /// irgendwo zwischen zwei Schranken steht, hat keine Position, den man
+    /// nennen duerfte. Erst wenn die beiden zusammenfallen, gibt es eine.
     fn promille(&self) -> Option<Promille> {
-        let abstand = self.abstand_von_oben?;
         let fahrzeit = self.fahrzeit?;
-        if fahrzeit.is_zero() {
+        if fahrzeit.is_zero() || self.frueheste != self.spaeteste {
             return None;
         }
-        let anteil = abstand.as_secs_f64() / fahrzeit.as_secs_f64();
+        let anteil = self.frueheste.as_secs_f64() / fahrzeit.as_secs_f64();
         Some((anteil * f64::from(UNTEN)).round().clamp(0.0, f64::from(UNTEN)) as Promille)
+    }
+
+    /// Verschiebt eine Schranke um die bestromte Spanne — und laesst sie an
+    /// der Endlage stehen.
+    ///
+    /// **Das Stauchen an den Endlagen ist die ganze Referenzierung.** Ueber
+    /// den Anschlag hinaus wird nicht gezaehlt: dort steht der Behang
+    /// wirklich still, gleich wie lange der Motor noch bestromt bleibt. Die
+    /// obere Schranke laeuft deshalb zuerst dagegen, die untere holt sie ein.
+    fn schranke_fortschreiben(
+        schranke: Duration,
+        richtung: Fahrtrichtung,
+        spanne: Duration,
+        fahrzeit: Duration,
+    ) -> Duration {
+        match richtung {
+            Fahrtrichtung::Auf => schranke.saturating_sub(spanne),
+            Fahrtrichtung::Ab => (schranke + spanne).min(fahrzeit),
+        }
     }
 
     /// Ein Takt. Gibt zurueck, ob das Ziel in diesem Takt erreicht wurde.
     fn schritt(&mut self, bestromt: Option<Fahrtrichtung>, spanne: Duration) -> bool {
         let Some(richtung) = bestromt else {
-            // Steht. Die Strecke seit dem letzten Anfahren zaehlt nicht
-            // weiter — sonst summierte sich eine Referenzfahrt aus mehreren
-            // kurzen Fahrten zusammen, zwischen denen der Behang stand.
-            self.ununterbrochen = Duration::ZERO;
+            // Steht. Die Schranken bleiben, wo sie sind — ein stehender
+            // Behang bewegt sich nicht, also engt der Stillstand nichts ein
+            // und wirft auch nichts weg. Wer zweimal sechs Sekunden abwaerts
+            // faehrt und dazwischen loslaesst, hat zwoelf Sekunden abwaerts
+            // gefahren.
             self.richtung = None;
             // Ein Ziel ohne Fahrt gibt es nicht: wer anhaelt, hat es
             // aufgegeben. **Ausser** die Fahrt ist noch gar nicht angelaufen —
@@ -396,12 +498,14 @@ impl Strecke {
             };
             return false;
         };
+        self.richtung = Some(richtung);
 
-        if self.richtung != Some(richtung) {
-            self.ununterbrochen = Duration::ZERO;
-            self.richtung = Some(richtung);
+        // **Vor** der Fahrzeit: gezaehlt wird auch ohne sie. Die Kalibrierung
+        // misst gerade den Antrieb, der noch keine hat.
+        match richtung {
+            Fahrtrichtung::Auf => self.bestromt_auf += spanne,
+            Fahrtrichtung::Ab => self.bestromt_ab += spanne,
         }
-        self.ununterbrochen += spanne;
 
         let Some(fahrzeit) = self.fahrzeit else {
             // Ohne Mass keine Schaetzung. Der Antrieb faehrt trotzdem — er
@@ -410,36 +514,13 @@ impl Strecke {
             return false;
         };
 
-        // **Selbstreferenzierung.** Wer lange genug in eine Richtung
-        // bestromt wurde, steht in der Endlage — gleich wo er vorher stand
-        // und gleich ob wir es wussten. Der Rohrmotor hat sich dort an seiner
-        // eigenen Endabschaltung gestoppt.
-        //
-        // Das ist die einzige Stelle, an der aus „unbekannt" wieder ein Wert
-        // wird.
-        let zuschlag = fahrzeit + fahrzeit * crate::fahrpaar::Fahrpaar::ENDLAGENZUSCHLAG / 100;
-        if self.ununterbrochen >= zuschlag {
-            self.abstand_von_oben = Some(match richtung {
-                Fahrtrichtung::Auf => Duration::ZERO,
-                Fahrtrichtung::Ab => fahrzeit,
-            });
-            return self.ziel_pruefen(spanne);
-        }
-
-        // Ohne bekannte Position gibt es nichts fortzuschreiben. Gefahren
-        // wird trotzdem — nur zaehlt allein die Referenzfahrt oben.
-        let Some(abstand) = self.abstand_von_oben else {
-            return false;
-        };
-
-        // In der Waehrung der Messung gerechnet: jeder Takt zaehlt exakt, und
-        // die Endlagen begrenzen. Ueber den Anschlag hinaus wird nicht
-        // gezaehlt — dort steht der Behang wirklich still, gleich wie lange
-        // der Motor noch bestromt bleibt.
-        self.abstand_von_oben = Some(match richtung {
-            Fahrtrichtung::Auf => abstand.saturating_sub(spanne),
-            Fahrtrichtung::Ab => (abstand + spanne).min(fahrzeit),
-        });
+        // Beide Schranken um dieselbe Spanne, beide gegen dieselben Anschlaege.
+        // Mehr ist die Schaetzung nicht — und die Selbstreferenzierung faellt
+        // dabei von selbst an: an der Endlage laeuft die spaetere Schranke auf
+        // den Anschlag, die fruehere holt sie ein, und sobald sie sich treffen,
+        // gibt es wieder eine Position.
+        self.frueheste = Self::schranke_fortschreiben(self.frueheste, richtung, spanne, fahrzeit);
+        self.spaeteste = Self::schranke_fortschreiben(self.spaeteste, richtung, spanne, fahrzeit);
 
         self.ziel_pruefen(spanne)
     }
@@ -578,6 +659,61 @@ mod tests {
         assert_eq!(strecken.position(0), Some(OBEN));
     }
 
+    /// **Eine Fahrzeit reicht** — ohne Zuschlag und ohne dass jemand die
+    /// Taste laenger halten muesste, als sich etwas bewegt.
+    ///
+    /// Der gemeldete Fehler: wer haltend bedient, laesst los, sobald der
+    /// Behang steht. Das ist nach einer Fahrzeit, nie nach Fahrzeit plus
+    /// Zuschlag. Verlangte die Referenzierung den Zuschlag, referenzierte
+    /// solch ein Bediener nie.
+    #[test]
+    fn eine_fahrzeit_ohne_zuschlag_referenziert_schon() {
+        let (mut strecken, start) = anlage(Some(FAHRZEIT));
+        fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), FAHRZEIT);
+        assert_eq!(strecken.position(0), Some(UNTEN));
+    }
+
+    /// Und sie darf in mehreren Druecken zusammenkommen: in der Pause
+    /// bewegt sich der Behang nicht, also bleibt gueltig, was er schon
+    /// gefahren ist.
+    #[test]
+    fn zwei_halbe_fahrten_mit_pause_referenzieren_zusammen() {
+        let (mut strecken, start) = anlage(Some(FAHRZEIT));
+
+        let (jetzt, _) = fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), FAHRZEIT / 2);
+        assert_eq!(strecken.position(0), None, "die halbe Strecke reicht nicht");
+
+        // Der Finger geht, der Antrieb steht — zwei Sekunden lang.
+        let (jetzt, _) = fahren(&mut strecken, jetzt, None, Duration::from_secs(2));
+        assert_eq!(strecken.position(0), None);
+
+        // Und noch einmal dieselbe halbe Strecke.
+        fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Ab), FAHRZEIT / 2);
+        assert_eq!(
+            strecken.position(0),
+            Some(UNTEN),
+            "das Loslassen zwischendurch hat die gefahrene Strecke verworfen"
+        );
+    }
+
+    /// Eine Gegenfahrt dagegen entwertet sie: der Behang steht danach wieder
+    /// irgendwo.
+    #[test]
+    fn eine_gegenfahrt_macht_die_position_wieder_unbekannt() {
+        let (mut strecken, start) = anlage(Some(FAHRZEIT));
+
+        let (jetzt, _) = fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), FAHRZEIT / 2);
+        let (jetzt, _) = fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Auf), FAHRZEIT / 4);
+        // Ein Viertel zurueck, dann die zweite Haelfte: zusammen drei Viertel
+        // ab dem hoechsten denkbaren Stand — noch nicht sicher unten.
+        fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Ab), FAHRZEIT / 2);
+        assert_eq!(
+            strecken.position(0),
+            None,
+            "die Gegenfahrt zaehlte nicht gegen die abwaerts gefahrene Strecke"
+        );
+    }
+
     /// Ab da wird gerechnet: eine halbe Fahrt ab einer bekannten Endlage
     /// landet in der Mitte.
     #[test]
@@ -625,6 +761,40 @@ mod tests {
             Some(vor_der_pause),
             "die Umschaltpause ist in die Position eingerechnet worden"
         );
+    }
+
+    /// **Die Grundlage der Kalibrierung:** bestromte Zeit wird auch dann
+    /// gezaehlt, wenn es noch gar keine Fahrzeit gibt — und der Zaehler
+    /// steigt nur.
+    ///
+    /// Genau dieser Antrieb wird gemessen: einer ohne Fahrzeit. Zaehlte der
+    /// Zaehler erst ab der ersten eingetragenen Fahrzeit, liesse sich die
+    /// erste nie messen.
+    #[test]
+    fn die_bestromte_zeit_wird_auch_ohne_fahrzeit_gezaehlt() {
+        let (mut strecken, start) = anlage(None);
+        assert_eq!(strecken.bestromt(0, Fahrtrichtung::Ab), Duration::ZERO);
+
+        let (jetzt, _) = fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), FAHRZEIT);
+        let nach_der_fahrt = strecken.bestromt(0, Fahrtrichtung::Ab);
+        assert!(
+            nach_der_fahrt.abs_diff(FAHRZEIT) <= TAKT,
+            "gezaehlt wurden {nach_der_fahrt:?} statt {FAHRZEIT:?}"
+        );
+        // Die Gegenrichtung hat einen eigenen Zaehler.
+        assert_eq!(strecken.bestromt(0, Fahrtrichtung::Auf), Duration::ZERO);
+
+        // Stillstand zaehlt nicht, und nichts faellt zurueck.
+        let (jetzt, _) = fahren(&mut strecken, jetzt, None, Duration::from_secs(5));
+        assert_eq!(strecken.bestromt(0, Fahrtrichtung::Ab), nach_der_fahrt);
+
+        // Auch eine Gegenfahrt setzt ihn nicht zurueck — er steigt nur.
+        let (jetzt, _) = fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Auf), FAHRZEIT);
+        assert_eq!(strecken.bestromt(0, Fahrtrichtung::Ab), nach_der_fahrt);
+
+        // Und eine zweite Abwaertsfahrt zaehlt oben drauf.
+        fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Ab), FAHRZEIT / 2);
+        assert!(strecken.bestromt(0, Fahrtrichtung::Ab) > nach_der_fahrt);
     }
 
     /// Ohne gemessene Fahrzeit gibt es keine Position — auch nach einer noch
