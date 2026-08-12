@@ -32,6 +32,7 @@ import {
   ZUSTAND,
 } from "./zustand.js";
 import { befehlskette } from "./halten.js";
+import { wechsel } from "./kalibrierung.js";
 import { umschalten } from "./thema.js";
 
 const T = 100000;
@@ -583,6 +584,26 @@ pruefen("Ein gescheiterter Befehl hält die Kette nicht auf", async () => {
  * Netz stauten sie sich sonst. Ein ausgelassener Takt kostet nichts, die
  * Totmannfrist ist länger.
  */
+/*
+ * Derselbe Wettlauf an der Fahrzeitmessung — und dort mit sichtbarer Folge.
+ *
+ * Beim gemeldeten Stillstand gehen zwei Befehle hinaus: der Halt der ersten
+ * Messfahrt und die Gegenfahrt der zweiten. Überholt der Halt die Gegenfahrt,
+ * läuft der Antrieb an und wird sofort wieder stromlos. Die bestromte Zeit
+ * wächst dann nicht, der Ablauf bricht nach der Anlaufgeduld ab und meldet
+ * „Es ist kein Strom geflossen" — an einer Anlage, an der nichts kaputt ist.
+ * Ohne Messung bleibt die Fahrdauer leer und der Schieber gesperrt.
+ */
+pruefen("Beim Richtungswechsel der Messung überholt die Gegenfahrt den Halt nicht", async () => {
+  const netz = langsamerAbsender();
+
+  // Der Halt braucht länger — genau der Fall aus dem Betrieb: er geht zuerst
+  // ab, muss sich aber erst eine zweite Verbindung suchen.
+  await wechsel((befehl) => netz.schicken(befehl, befehl === "halt" ? 40 : 0));
+
+  gleich(netz.angekommen.join(" → "), "halt → auf", "Reihenfolge");
+});
+
 pruefen("Die Kette sagt, ob noch etwas unterwegs ist", async () => {
   const netz = langsamerAbsender();
   const kette = befehlskette();

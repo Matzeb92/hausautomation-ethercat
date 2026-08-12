@@ -141,14 +141,44 @@ function aufraeumen(anhalten) {
 }
 
 function halten(geraet) {
-  api.geraetFahren(geraet.id, "halt").catch((fehler) => {
+  return api.geraetFahren(geraet.id, "halt").catch((fehler) => {
     melden(`${geraet.name}: ${fehler.message}`, "fehler");
   });
 }
 
+/**
+ * Der Richtungswechsel zwischen den beiden Messfahrten: erst der Halt, dann
+ * die Gegenfahrt — **nacheinander**.
+ *
+ * # Der Wettlauf, den das ausschliesst
+ *
+ * Ueber HTTP ist die Reihenfolge des Eintreffens nicht garantiert: zwei
+ * Anfragen koennen ueber zwei Verbindungen laufen und sich ueberholen. Genau
+ * hier faellt das an, weil der Browser fuer die zweite erst eine Verbindung
+ * aufmachen muss — der erste Wechsel einer Messung trifft es deshalb am
+ * haeufigsten.
+ *
+ * Ueberholt der Halt die Gegenfahrt, laeuft der Antrieb an und wird sofort
+ * wieder stromlos. Der Zaehler steht, der Ablauf bricht nach der Anlaufgeduld
+ * ab und meldet „Es ist kein Strom geflossen" an einer Anlage, an der nichts
+ * kaputt ist.
+ *
+ * Dieselbe Zusage wie in [`befehlskette`](./halten.js), nur ohne Kette: die
+ * API antwortet mit „angenommen", **nachdem** der Befehl in der Befehlsqueue
+ * liegt. Wer den naechsten erst danach abschickt, legt ihn zwangslaeufig
+ * dahinter.
+ *
+ * Ausgelagert, damit die Pruefseite die Reihenfolge des Eintreffens sehen
+ * kann. `senden` bekommt „halt" und „auf".
+ */
+export async function wechsel(senden) {
+  await senden("halt");
+  return senden("auf");
+}
+
 /** Die bestromte Zeit dieses Antriebs in der gefragten Richtung. */
 function zaehlerstand(richtung) {
-  const stand = antriebsstand(ablauf.geraet?.antrieb_nummer);
+  const stand = antriebsstand(ablauf.geraet?.antrieb);
   if (!stand) return null;
   const wert = richtung === "ab" ? stand.bestromt_ab_ms : stand.bestromt_auf_ms;
   return Number.isFinite(wert) ? wert : null;
@@ -258,7 +288,7 @@ function pruefen() {
 }
 
 function positionBekannt() {
-  const stand = antriebsstand(ablauf.geraet?.antrieb_nummer);
+  const stand = antriebsstand(ablauf.geraet?.antrieb);
   return typeof stand?.position_prozent === "number";
 }
 
@@ -299,16 +329,16 @@ function stillstandGemeldet() {
   // wirklichem Halt noch anfaellt, gehoert nicht in die Messung: der Behang
   // stand da schon.
   const gemessen = fahrt.zuwachs;
-  halten(geraet);
   aufraeumen(false);
 
   ablauf.gemessen[fahrt.richtung] = gemessen;
   if (fahrt.richtung === "ab") {
     // Weiter aufwaerts. Die Umschaltpause der Sicherheitsschicht liegt
     // dazwischen und wird nicht mitgezaehlt — der Zaehler steht in ihr still.
-    messfahrtStarten("auf");
+    wechsel((befehl) => (befehl === "halt" ? halten(geraet) : messfahrtStarten("auf")));
     return;
   }
+  halten(geraet);
   ablauf.schritt = "ergebnis";
   zeichnen();
 }

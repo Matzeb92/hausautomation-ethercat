@@ -1532,3 +1532,101 @@ async fn eine_unbekannte_verknuepfung_meldet_sich() {
     .await;
     assert_eq!(kode, StatusCode::NOT_FOUND);
 }
+
+/// **Der Schluessel, mit dem die Oberflaeche einen Antriebsstand findet, muss
+/// dem Geraet gehoeren — nicht seinem Platz in der Liste.**
+///
+/// Waere er die laufende Nummer des Fahrpaares — und die Reihenfolge der
+/// Fahrpaare ist die der Geraeteliste —, dann rutschte alles eine Stelle
+/// weiter, sobald ein Antrieb dazukommt, der davor einsortiert. Jede Seite,
+/// die den alten Wert noch in der Hand haelt, laese von da an den Stand eines
+/// **anderen** Antriebs.
+///
+/// Im Panelbetrieb ist das der Regelfall und nicht der Ausnahmefall: die
+/// Bedienseite steht im Kiosk dauerhaft offen, Konfigurationsaenderungen kommen
+/// nicht ueber den WebSocket, und niemand laedt sie neu. Der Fahrzeitmessung
+/// faellt es zuerst auf: sie faehrt das richtige Geraet und liest den Zaehler
+/// des falschen — der Ausgang ist an, der abgelesene Zaehler steht bei null,
+/// und die Oberflaeche meldet „Es ist kein Strom geflossen" an einer Anlage,
+/// an der nichts kaputt ist.
+#[tokio::test]
+async fn der_antriebsschluessel_ueberlebt_einen_zweiten_antrieb() {
+    let aufbau = gemeinsam::aufbauen_mit(gemeinsam::bestueckung_mit_zwei_antrieben());
+    let router = aufbau.router();
+
+    for (kanal, name) in [
+        (AUSGANG, "sued.auf"),
+        (ANDERER_AUSGANG, "sued.ab"),
+        ("mock.p2.k3", "nord.auf"),
+        ("mock.p2.k4", "nord.ab"),
+    ] {
+        anfragen(
+            &router,
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+
+    // Das Suedfenster bekommt einen Raum. Der Nordantrieb spaeter keinen — und
+    // sortiert damit vor ihm, wie jedes Geraet ohne Raum.
+    let (_, raum) = anfragen(
+        &router,
+        "POST",
+        "/api/raeume",
+        Some(json!({ "name": "Wohnen" })),
+    )
+    .await;
+    let (kode, _) = anfragen(
+        &router,
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "raum": raum["id"],
+            "datenpunkte": { "auf": "sued.auf", "ab": "sued.ab" },
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+
+    // Die Bedienseite laedt die Geraete und merkt sich, wo der Stand des
+    // Suedfensters steht.
+    let gemerkt = antriebsschluessel(&router, "Südfenster").await;
+
+    // Irgendwo wird konfiguriert — an einem anderen Panel, am Laptop, spaeter
+    // am selben Geraet. Die offene Bedienseite erfaehrt davon nichts.
+    let (kode, _) = anfragen(
+        &router,
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Nordfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "nord.auf", "ab": "nord.ab" },
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+
+    assert_eq!(
+        antriebsschluessel(&router, "Südfenster").await,
+        gemerkt,
+        "der gemerkte Schlüssel zeigt jetzt auf einen anderen Antrieb"
+    );
+}
+
+/// Der Schluessel, unter dem die Oberflaeche den Antriebsstand dieses Geraets
+/// sucht.
+async fn antriebsschluessel(router: &Router, name: &str) -> Value {
+    let (_, inhalt) = anfragen(router, "GET", "/api/geraete", None).await;
+    inhalt["geraete"]
+        .as_array()
+        .expect("Geräteliste")
+        .iter()
+        .find(|geraet| geraet["name"] == name)
+        .expect("Gerät vorhanden")["antrieb"]
+        .clone()
+}

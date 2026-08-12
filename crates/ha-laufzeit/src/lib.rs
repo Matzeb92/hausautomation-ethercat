@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 use ha_kern::befehl::{Absender, Befehl, Empfaenger, Fahrt, Fahrtrichtung, Hoechstdauer};
 use ha_kern::datenpunkt::DatenpunktId;
-use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::fahrstrecke::{Fahrstrecken, Promille};
+use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::verteilung::{Antriebsstand, Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::{Standposteingang, Zuordnung};
@@ -111,6 +111,13 @@ pub struct Zyklus {
     /// 5 ms, und die Laufzeitbegrenzung beendet Fahrten, ohne dass es jemand
     /// erfaehrt. Wer nur jeden vierten Takt sieht, zaehlt falsch.
     fahrstrecken: Fahrstrecken,
+    /// Wie die Antriebe heissen, in der Reihenfolge der Fahrpaare.
+    ///
+    /// Reist mit den Staenden zur Bedien-Welt, damit dort niemand einen Antrieb
+    /// ueber seinen Listenplatz wiederfinden muss — siehe
+    /// `ha_kern::verteilung::Zustandsschnappschuss`. Neu gebaut nur bei einer
+    /// Umkonfiguration.
+    antriebsnamen: Arc<Vec<DatenpunktId>>,
     /// Der Puffer, mit dem die Antriebsstaende zur Bedien-Welt gehen.
     ///
     /// Ein Feld und keine Ortsvariable: er wird in jedem Takt neu befuellt,
@@ -165,6 +172,7 @@ impl Zyklus {
         // hier also folgenlos und trotzdem derselbe Weg.
         let fahrpaare = ausstattung.fahrpaare;
         let fahrstrecken = Fahrstrecken::neu(&fahrpaare);
+        let antriebsnamen = antriebsnamen_bauen(&fahrpaare);
         sicherheit.fahrpaare_gewechselt(fahrpaare.clone(), Instant::now());
 
         Self {
@@ -177,6 +185,7 @@ impl Zyklus {
             verknuepfungen: ausstattung.verknuepfungen,
             fahrpaare,
             fahrstrecken,
+            antriebsnamen,
             antriebsstaende: Vec::new(),
             konfigurationspost: ausstattung.konfigurationspost,
             veroeffentlicher: ausstattung.veroeffentlicher,
@@ -261,6 +270,11 @@ impl Zyklus {
             // Rollladens verlieren. Eine geaenderte Fahrzeit verwirft sie
             // trotzdem — sie waere aus der alten Rechnung.
             self.fahrstrecken.gewechselt(&neuer.fahrpaare);
+            // Die Namen reisen mit den Staenden zur Bedien-Welt und gelten
+            // ab demselben Takt wie die neuen Paare. Gebaut wird hier, weil
+            // eine Umkonfiguration ohnehin der teure Augenblick ist — im
+            // Takt kostet das Weiterreichen danach nur einen Zaehler.
+            self.antriebsnamen = antriebsnamen_bauen(&neuer.fahrpaare);
             self.fahrpaare = neuer.fahrpaare;
             self.zuordnung = neuer.zuordnung;
             // Das Gedaechtnis der Verknuepfungen faengt damit leer an: der
@@ -303,8 +317,11 @@ impl Zyklus {
             // nicht ueber einen weiterhin scheiternden Takt. Der Takt selbst
             // laeuft vollstaendig weiter — Befehle oben, Zaehler hier.
             self.antriebsstaende_sammeln();
-        self.veroeffentlicher
-            .veroeffentlichen(&mut self.abbild, &self.antriebsstaende);
+            self.veroeffentlicher.veroeffentlichen(
+                &mut self.abbild,
+                &self.antriebsstaende,
+                &self.antriebsnamen,
+            );
             self.zaehler.takt_gezaehlt();
             return Ok(());
         }
@@ -373,8 +390,11 @@ impl Zyklus {
         }
 
         self.antriebsstaende_sammeln();
-        self.veroeffentlicher
-            .veroeffentlichen(&mut self.abbild, &self.antriebsstaende);
+        self.veroeffentlicher.veroeffentlichen(
+            &mut self.abbild,
+            &self.antriebsstaende,
+            &self.antriebsnamen,
+        );
         self.zaehler.takt_gezaehlt();
         Ok(())
     }
@@ -684,10 +704,14 @@ impl Zyklus {
         }
 
         self.aufsicht.stoerung_erklaert(grund);
-        self.sicherheit.bus_gestoert(&mut self.abbild, Instant::now());
+        self.sicherheit
+            .bus_gestoert(&mut self.abbild, Instant::now());
         self.antriebsstaende_sammeln();
-        self.veroeffentlicher
-            .veroeffentlichen(&mut self.abbild, &self.antriebsstaende);
+        self.veroeffentlicher.veroeffentlichen(
+            &mut self.abbild,
+            &self.antriebsstaende,
+            &self.antriebsnamen,
+        );
         thread::sleep(ABSCHIEDSFRIST);
         fehler
     }
@@ -1803,4 +1827,13 @@ mod tests {
             );
         }
     }
+}
+
+/// Die Namen der Antriebe, in der Reihenfolge der Fahrpaare.
+///
+/// Benannt wird ein Paar ueber seinen **Auf**-Datenpunkt — dieselbe Festlegung
+/// wie beim Fahrbefehl, damit die Bedien-Welt nicht raten muss, welcher der
+/// beiden gemeint ist.
+fn antriebsnamen_bauen(paare: &Fahrpaare) -> Arc<Vec<DatenpunktId>> {
+    Arc::new(paare.alle().map(|paar| paar.auf.clone()).collect())
 }

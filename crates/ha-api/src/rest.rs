@@ -559,16 +559,25 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
             // Der Antriebsstand haengt am Fahrpaar, nicht am Datenpunkt: die
             // Position gehoert dem Geraet als Ganzem. Benannt wird das Paar
             // ueber den Auf-Ausgang, dieselbe Festlegung wie beim Fahrbefehl.
-            // Die Nummer des Fahrpaares geht **mit hinaus**: der WebSocket
-            // schickt die Positionen als Liste in genau dieser Reihenfolge,
-            // und die Oberflaeche muss sie ihren Geraeten zuordnen koennen.
-            // Sie nach jedem Takt je Geraet nachzuschlagen hiesse, die
-            // Datenbank im Abholtakt zu befragen.
-            let nummer = zeile
+            // Dieser Name geht **mit hinaus**: der WebSocket schickt die
+            // Staende samt Namen, und die Oberflaeche findet ihren darueber
+            // wieder, ohne je Takt die Datenbank zu befragen.
+            //
+            // **Ein Name und keine Nummer.** Die laufende Nummer des
+            // Fahrpaares waere billiger zu vergleichen und trotzdem falsch:
+            // sie ist ein Platz in der Geraeteliste und verschiebt sich,
+            // sobald ein Antrieb dazukommt, der davor einsortiert. Eine
+            // Bedienseite steht im Kiosk tagelang offen und erfaehrt von einer
+            // Umkonfiguration nichts — sie laese von da an den Stand eines
+            // anderen Antriebs, ohne dass es ihr jemand ansieht.
+            let antriebsname = zeile
                 .rollen
                 .get(Rolle::Auf.als_text())
-                .and_then(|name| welt.fahrpaare().nummer(&DatenpunktId::neu(name.as_str())));
-            let antrieb = nummer.and_then(|nummer| stand.antrieb(nummer));
+                .map(|name| DatenpunktId::neu(name.as_str()))
+                .filter(|id| welt.fahrpaare().gebunden(id));
+            let antrieb = antriebsname
+                .as_ref()
+                .and_then(|id| stand.antrieb_von(id));
 
             let verfuegbar = zeile.rollen.values().all(|name| {
                 zuordnung
@@ -596,7 +605,7 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // **Schaetzung aus Fahrzeit, keine Messung** — es gibt keinen
                 // Geber am Rollladen. `null` heisst unbekannt und ist nicht
                 // null Prozent.
-                "antrieb_nummer": nummer,
+                "antrieb": antriebsname.as_ref().map(|id| id.text()),
                 "position_prozent": antrieb.map(|stand| prozent(stand.position)).unwrap_or(Value::Null),
                 "fahrziel_prozent": antrieb.map(|stand| prozent(stand.ziel)).unwrap_or(Value::Null),
                 // Die gemessene Fahrzeit, oder `null`. Ohne sie gibt es keine
@@ -1002,8 +1011,7 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
         // ja auf einen Fahrausgang wirken. Der `match` steht trotzdem
         // ausgeschrieben da: ein neuer Befehlstyp muss hier dieselbe
         // Entscheidung treffen wie in `ha-sicherheit`.
-        ha_kern::befehl::Befehl::Fahren { .. }
-        | ha_kern::befehl::Befehl::FahrenNach { .. } => {}
+        ha_kern::befehl::Befehl::Fahren { .. } | ha_kern::befehl::Befehl::FahrenNach { .. } => {}
     }
 
     welt.befehle

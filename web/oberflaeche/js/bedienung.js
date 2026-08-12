@@ -313,7 +313,7 @@ export function zeichnen() {
 
     let beschriftung = `${teile.geraet.name}: ${text}`;
     if (teile.antrieb) {
-      const stand = antriebsstand(teile.geraet.antrieb_nummer);
+      const stand = antriebsstand(teile.geraet.antrieb);
       const prozent = stand ? stand.position_prozent : null;
       teile.position.textContent = positionstext(prozent);
       // Unbekannt ist ein Strich — und die Kachel schraffiert schon ueber
@@ -499,7 +499,7 @@ function detailBauen() {
 /** Der Antriebsstand des gerade offenen Geraets. */
 function detailStand() {
   if (!detail.geraet) return null;
-  return antriebsstand(detail.geraet.antrieb_nummer);
+  return antriebsstand(detail.geraet.antrieb);
 }
 
 function detailZeichnen() {

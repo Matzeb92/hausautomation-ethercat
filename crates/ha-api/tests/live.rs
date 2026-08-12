@@ -155,12 +155,15 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
 
     // Ein Antrieb ohne Fahrzeit — also ohne Position —, der gerade acht
     // Sekunden abwaerts bestromt wurde. Genau die Lage waehrend einer Messung.
-    aufbau.antriebe_melden(&[ha_kern::verteilung::Antriebsstand {
-        position: None,
-        ziel: None,
-        bestromt_auf: Duration::ZERO,
-        bestromt_ab: Duration::from_millis(8_000),
-    }]);
+    aufbau.antriebe_melden(
+        &[ha_kern::verteilung::Antriebsstand {
+            position: None,
+            ziel: None,
+            bestromt_auf: Duration::ZERO,
+            bestromt_ab: Duration::from_millis(8_000),
+        }],
+        &["rollladen.sued.auf"],
+    );
 
     let nachricht = naechste_nachricht(&mut verbindung).await;
     let antrieb = &nachricht["antriebe"][0];
@@ -173,4 +176,7 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
     // Und sie steht **neben** der Position, nicht an ihrer Stelle: gemessen
     // wird gerade der Antrieb, der noch keine hat.
     assert_eq!(antrieb["position_prozent"], Value::Null);
+    // Und er traegt seinen Namen: darueber findet die Oberflaeche ihn wieder,
+    // nicht ueber den Platz in der Liste.
+    assert_eq!(antrieb["antrieb"], json!("rollladen.sued.auf"));
 }

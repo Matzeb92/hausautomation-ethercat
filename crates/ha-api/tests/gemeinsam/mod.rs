@@ -80,18 +80,48 @@ impl Aufbau {
     pub fn melden(&mut self, id: &str, wert: bool) {
         self.abbild
             .schreiben(&mut self.recht, &DatenpunktId::neu(id), Wert::Digital(wert));
-        self.veroeffentlicher.veroeffentlichen(&mut self.abbild, &[]);
+        self.veroeffentlicher
+            .veroeffentlichen(&mut self.abbild, &[], &ohne_antriebe());
     }
 
     /// Legt Antriebsstaende hin, wie der Zyklus sie nach einem Takt sammelt.
-    pub fn antriebe_melden(&mut self, antriebe: &[ha_kern::verteilung::Antriebsstand]) {
+    ///
+    /// `namen` benennt sie in derselben Reihenfolge — der Auf-Datenpunkt je
+    /// Fahrpaar. Darueber findet die Oberflaeche ihren Stand wieder.
+    pub fn antriebe_melden(
+        &mut self,
+        antriebe: &[ha_kern::verteilung::Antriebsstand],
+        namen: &[&str],
+    ) {
+        let namen = Arc::new(namen.iter().map(|name| DatenpunktId::neu(*name)).collect());
         self.veroeffentlicher
-            .veroeffentlichen(&mut self.abbild, antriebe);
+            .veroeffentlichen(&mut self.abbild, antriebe, &namen);
     }
 }
 
+/// Immer derselbe leere Namensatz — ein neuer `Arc` sae eine Aenderung, wo
+/// keine ist.
+fn ohne_antriebe() -> Arc<Vec<DatenpunktId>> {
+    static LEER: std::sync::OnceLock<Arc<Vec<DatenpunktId>>> = std::sync::OnceLock::new();
+    Arc::clone(LEER.get_or_init(|| Arc::new(Vec::new())))
+}
+
+/// Wie [`bestueckung`], mit zwei weiteren Ausgaengen.
+///
+/// Fuer Tests, die **zwei** Antriebe brauchen: woran ein Antriebsstand haengt,
+/// sieht man erst, wenn es einen zweiten gibt, der sich davor schiebt.
+pub fn bestueckung_mit_zwei_antrieben() -> Vec<Kanalfund> {
+    let mut funde = bestueckung();
+    funde.push(fund(2, 3, "EL2008", Leserichtung::Ausgang));
+    funde.push(fund(2, 4, "EL2008", Leserichtung::Ausgang));
+    funde
+}
+
 pub fn aufbauen() -> Aufbau {
-    let funde = bestueckung();
+    aufbauen_mit(bestueckung())
+}
+
+pub fn aufbauen_mit(funde: Vec<Kanalfund>) -> Aufbau {
     let mut konfiguration =
         Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
             .expect("Datenbank im Speicher");

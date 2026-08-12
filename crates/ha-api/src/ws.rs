@@ -200,8 +200,15 @@ fn antriebe_als_json(stand: &Zustandsschnappschuss) -> Value {
         stand
             .antriebe()
             .iter()
-            .map(|antrieb| {
+            .zip(stand.antriebsnamen())
+            .map(|(antrieb, name)| {
                 json!({
+                    // **Der Schluessel, unter dem die Oberflaeche diesen Stand
+                    // wiederfindet** — und ausdruecklich nicht der Listenplatz.
+                    // Der verschiebt sich, sobald ein Antrieb dazukommt, der
+                    // davor einsortiert; eine offene Bedienseite laese danach
+                    // stumm den Stand eines anderen Antriebs.
+                    "antrieb": name.text(),
                     "position_prozent": crate::rest::prozent(antrieb.position),
                     "fahrziel_prozent": crate::rest::prozent(antrieb.ziel),
                     // Rohe bestromte Zeit, aus der die Kalibrierung eine

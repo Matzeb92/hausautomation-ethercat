@@ -92,14 +92,23 @@ export function wert(name) {
 }
 
 /**
- * Der Stand eines Antriebs ueber die Nummer seines Fahrpaares.
+ * Der Stand eines Antriebs, ueber den Schluessel am Geraet (`antrieb`).
  *
- * Die Nummer steht am Geraet (`antrieb_nummer`) und bleibt, bis jemand die
- * Konfiguration aendert — dann laedt die Seite die Geraete ohnehin neu.
+ * # Warum ein Name und keine Nummer
+ *
+ * Der Schluessel ist der Auf-Datenpunkt des Antriebs. Er gehoert dem Geraet
+ * und ueberlebt jede Umkonfiguration, die ihn nicht selbst aendert.
+ *
+ * Der Listenplatz taete das nicht: er verschiebt sich, sobald ein Antrieb
+ * dazukommt, der davor einsortiert. **Und diese Seite erfaehrt davon nichts** —
+ * Konfigurationsaenderungen kommen nicht ueber den WebSocket, und im Kiosk
+ * steht sie tagelang offen. Sie laese dann den Stand eines anderen Antriebs,
+ * ohne dass es ihr jemand ansieht: der Ausgang ist an, der abgelesene Zaehler
+ * steht still.
  */
-export function antriebsstand(nummer) {
-  if (typeof nummer !== "number") return null;
-  return antriebe[nummer] || null;
+export function antriebsstand(schluessel) {
+  if (typeof schluessel !== "string") return null;
+  return antriebe.find((stand) => stand.antrieb === schluessel) || null;
 }
 
 export function verbunden() {
