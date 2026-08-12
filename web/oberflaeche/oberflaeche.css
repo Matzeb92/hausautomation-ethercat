@@ -1100,3 +1100,150 @@ dialog h2 {
   content: "⚠ ";
   color: var(--stoerung);
 }
+
+/* ----- Gliederung der Konfiguration ---------------------------------------- */
+
+/*
+ * Zwei Spalten: die Leiste steht, der Abschnitt wechselt. Sie bleibt beim
+ * Rollen stehen — wer unten in einer langen Geraeteliste ist, soll den Weg
+ * zurueck nicht suchen muessen.
+ */
+.konfigurationsflaeche {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  gap: var(--abstand-gross);
+  align-items: start;
+}
+
+.gliederung {
+  position: sticky;
+  top: var(--abstand);
+  padding: var(--abstand);
+  background: var(--flaeche);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+}
+
+.gliederungsliste,
+.gliederungspositionen {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.gliederungszeile {
+  display: flex;
+  align-items: stretch;
+  gap: var(--abstand-klein);
+}
+
+.gliederungseintrag {
+  flex: 1;
+  min-height: var(--treffer);
+  padding: var(--abstand-klein) var(--abstand);
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: var(--rand) solid transparent;
+  border-radius: var(--rundung);
+  cursor: pointer;
+}
+
+/*
+ * Der gewaehlte Eintrag ist kraeftig markiert und nicht nur zart getoent: am
+ * Panel steht man schraeg davor, oft bei Tageslicht.
+ */
+.gliederungseintrag[aria-current="true"] {
+  background: var(--aus-grund);
+  border-left: 4px solid var(--text);
+  font-weight: 600;
+}
+
+.gliederungsfalte {
+  min-width: var(--treffer);
+  min-height: var(--treffer);
+  font: inherit;
+  color: var(--text-leise);
+  background: transparent;
+  border: var(--rand) solid transparent;
+  border-radius: var(--rundung);
+  cursor: pointer;
+}
+
+.gliederungspositionen {
+  margin-top: var(--abstand-klein);
+  padding-left: var(--abstand);
+}
+
+.gliederungsposition {
+  display: block;
+  width: 100%;
+  min-height: var(--treffer);
+  padding: var(--abstand-klein) var(--abstand);
+  text-align: left;
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+  background: transparent;
+  border: var(--rand) solid transparent;
+  border-radius: var(--rundung);
+  cursor: pointer;
+}
+
+/* Der gewaehlte Abschnitt steht allein — kein Abstand nach unten ins Leere. */
+.abschnitte > .block {
+  margin-bottom: 0;
+}
+
+/*
+ * Im Hochformat faltet sich die Leiste zu einer schmalen Zeile ueber dem
+ * Abschnitt. Sie verschwindet nicht: eine Gliederung hinter einem Menueknopf
+ * ist am Panel ein Griff mehr fuer jeden Wechsel.
+ */
+@media (orientation: portrait), (max-width: 55rem) {
+  .konfigurationsflaeche {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gliederung {
+    position: static;
+    padding: var(--abstand-klein);
+  }
+
+  .gliederungsliste {
+    display: flex;
+    gap: var(--abstand-klein);
+    overflow-x: auto;
+    /* Damit die gewaehlte Kachel beim Wischen einrastet statt halb zu stehen. */
+    scroll-snap-type: x proximity;
+  }
+
+  .gliederungsliste > li {
+    scroll-snap-align: start;
+  }
+
+  .gliederungseintrag {
+    white-space: nowrap;
+  }
+
+  /*
+   * Aufgeklappt legen sich die Positionen unter die Zeile und nicht in sie
+   * hinein — nebeneinander waeren sie in einer Reihe mit zwanzig Klemmen
+   * nicht mehr zu treffen.
+   */
+  .gliederungszweig {
+    position: relative;
+  }
+
+  .gliederungspositionen {
+    position: absolute;
+    z-index: 1;
+    min-width: 14rem;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: var(--abstand-klein);
+    background: var(--flaeche);
+    border: 1px solid var(--flaeche-rand);
+    border-radius: var(--rundung);
+  }
+}

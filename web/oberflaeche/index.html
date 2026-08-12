@@ -105,119 +105,171 @@
         <button id="knopf-scan" class="taste taste-eingriff" type="button">Bus neu scannen</button>
       </section>
 
-      <section class="block">
-        <h2>Klemmen und Kanäle</h2>
-        <p class="leise">
-          Zum Einmessen lässt sich jeder Ausgang hier einzeln schalten — auch
-          bevor er einen Namen hat. Erst sehen, welche Lampe angeht, dann
-          benennen.
-        </p>
-        <div id="klemmen"></div>
-      </section>
+      <!-- Die Gliederung zeigt einen Abschnitt zur Zeit. Der Buszustand steht
+           bewusst darüber und nicht darin: eine Störung, die man erst nach
+           einem Klick sähe, wäre am Panel keine Meldung mehr. -->
+      <div class="konfigurationsflaeche">
 
-      <section class="block">
-        <h2>Räume</h2>
-        <form id="raum-anlegen" class="zeilenformular">
-          <label class="feld">
-            <span>Neuer Raum</span>
-            <input name="name" type="text" required autocomplete="off" placeholder="Wohnzimmer">
-          </label>
-          <button class="taste" type="submit">Anlegen</button>
-        </form>
-        <ol id="raeume-liste" class="liste"></ol>
-      </section>
+        <nav id="gliederung" class="gliederung" aria-label="Bereiche der Konfiguration">
+          <ul class="gliederungsliste">
+            <li class="gliederungszweig">
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="klemmen">
+                  Klemmen und Kanäle
+                </button>
+                <!-- Vorgabe zu: die Positionen sind ein Sprungziel für den,
+                     der eine bestimmte Klemme sucht, kein Dauerinhalt. -->
+                <button id="knopf-klemmenfalte" class="gliederungsfalte" type="button"
+                        aria-expanded="false" aria-controls="gliederung-klemmen"
+                        aria-label="Positionen zeigen">▸</button>
+              </div>
+              <ul id="gliederung-klemmen" class="gliederungspositionen" hidden></ul>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="raeume">Räume</button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="geraete">
+                  Lichter, Schalter, Geräte
+                </button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="verknuepfungen">
+                  Verknüpfungen
+                </button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="sicherung">Sicherung</button>
+              </div>
+            </li>
+          </ul>
+        </nav>
 
-      <section class="block">
-        <h2>Geräte</h2>
-        <form id="geraet-anlegen" class="zeilenformular">
-          <label class="feld">
-            <span>Name</span>
-            <input name="name" type="text" required autocomplete="off" placeholder="Deckenlicht">
-          </label>
-          <label class="feld">
-            <span>Art</span>
-            <select name="art">
-              <option value="licht">Licht</option>
-              <option value="sensor">Sensor</option>
-              <option value="rollladen">Rollladen</option>
-            </select>
-          </label>
-          <label class="feld">
-            <span>Raum</span>
-            <select name="raum">
-              <option value="">ohne Raum</option>
-            </select>
-          </label>
-          <!-- Je Rolle der gewaehlten Art ein Feld. Ein Licht hat eines, ein
-               Antrieb zwei; gebaut wird das in konfiguration.js. -->
-          <div id="geraet-datenpunkte" class="feldgruppe"></div>
-          <!-- Zwei Zeiten, und sie bedeuten Verschiedenes. Die Laufzeit ist
-               eine Grenze gegen den hängenden Fahrbefehl und gehört über die
-               echte Fahrzeit. Die Fahrzeit ist eine Messung und Grundlage der
-               Positionsschätzung; ohne sie bleibt die Position unbekannt. -->
-          <label class="feld" id="geraet-laufzeit-feld" hidden>
-            <span>Laufzeit (s)</span>
-            <input name="laufzeit" type="number" min="1" step="1" value="120"
-                   inputmode="numeric" autocomplete="off">
-          </label>
-          <label class="feld" id="geraet-fahrzeit-feld" hidden>
-            <span>Fahrzeit (s)</span>
-            <input name="fahrzeit" type="number" min="1" step="1"
-                   placeholder="nicht gemessen"
-                   inputmode="numeric" autocomplete="off">
-            <span class="leise">
-              Gemessen von Endlage zu Endlage. Ohne sie bleibt die Position
-              unbekannt.
-            </span>
-          </label>
-          <button class="taste" type="submit">Anlegen</button>
-        </form>
-        <ol id="geraete-liste" class="liste"></ol>
-      </section>
+        <div class="abschnitte">
 
-      <section class="block">
-        <h2>Verknüpfungen</h2>
-        <p class="leise">
-          Ein Eingang schaltet einen Ausgang — der Lichtschalter an der Wand,
-          ohne Umweg über dieses Panel. Verknüpfungen werden im Buszyklus
-          ausgewertet und gelten auch dann, wenn die Bedienoberfläche gerade
-          nicht erreichbar ist. Verknüpfbar ist nur, was einen Namen hat.
-        </p>
-        <form id="verknuepfung-anlegen" class="zeilenformular">
-          <label class="feld">
-            <span>Eingang</span>
-            <select name="eingang" required></select>
-          </label>
-          <label class="feld">
-            <span>schaltet</span>
-            <select name="ausgang" required></select>
-          </label>
-          <label class="feld">
-            <span>Art</span>
-            <select name="art">
-              <option value="taster">Taster — schaltet beim Drücken um</option>
-              <option value="schalter">Schalter — schaltet bei jeder Änderung um</option>
-            </select>
-          </label>
-          <button class="taste" type="submit">Anlegen</button>
-        </form>
-        <ol id="verknuepfungen-liste" class="liste"></ol>
-      </section>
+          <section class="block" id="abschnitt-klemmen">
+            <h2>Klemmen und Kanäle</h2>
+            <p class="leise">
+              Zum Einmessen lässt sich jeder Ausgang hier einzeln schalten — auch
+              bevor er einen Namen hat. Erst sehen, welche Lampe angeht, dann
+              benennen.
+            </p>
+            <div id="klemmen"></div>
+          </section>
 
-      <section class="block">
-        <h2>Sicherung</h2>
-        <p class="leise">
-          Die Sicherung enthält Räume, Geräte, Verknüpfungen und die Benennung
-          der Kanäle als eine Datei.
-        </p>
-        <div class="tastenreihe">
-          <button id="knopf-sicherung-holen" class="taste" type="button">Konfiguration sichern</button>
-          <button id="knopf-sicherung-einspielen" class="taste taste-eingriff" type="button">
-            Sicherung einspielen
-          </button>
-          <input id="sicherung-datei" type="file" accept="application/json,.json" hidden>
+          <section class="block" id="abschnitt-raeume">
+            <h2>Räume</h2>
+            <form id="raum-anlegen" class="zeilenformular">
+              <label class="feld">
+                <span>Neuer Raum</span>
+                <input name="name" type="text" required autocomplete="off" placeholder="Wohnzimmer">
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="raeume-liste" class="liste"></ol>
+          </section>
+
+          <section class="block" id="abschnitt-geraete">
+            <h2>Lichter, Schalter, Geräte</h2>
+            <form id="geraet-anlegen" class="zeilenformular">
+              <label class="feld">
+                <span>Name</span>
+                <input name="name" type="text" required autocomplete="off" placeholder="Deckenlicht">
+              </label>
+              <label class="feld">
+                <span>Art</span>
+                <select name="art">
+                  <option value="licht">Licht</option>
+                  <option value="sensor">Sensor</option>
+                  <option value="rollladen">Rollladen</option>
+                </select>
+              </label>
+              <label class="feld">
+                <span>Raum</span>
+                <select name="raum">
+                  <option value="">ohne Raum</option>
+                </select>
+              </label>
+              <!-- Je Rolle der gewaehlten Art ein Feld. Ein Licht hat eines, ein
+                   Antrieb zwei; gebaut wird das in konfiguration.js. -->
+              <div id="geraet-datenpunkte" class="feldgruppe"></div>
+              <!-- Zwei Zeiten, und sie bedeuten Verschiedenes. Die Laufzeit ist
+                   eine Grenze gegen den hängenden Fahrbefehl und gehört über die
+                   echte Fahrzeit. Die Fahrzeit ist eine Messung und Grundlage der
+                   Positionsschätzung; ohne sie bleibt die Position unbekannt. -->
+              <label class="feld" id="geraet-laufzeit-feld" hidden>
+                <span>Laufzeit (s)</span>
+                <input name="laufzeit" type="number" min="1" step="1" value="120"
+                       inputmode="numeric" autocomplete="off">
+              </label>
+              <label class="feld" id="geraet-fahrzeit-feld" hidden>
+                <span>Fahrzeit (s)</span>
+                <input name="fahrzeit" type="number" min="1" step="1"
+                       placeholder="nicht gemessen"
+                       inputmode="numeric" autocomplete="off">
+                <span class="leise">
+                  Gemessen von Endlage zu Endlage. Ohne sie bleibt die Position
+                  unbekannt.
+                </span>
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="geraete-liste" class="liste"></ol>
+          </section>
+
+          <section class="block" id="abschnitt-verknuepfungen">
+            <h2>Verknüpfungen</h2>
+            <p class="leise">
+              Ein Eingang schaltet einen Ausgang — der Lichtschalter an der Wand,
+              ohne Umweg über dieses Panel. Verknüpfungen werden im Buszyklus
+              ausgewertet und gelten auch dann, wenn die Bedienoberfläche gerade
+              nicht erreichbar ist. Verknüpfbar ist nur, was einen Namen hat.
+            </p>
+            <form id="verknuepfung-anlegen" class="zeilenformular">
+              <label class="feld">
+                <span>Eingang</span>
+                <select name="eingang" required></select>
+              </label>
+              <label class="feld">
+                <span>schaltet</span>
+                <select name="ausgang" required></select>
+              </label>
+              <label class="feld">
+                <span>Art</span>
+                <select name="art">
+                  <option value="taster">Taster — schaltet beim Drücken um</option>
+                  <option value="schalter">Schalter — schaltet bei jeder Änderung um</option>
+                </select>
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="verknuepfungen-liste" class="liste"></ol>
+          </section>
+
+          <section class="block" id="abschnitt-sicherung">
+            <h2>Sicherung</h2>
+            <p class="leise">
+              Die Sicherung enthält Räume, Geräte, Verknüpfungen und die Benennung
+              der Kanäle als eine Datei.
+            </p>
+            <div class="tastenreihe">
+              <button id="knopf-sicherung-holen" class="taste" type="button">Konfiguration sichern</button>
+              <button id="knopf-sicherung-einspielen" class="taste taste-eingriff" type="button">
+                Sicherung einspielen
+              </button>
+              <input id="sicherung-datei" type="file" accept="application/json,.json" hidden>
+            </div>
+          </section>
+
         </div>
-      </section>
+      </div>
 
     </section>
   </main>

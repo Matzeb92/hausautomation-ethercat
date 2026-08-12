@@ -164,6 +164,7 @@ async function klemmenLaden() {
   kanalzeilen.clear();
 
   if (antwort.klemmen.length === 0) {
+    gliederungPositionenZeichnen([]);
     const leer = document.createElement("p");
     leer.className = "leise";
     leer.textContent = "Noch keine Klemmen bekannt. Bus scannen.";
@@ -174,12 +175,15 @@ async function klemmenLaden() {
   for (const klemme of antwort.klemmen) {
     behaelter.append(klemmenblock(klemme));
   }
+  gliederungPositionenZeichnen(antwort.klemmen);
   zeichnen();
 }
 
 function klemmenblock(klemme) {
   const block = document.createElement("div");
   block.className = "klemme";
+  // Sprungziel fuer die Positionen in der Gliederung.
+  block.id = `klemme-${klemme.position}`;
 
   const kopf = document.createElement("div");
   kopf.className = "klemmenkopf";
@@ -930,10 +934,103 @@ async function sicherungEinspielen(datei) {
   }
 }
 
+// ----- Gliederung ------------------------------------------------------------
+
+/**
+ * Die Abschnitte der Konfiguration, in der Reihenfolge der Leiste.
+ *
+ * Der erste ist die Vorgabe, und das ist keine Willkuer: **dort faengt das
+ * Einrichten an.** Wer zum ersten Mal hierher kommt, hat noch keine Raeume und
+ * keine Geraete — er hat einen Bus und muss wissen, welcher Kanal welche Lampe
+ * schaltet.
+ */
+const ABSCHNITTE = ["klemmen", "raeume", "geraete", "verknuepfungen", "sicherung"];
+
+/**
+ * Zeigt einen Abschnitt und gibt zurueck, welcher es wirklich wurde.
+ *
+ * # Warum umschalten und nicht rollen
+ *
+ * Am Touch-Panel ist ein langer Rollweg die teuerste Bedienung, die es gibt:
+ * er braucht beide Haende oder mehrere Wische, und unterwegs weiss niemand
+ * mehr, wo er ist. Ein Abschnitt zur Zeit passt auf einen Blick.
+ *
+ * Ein unbekannter Name ist kein Fehler, sondern eine veraltete Adresse — etwa
+ * ein Lesezeichen aus einem frueheren Stand. Er faellt auf die Vorgabe zurueck.
+ */
+export function abschnittZeigen(name) {
+  const gewaehlt = ABSCHNITTE.includes(name) ? name : ABSCHNITTE[0];
+
+  for (const abschnitt of ABSCHNITTE) {
+    document.getElementById(`abschnitt-${abschnitt}`).hidden = abschnitt !== gewaehlt;
+  }
+
+  for (const eintrag of document.querySelectorAll(".gliederungseintrag")) {
+    const trifft = eintrag.dataset.abschnitt === gewaehlt;
+    // `aria-current` und nicht `aria-selected`: das hier ist eine Navigation
+    // und keine Registerkarte — die Adresse aendert sich mit.
+    if (trifft) {
+      eintrag.setAttribute("aria-current", "true");
+    } else {
+      eintrag.removeAttribute("aria-current");
+    }
+  }
+
+  return gewaehlt;
+}
+
+/**
+ * Die Klemmenpositionen unter dem ersten Eintrag.
+ *
+ * Sie stehen in der Leiste und nicht nur im Abschnitt, weil eine Anlage
+ * zwanzig Klemmen haben kann und der Nutzer eine bestimmte sucht — die, an der
+ * er gerade im Schaltschrank steht.
+ */
+function gliederungPositionenZeichnen(klemmen) {
+  const liste = document.getElementById("gliederung-klemmen");
+  liste.replaceChildren();
+
+  for (const klemme of klemmen) {
+    const eintrag = document.createElement("li");
+    const taste = document.createElement("button");
+    taste.type = "button";
+    taste.className = "gliederungsposition";
+    taste.textContent = `Position ${klemme.position} — ${klemme.typ}`;
+    taste.addEventListener("click", () => {
+      location.hash = "#konfiguration/klemmen";
+      // Erst nach dem Umschalten rollen: vorher ist der Abschnitt verborgen
+      // und hat keine Hoehe, an der sich etwas ausrichten liesse.
+      document
+        .getElementById(`klemme-${klemme.position}`)
+        ?.scrollIntoView({ block: "start", behavior: "smooth" });
+    });
+    eintrag.append(taste);
+    liste.append(eintrag);
+  }
+}
+
 // ----- Verdrahtung -----------------------------------------------------------
 
 export function aufsetzen(beiAenderung) {
   nachAenderung = beiAenderung;
+
+  // Die Eintraege setzen nur die Adresse. Was daraufhin sichtbar wird,
+  // entscheidet `haupt.js` beim `hashchange` — ein Weg, nicht zwei, sonst
+  // liefen Anzeige und Adresse irgendwann auseinander.
+  for (const eintrag of document.querySelectorAll(".gliederungseintrag")) {
+    eintrag.addEventListener("click", () => {
+      location.hash = `#konfiguration/${eintrag.dataset.abschnitt}`;
+    });
+  }
+
+  const falte = document.getElementById("knopf-klemmenfalte");
+  falte.addEventListener("click", () => {
+    const offen = falte.getAttribute("aria-expanded") === "true";
+    falte.setAttribute("aria-expanded", String(!offen));
+    falte.textContent = offen ? "▸" : "▾";
+    falte.setAttribute("aria-label", offen ? "Positionen zeigen" : "Positionen verbergen");
+    document.getElementById("gliederung-klemmen").hidden = offen;
+  });
 
   document.getElementById("knopf-scan").addEventListener("click", scannen);
 

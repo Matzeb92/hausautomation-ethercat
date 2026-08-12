@@ -1,8 +1,10 @@
 /**
  * Verdrahtung: Ansichten, Thema, Verbindungsanzeige.
  *
- * Zwei Ansichten auf einer Seite, umgeschaltet ueber den Anker. Kein Router,
- * keine Bibliothek — bei zwei Ansichten waere beides mehr Aufwand als Nutzen.
+ * Zwei Ansichten auf einer Seite, umgeschaltet ueber den Anker; die
+ * Konfiguration traegt ihren Abschnitt dahinter: `#konfiguration/raeume`.
+ * Kein Router, keine Bibliothek — fuer zwei Ansichten und eine Gliederung
+ * waere beides mehr Aufwand als Nutzen.
  */
 
 import * as bedienung from "./bedienung.js";
@@ -17,11 +19,23 @@ const ANSICHTEN = ["bedienung", "konfiguration"];
 let aktiv = "bedienung";
 let konfigurationGeladen = false;
 
-function ansichtZeigen(name) {
-  aktiv = ANSICHTEN.includes(name) ? name : "bedienung";
+/**
+ * Nimmt den Anker auseinander: `#konfiguration/raeume` sind zwei Angaben.
+ *
+ * Die Konfiguration hat mehr als eine Seite, und welche gerade offen ist,
+ * gehoert in die Adresse — sonst laege der Nutzer nach einem Neuladen oder
+ * einem Druck auf „Zurück" wieder woanders, als er stand.
+ */
+function ankerLesen() {
+  const [ansicht, abschnitt] = location.hash.slice(1).split("/");
+  return { ansicht, abschnitt };
+}
 
-  for (const ansicht of ANSICHTEN) {
-    document.getElementById(`ansicht-${ansicht}`).hidden = ansicht !== aktiv;
+function ansichtZeigen({ ansicht, abschnitt }) {
+  aktiv = ANSICHTEN.includes(ansicht) ? ansicht : "bedienung";
+
+  for (const name of ANSICHTEN) {
+    document.getElementById(`ansicht-${name}`).hidden = name !== aktiv;
   }
 
   const knopf = document.getElementById("knopf-ansicht");
@@ -31,6 +45,18 @@ function ansichtZeigen(name) {
     "aria-label",
     inKonfiguration ? "Zurück zur Bedienung" : "Konfiguration"
   );
+
+  if (inKonfiguration) {
+    // Der Abschnitt entscheidet sich hier und nicht in der Leiste: es gibt
+    // einen Weg von der Adresse zur Anzeige, nicht zwei.
+    const gewaehlt = konfiguration.abschnittZeigen(abschnitt);
+    // Eine unvollstaendige oder veraltete Adresse gerade ziehen — mit
+    // `replaceState`, damit die Zurück-Taste nicht auf einem Anker landet,
+    // den es so nie gab.
+    if (gewaehlt !== abschnitt) {
+      history.replaceState(null, "", `#konfiguration/${gewaehlt}`);
+    }
+  }
 
   if (inKonfiguration && !konfigurationGeladen) {
     konfigurationGeladen = true;
@@ -139,7 +165,7 @@ function aufsetzen() {
     });
   }
 
-  window.addEventListener("hashchange", () => ansichtZeigen(location.hash.slice(1)));
+  window.addEventListener("hashchange", () => ansichtZeigen(ankerLesen()));
 
   // Aenderungen an der Konfiguration wirken sich auf die Bedienseite aus:
   // ein neues Geraet, ein umbenannter Raum, ein geloester Kanal.
@@ -151,7 +177,7 @@ function aufsetzen() {
   befehle.beobachten(zeichnen);
 
   themaKnopfSetzen();
-  ansichtZeigen(location.hash.slice(1));
+  ansichtZeigen(ankerLesen());
   verbindungAnzeigen();
 
   starten();
