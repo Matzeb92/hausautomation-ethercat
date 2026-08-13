@@ -120,7 +120,7 @@ pub fn aufbauen() -> Anlage {
 /// rechnet in Takten von [`TAKT`] — er befragt keine Uhr, und der Test tut es
 /// auch nicht.
 pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, false, false)
+    antrieb_aufbauen(fahrzeit, false, false, None)
 }
 
 /// Wie `aufbauen_mit_antrieb`, aber der Rollladen steht schon **als Geraet** in
@@ -130,7 +130,7 @@ pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
 /// aus der Konfiguration, vor dem ersten Takt. Kein Test schickt sie hier von
 /// Hand hinunter.
 pub fn aufbauen_mit_antrieb_aus_der_datenbank(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, true, false)
+    antrieb_aufbauen(fahrzeit, true, false, None)
 }
 
 /// Wie `aufbauen_mit_antrieb_aus_der_datenbank`, dazu zwei Wandtaster auf dem
@@ -139,13 +139,31 @@ pub fn aufbauen_mit_antrieb_aus_der_datenbank(fahrzeit: Duration) -> (Anlage, Fa
 /// Auch sie kommen den Weg des Betriebs: in die Datenbank, von dort in die
 /// Verknuepfungen, die der Zyklus vor dem ersten Takt bekommt.
 pub fn aufbauen_mit_wandtastern(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, true, true)
+    antrieb_aufbauen(fahrzeit, true, true, None)
+}
+
+/// Wie `aufbauen_mit_wandtastern`, aber mit **eingetragener Fahrzeit und
+/// Abschaltgrenze** in der Datenbank.
+///
+/// Der Unterschied ist nicht kosmetisch: ohne Fahrzeit in der Datenbank gibt es
+/// keine Positionsschaetzung, und ein Test, der nur den simulierten Antrieb
+/// befragt, merkt davon nichts. Wer die **Schaetzung** pruefen will, braucht
+/// diesen Aufbau.
+///
+/// `fahrzeit` ist zugleich das Modell des Mock und der Eintrag in der
+/// Datenbank — im Betrieb dasselbe, sobald der Nutzer richtig kalibriert hat.
+pub fn aufbauen_mit_kalibrierten_wandtastern(
+    fahrzeit: Duration,
+    laufzeit: Duration,
+) -> (Anlage, Fahrbeobachter) {
+    antrieb_aufbauen(fahrzeit, true, true, Some(laufzeit))
 }
 
 fn antrieb_aufbauen(
     fahrzeit: Duration,
     als_geraet: bool,
     mit_wandtastern: bool,
+    kalibriert: Option<Duration>,
 ) -> (Anlage, Fahrbeobachter) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
@@ -192,6 +210,22 @@ fn antrieb_aufbauen(
                 ]),
             )
             .expect("Rollladen anlegen");
+
+        // Erst damit gibt es eine Positionsschaetzung: ohne Fahrzeit in der
+        // Datenbank rechnet `Fahrstrecken` nichts aus.
+        if let Some(laufzeit) = kalibriert {
+            let id = konfiguration.geraete().expect("Geraete lesen")[0].id;
+            konfiguration
+                .geraet_aendern(
+                    id,
+                    None,
+                    None,
+                    None,
+                    Some(laufzeit.as_millis() as i64),
+                    Some(Some(fahrzeit.as_millis() as i64)),
+                )
+                .expect("Zeiten eintragen");
+        }
     }
 
     if mit_wandtastern {

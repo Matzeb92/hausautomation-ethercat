@@ -23,12 +23,25 @@ use std::time::{Duration, Instant};
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Wert};
 
+use gemeinsam::aufbauen_mit_kalibrierten_wandtastern;
 use gemeinsam::{
     aufbauen_mit_wandtastern, Anlage, ANTRIEB_AB, ANTRIEB_AUF, EINGANG, TAKT, ZWEITER_EINGANG,
 };
 
-/// Eine volle Fahrt von Endlage zu Endlage.
-const FAHRZEIT: Duration = Duration::from_secs(20);
+/// Die Werte einer echten Anlage — Fahrzeit gemessen, Abschaltgrenze darueber.
+const FAHRZEIT: Duration = Duration::from_millis(12_510);
+const LAUFZEIT: Duration = Duration::from_millis(15_000);
+
+/// Die geschaetzte Position, so wie die Bedien-Welt sie sieht. `None` heisst
+/// unbekannt — und genau das steht in der Oberflaeche, wenn der Schieber
+/// gesperrt bleibt.
+fn position(anlage: &Anlage) -> Option<u16> {
+    anlage
+        .verteiler
+        .lesen()
+        .antrieb_von(&DatenpunktId::neu(ANTRIEB_AUF))
+        .and_then(|stand| stand.position)
+}
 
 fn takte(anlage: &mut Anlage, jetzt: Instant, anzahl: u32) -> Instant {
     let mut jetzt = jetzt;
@@ -201,6 +214,84 @@ fn zwei_tasten_zugleich_bestromen_nie_beide_richtungen() {
         beobachter.verstoesse(),
         0,
         "die Richtungsverriegelung hat im Prozessabbild nicht gehalten"
+    );
+}
+
+/// **Ein Tipper an der Wand muss die Position herstellen.**
+///
+/// Gefahren wird mit den Werten einer echten Anlage: Fahrzeit 12,510 s,
+/// Abschaltgrenze 15,000 s. Gerechnet heisst das
+///
+/// - der Unsicherheitsbereich ist beim Start der ganze Weg, also 12,510 s
+///   breit, und jede bestromte Sekunde verkuerzt ihn um eine Sekunde;
+/// - ein durchfahrender Befehl bestromt bis zur Abschaltgrenze, also 15,000 s;
+/// - 15,000 − 12,510 = 2,490 s Reserve. Die Abschaltgrenze greift **nicht**
+///   vorher.
+///
+/// Geprueft wird die **Schaetzung** und nicht der simulierte Antrieb. Der
+/// Unterschied ist der ganze Punkt: `Fahrbeobachter::position_promille` kennt
+/// die Wahrheit des Mock und sagt nichts darueber, ob die Anlage sie ableiten
+/// konnte.
+#[test]
+fn ein_tipper_an_der_wand_stellt_die_position_her() {
+    let (mut anlage, _) = aufbauen_mit_kalibrierten_wandtastern(FAHRZEIT, LAUFZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    assert_eq!(position(&anlage), None, "nach dem Start ist sie unbekannt");
+
+    // Antippen: druecken, kurz darauf loslassen.
+    taste(&anlage, ZWEITER_EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_millis(100)));
+    taste(&anlage, ZWEITER_EINGANG, false);
+    jetzt = takte(&mut anlage, jetzt, 2);
+
+    // Bis zur Abschaltgrenze durchlaufen lassen.
+    takte(&mut anlage, jetzt, in_takten(LAUFZEIT + Duration::from_secs(1)));
+
+    assert_eq!(
+        position(&anlage),
+        Some(1000),
+        "nach {} s bestromter Fahrt bei {} s Fahrzeit muss die Position unten stehen",
+        LAUFZEIT.as_secs_f32(),
+        FAHRZEIT.as_secs_f32()
+    );
+}
+
+/// **Auch Gedrueckthalten referenziert** — sofern bis zum Anschlag gehalten wird.
+///
+/// Nachgestellt, weil die Vermutung nahelag, die Position koenne an der Geste
+/// haengen: wer haelt, bestromt nur solange der Finger liegt, ein Tipper
+/// dagegen bis zur Abschaltgrenze. Der Unterschied ist fuer die Referenzierung
+/// aber keiner, denn gezaehlt wird bestromte Zeit und nicht die Sorte Befehl.
+///
+/// Die Grenze liegt bei der Fahrzeit selbst: 12,510 s bestromt schliessen den
+/// Unsicherheitsbereich, ein Takt weniger laesst ihn offen. Ein Halten, das
+/// beim sichtbaren Anschlag endet, liegt genau auf dieser Kante — deshalb
+/// steht die Kante hier als Test und nicht als Vermutung.
+#[test]
+fn gedrueckthalten_bis_zum_anschlag_referenziert_auch() {
+    let (mut anlage, beobachter) = aufbauen_mit_kalibrierten_wandtastern(FAHRZEIT, LAUFZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    // Halten, bis der Behang unten steht — und in dem Augenblick loslassen.
+    taste(&anlage, ZWEITER_EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    jetzt = takte(&mut anlage, jetzt, in_takten(FAHRZEIT));
+    assert_eq!(
+        beobachter.position_promille(),
+        1000,
+        "der simulierte Behang steht unten"
+    );
+
+    taste(&anlage, ZWEITER_EINGANG, false);
+    jetzt = takte(&mut anlage, jetzt, 3);
+    takte(&mut anlage, jetzt, in_takten(Duration::from_secs(1)));
+
+    assert_eq!(
+        position(&anlage),
+        Some(1000),
+        "die volle Fahrzeit war bestromt — der Bereich muss geschlossen sein"
     );
 }
 
