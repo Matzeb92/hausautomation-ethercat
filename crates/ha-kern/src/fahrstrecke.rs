@@ -288,7 +288,10 @@ impl Fahrstrecken {
     /// Zeile — sie ergibt sich daraus, dass gar nichts geladen wird.
     pub fn neu(paare: &Fahrpaare) -> Self {
         Self {
-            strecken: paare.alle().map(|paar| Strecke::neu(paar.fahrzeit)).collect(),
+            strecken: paare
+                .alle()
+                .map(|paar| Strecke::neu(paar.fahrzeit))
+                .collect(),
             zuletzt: None,
         }
     }
@@ -370,7 +373,9 @@ impl Fahrstrecken {
         if strecke.fahrzeit.is_none() {
             return Err(Fahrzielfehler::OhneFahrzeit);
         }
-        let position = strecke.promille().ok_or(Fahrzielfehler::PositionUnbekannt)?;
+        let position = strecke
+            .promille()
+            .ok_or(Fahrzielfehler::PositionUnbekannt)?;
 
         let ziel = ziel.min(UNTEN);
         let richtung = match ziel.cmp(&position) {
@@ -457,7 +462,11 @@ impl Strecke {
             return None;
         }
         let anteil = self.frueheste.as_secs_f64() / fahrzeit.as_secs_f64();
-        Some((anteil * f64::from(UNTEN)).round().clamp(0.0, f64::from(UNTEN)) as Promille)
+        Some(
+            (anteil * f64::from(UNTEN))
+                .round()
+                .clamp(0.0, f64::from(UNTEN)) as Promille,
+        )
     }
 
     /// Verschiebt eine Schranke um die bestromte Spanne — und laesst sie an
@@ -548,7 +557,10 @@ impl Strecke {
                 self.ziel = self.geduld_verbrauchen(ziel, spanne);
                 return false;
             }
-        } else if self.richtung.is_some_and(|richtung| richtung != ziel.richtung) {
+        } else if self
+            .richtung
+            .is_some_and(|richtung| richtung != ziel.richtung)
+        {
             // **Handbedienung schlaegt die Zielfahrt.** Faehrt der Antrieb
             // nach dem Anlaufen gegen die Richtung des Ziels, hat jemand
             // uebernommen — am Panel, am Wandschalter. Es spaeter doch noch

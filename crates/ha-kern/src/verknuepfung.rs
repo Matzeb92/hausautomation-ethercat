@@ -681,18 +681,21 @@ mod tests {
     #[test]
     fn ein_schalter_schaltet_mehrere_lichter() {
         let mut anlage = Anlage::neu();
-        let mut verknuepfungen = Verknuepfungen::neu(vec![
-            Verknuepfung {
-                eingang: DatenpunktId::neu(SCHALTER),
-                ausgang: DatenpunktId::neu(LICHT),
-                art: Eingangsart::Taster,
-            },
-            Verknuepfung {
-                eingang: DatenpunktId::neu(SCHALTER),
-                ausgang: DatenpunktId::neu(ZWEITES_LICHT),
-                art: Eingangsart::Taster,
-            },
-        ], Vec::new());
+        let mut verknuepfungen = Verknuepfungen::neu(
+            vec![
+                Verknuepfung {
+                    eingang: DatenpunktId::neu(SCHALTER),
+                    ausgang: DatenpunktId::neu(LICHT),
+                    art: Eingangsart::Taster,
+                },
+                Verknuepfung {
+                    eingang: DatenpunktId::neu(SCHALTER),
+                    ausgang: DatenpunktId::neu(ZWEITES_LICHT),
+                    art: Eingangsart::Taster,
+                },
+            ],
+            Vec::new(),
+        );
 
         anlage.melden(SCHALTER, false);
         assert_eq!(anlage.takt(&mut verknuepfungen), vec![]);
@@ -709,18 +712,21 @@ mod tests {
     #[test]
     fn ein_licht_ist_von_mehreren_stellen_schaltbar() {
         let mut anlage = Anlage::neu();
-        let mut verknuepfungen = Verknuepfungen::neu(vec![
-            Verknuepfung {
-                eingang: DatenpunktId::neu(SCHALTER),
-                ausgang: DatenpunktId::neu(LICHT),
-                art: Eingangsart::Taster,
-            },
-            Verknuepfung {
-                eingang: DatenpunktId::neu(ZWEITER_SCHALTER),
-                ausgang: DatenpunktId::neu(LICHT),
-                art: Eingangsart::Taster,
-            },
-        ], Vec::new());
+        let mut verknuepfungen = Verknuepfungen::neu(
+            vec![
+                Verknuepfung {
+                    eingang: DatenpunktId::neu(SCHALTER),
+                    ausgang: DatenpunktId::neu(LICHT),
+                    art: Eingangsart::Taster,
+                },
+                Verknuepfung {
+                    eingang: DatenpunktId::neu(ZWEITER_SCHALTER),
+                    ausgang: DatenpunktId::neu(LICHT),
+                    art: Eingangsart::Taster,
+                },
+            ],
+            Vec::new(),
+        );
 
         anlage.melden(SCHALTER, false);
         anlage.melden(ZWEITER_SCHALTER, false);
@@ -739,18 +745,21 @@ mod tests {
     #[test]
     fn derselbe_eingang_kann_zwei_arten_tragen() {
         let mut anlage = Anlage::neu();
-        let mut verknuepfungen = Verknuepfungen::neu(vec![
-            Verknuepfung {
-                eingang: DatenpunktId::neu(SCHALTER),
-                ausgang: DatenpunktId::neu(LICHT),
-                art: Eingangsart::Taster,
-            },
-            Verknuepfung {
-                eingang: DatenpunktId::neu(SCHALTER),
-                ausgang: DatenpunktId::neu(ZWEITES_LICHT),
-                art: Eingangsart::Schalter,
-            },
-        ], Vec::new());
+        let mut verknuepfungen = Verknuepfungen::neu(
+            vec![
+                Verknuepfung {
+                    eingang: DatenpunktId::neu(SCHALTER),
+                    ausgang: DatenpunktId::neu(LICHT),
+                    art: Eingangsart::Taster,
+                },
+                Verknuepfung {
+                    eingang: DatenpunktId::neu(SCHALTER),
+                    ausgang: DatenpunktId::neu(ZWEITES_LICHT),
+                    art: Eingangsart::Schalter,
+                },
+            ],
+            Vec::new(),
+        );
 
         anlage.melden(SCHALTER, false);
         assert_eq!(anlage.takt(&mut verknuepfungen), vec![]);
@@ -1022,10 +1031,7 @@ mod tests {
         anlage.melden(TASTE_AB, true);
         assert_eq!(
             anlage.takt(&mut beides),
-            vec![
-                umschalten(LICHT),
-                fahren(Fahrt::Ab, Hoechstdauer::Getastet)
-            ]
+            vec![umschalten(LICHT), fahren(Fahrt::Ab, Hoechstdauer::Getastet)]
         );
     }
 

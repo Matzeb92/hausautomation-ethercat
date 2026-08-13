@@ -200,7 +200,11 @@ impl Fahrstand {
     /// damals. **Ohne diesen Unterschied faenge die Umschaltpause nach einer
     /// abgelaufenen Fahrt bei einem viel aelteren Zeitpunkt an** — der Antrieb
     /// duerfte unmittelbar nach dem Abschalten umkehren.
-    fn stromlos_seit(&self, jetzt: Instant, laufzeit: Duration) -> Option<(Fahrtrichtung, Instant)> {
+    fn stromlos_seit(
+        &self,
+        jetzt: Instant,
+        laufzeit: Duration,
+    ) -> Option<(Fahrtrichtung, Instant)> {
         let Some(richtung) = self.befohlen else {
             return self.zuletzt;
         };
@@ -399,12 +403,12 @@ impl Sicherheitsschicht {
                 fahrt,
                 dauer,
             } => {
-                let nummer = self
-                    .fahrpaare
-                    .nummer(&datenpunkt)
-                    .ok_or(Sicherheitsfehler::Abgelehnt(
-                        "der Datenpunkt gehört zu keinem Antrieb",
-                    ))?;
+                let nummer =
+                    self.fahrpaare
+                        .nummer(&datenpunkt)
+                        .ok_or(Sicherheitsfehler::Abgelehnt(
+                            "der Datenpunkt gehört zu keinem Antrieb",
+                        ))?;
                 let laufzeit = self.laufzeit(nummer);
                 self.fahrstaende[nummer].befehlen(fahrt, dauer, jetzt, laufzeit);
                 Ok(())
@@ -772,19 +776,25 @@ mod tests {
         let id = DatenpunktId::neu("licht.kueche");
 
         assert_eq!(
-            sicherheit.anwenden(Befehl::Schalten {
-                datenpunkt: id.clone(),
-                wert: Wert::Digital(true),
-            }, jetzt()),
+            sicherheit.anwenden(
+                Befehl::Schalten {
+                    datenpunkt: id.clone(),
+                    wert: Wert::Digital(true),
+                },
+                jetzt()
+            ),
             Ok(())
         );
         assert_eq!(sicherheit.sollwert(&id, jetzt()), Wert::Digital(true));
 
         assert_eq!(
-            sicherheit.anwenden(Befehl::Schalten {
-                datenpunkt: id.clone(),
-                wert: Wert::Digital(false),
-            }, jetzt()),
+            sicherheit.anwenden(
+                Befehl::Schalten {
+                    datenpunkt: id.clone(),
+                    wert: Wert::Digital(false),
+                },
+                jetzt()
+            ),
             Ok(())
         );
         assert_eq!(sicherheit.sollwert(&id, jetzt()), Wert::Digital(false));
@@ -802,9 +812,12 @@ mod tests {
 
         for erwartet in [true, false, true] {
             assert_eq!(
-                sicherheit.anwenden(Befehl::Umschalten {
-                    datenpunkt: id.clone(),
-                }, jetzt()),
+                sicherheit.anwenden(
+                    Befehl::Umschalten {
+                        datenpunkt: id.clone(),
+                    },
+                    jetzt()
+                ),
                 Ok(())
             );
             assert_eq!(sicherheit.sollwert(&id, jetzt()), Wert::Digital(erwartet));
@@ -822,17 +835,23 @@ mod tests {
 
         // Das Panel schaltet ein.
         sicherheit
-            .anwenden(Befehl::Schalten {
-                datenpunkt: id.clone(),
-                wert: Wert::Digital(true),
-            }, jetzt())
+            .anwenden(
+                Befehl::Schalten {
+                    datenpunkt: id.clone(),
+                    wert: Wert::Digital(true),
+                },
+                jetzt(),
+            )
             .expect("Phase 1 lehnt nichts ab");
 
         // Der Wandschalter kommt danach und sieht den frischen Stand.
         sicherheit
-            .anwenden(Befehl::Umschalten {
-                datenpunkt: id.clone(),
-            }, jetzt())
+            .anwenden(
+                Befehl::Umschalten {
+                    datenpunkt: id.clone(),
+                },
+                jetzt(),
+            )
             .expect("Phase 1 lehnt nichts ab");
 
         assert_eq!(
@@ -851,9 +870,12 @@ mod tests {
         let id = DatenpunktId::neu("licht.flur");
 
         sicherheit
-            .anwenden(Befehl::Umschalten {
-                datenpunkt: id.clone(),
-            }, jetzt())
+            .anwenden(
+                Befehl::Umschalten {
+                    datenpunkt: id.clone(),
+                },
+                jetzt(),
+            )
             .expect("Phase 1 lehnt nichts ab");
 
         assert_eq!(
@@ -871,10 +893,13 @@ mod tests {
         let id = DatenpunktId::neu("licht.kueche");
 
         assert_eq!(
-            sicherheit.anwenden(Befehl::Schalten {
-                datenpunkt: id.clone(),
-                wert: Wert::Digital(true),
-            }, jetzt()),
+            sicherheit.anwenden(
+                Befehl::Schalten {
+                    datenpunkt: id.clone(),
+                    wert: Wert::Digital(true),
+                },
+                jetzt()
+            ),
             Ok(())
         );
         assert_eq!(abbild.lesen(&id), None);
@@ -897,10 +922,13 @@ mod tests {
 
         // Beim Einmessen unter der Adresse eingeschaltet.
         assert_eq!(
-            sicherheit.anwenden(Befehl::Schalten {
-                datenpunkt: alt.clone(),
-                wert: Wert::Digital(true),
-            }, jetzt()),
+            sicherheit.anwenden(
+                Befehl::Schalten {
+                    datenpunkt: alt.clone(),
+                    wert: Wert::Digital(true),
+                },
+                jetzt()
+            ),
             Ok(())
         );
         sicherheit.rueckmeldung(&mut abbild, &alt, Wert::Digital(true));
@@ -932,10 +960,13 @@ mod tests {
         let id = DatenpunktId::neu("licht.kueche");
 
         sicherheit
-            .anwenden(Befehl::Schalten {
-                datenpunkt: id.clone(),
-                wert: Wert::Digital(true),
-            }, jetzt())
+            .anwenden(
+                Befehl::Schalten {
+                    datenpunkt: id.clone(),
+                    wert: Wert::Digital(true),
+                },
+                jetzt(),
+            )
             .expect("Phase 1 lehnt nichts ab");
 
         assert_eq!(
@@ -1172,7 +1203,10 @@ mod tests {
 
             fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
 
-            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)), (false, true));
+            assert_eq!(
+                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                (false, true)
+            );
             assert_eq!(
                 ausgaenge(&sicherheit, start + LAUFZEIT),
                 (false, false),
@@ -1196,7 +1230,10 @@ mod tests {
             fahren(&mut sicherheit, Fahrt::Auf, umkehr).expect("umkehren ist erlaubt");
 
             let freigabe = umkehr + ms(500);
-            assert_eq!(ausgaenge(&sicherheit, freigabe + LAUFZEIT - ms(1)), (true, false));
+            assert_eq!(
+                ausgaenge(&sicherheit, freigabe + LAUFZEIT - ms(1)),
+                (true, false)
+            );
             assert_eq!(ausgaenge(&sicherheit, freigabe + LAUFZEIT), (false, false));
         }
 
@@ -1234,7 +1271,10 @@ mod tests {
                     .expect("derselbe Befehl noch einmal");
             }
 
-            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)), (false, true));
+            assert_eq!(
+                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                (false, true)
+            );
             assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT), (false, false));
         }
 
@@ -1266,7 +1306,10 @@ mod tests {
                 "ohne Nachschub muss der Antrieb von selbst stehen"
             );
             // Und er bleibt aus — nicht erst bis zur Laufzeitbegrenzung.
-            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)), (false, false));
+            assert_eq!(
+                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                (false, false)
+            );
         }
 
         /// Solange der Finger liegt, schickt die Oberflaeche nach, und der
@@ -1357,7 +1400,10 @@ mod tests {
                 (true, false),
                 "die getastete Fahrt bekommt ihre volle Frist erst ab dem Anfahren"
             );
-            assert_eq!(ausgaenge(&sicherheit, freigabe + TOTMANNFRIST), (false, false));
+            assert_eq!(
+                ausgaenge(&sicherheit, freigabe + TOTMANNFRIST),
+                (false, false)
+            );
         }
 
         /// Die beiden Gesten loesen einander ab, in beide Richtungen.
@@ -1387,7 +1433,10 @@ mod tests {
             fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
             let griff = start + Duration::from_secs(1);
             tasten(&mut sicherheit, Fahrt::Ab, griff).expect("derselbe Antrieb");
-            assert_eq!(ausgaenge(&sicherheit, griff + TOTMANNFRIST - ms(1)), (false, true));
+            assert_eq!(
+                ausgaenge(&sicherheit, griff + TOTMANNFRIST - ms(1)),
+                (false, true)
+            );
             assert_eq!(
                 ausgaenge(&sicherheit, griff + TOTMANNFRIST),
                 (false, false),
@@ -1598,7 +1647,10 @@ mod tests {
             // Der Antrieb lief bis zum Speichern. Wer jetzt aufwaerts drueckt,
             // muss die Pause abwarten.
             fahren(&mut sicherheit, Fahrt::Auf, gespeichert).expect("das Paar steht");
-            assert_eq!(ausgaenge(&sicherheit, gespeichert + ms(499)), (false, false));
+            assert_eq!(
+                ausgaenge(&sicherheit, gespeichert + ms(499)),
+                (false, false)
+            );
             assert_eq!(ausgaenge(&sicherheit, gespeichert + ms(500)), (true, false));
         }
 
@@ -1702,10 +1754,13 @@ mod tests {
             let licht = DatenpunktId::neu(LICHT);
 
             sicherheit
-                .anwenden(Befehl::Schalten {
-                    datenpunkt: licht.clone(),
-                    wert: Wert::Digital(true),
-                }, jetzt())
+                .anwenden(
+                    Befehl::Schalten {
+                        datenpunkt: licht.clone(),
+                        wert: Wert::Digital(true),
+                    },
+                    jetzt(),
+                )
                 .expect("Phase 1 lehnt nichts ab");
             sicherheit.rueckmeldung(&mut abbild, &licht, Wert::Digital(true));
 

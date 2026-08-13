@@ -247,7 +247,11 @@ fn ein_tipper_an_der_wand_stellt_die_position_her() {
     jetzt = takte(&mut anlage, jetzt, 2);
 
     // Bis zur Abschaltgrenze durchlaufen lassen.
-    takte(&mut anlage, jetzt, in_takten(LAUFZEIT + Duration::from_secs(1)));
+    takte(
+        &mut anlage,
+        jetzt,
+        in_takten(LAUFZEIT + Duration::from_secs(1)),
+    );
 
     assert_eq!(
         position(&anlage),

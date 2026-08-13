@@ -31,12 +31,10 @@ use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use ha_kern::befehl::Fahrtrichtung;
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
-use ha_kern::befehl::Fahrtrichtung;
-use ha_kern::verknuepfung::{
-    Antriebsverknuepfung, Eingangsart, Verknuepfung, Verknuepfungen,
-};
+use ha_kern::verknuepfung::{Antriebsverknuepfung, Eingangsart, Verknuepfung, Verknuepfungen};
 use ha_kern::zuordnung::{Eintrag, Zuordnung};
 
 pub use abgleich::{Abgleich, Befund};
@@ -1947,7 +1945,9 @@ impl Konfiguration {
 
         for taster in &sicherung.antriebsverknuepfungen {
             if Fahrtrichtung::aus_text(&taster.richtung).is_none() {
-                return Err(KonfigFehler::FahrtrichtungUnbekannt(taster.richtung.clone()));
+                return Err(KonfigFehler::FahrtrichtungUnbekannt(
+                    taster.richtung.clone(),
+                ));
             }
             let eingang_id = *zuordnung_ids.get(&taster.eingang).ok_or_else(|| {
                 KonfigFehler::SicherungUnschluessig(format!(

@@ -62,8 +62,11 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
 ///
 /// Dieselbe Bauart wie alles hier: geprueft wird der Zustand, nicht der Vorgang.
 fn wandtaster_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
-    let geraete: BTreeMap<i64, &StandGeraet> =
-        stand.geraete.iter().map(|geraet| (geraet.id, geraet)).collect();
+    let geraete: BTreeMap<i64, &StandGeraet> = stand
+        .geraete
+        .iter()
+        .map(|geraet| (geraet.id, geraet))
+        .collect();
 
     for taster in &stand.antriebsverknuepfungen {
         let (kennung, meldung) = match geraete.get(&taster.geraet_id) {
@@ -80,10 +83,7 @@ fn wandtaster_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
             // trotzdem nicht.
             None => (
                 format!("wandtaster-ohne-geraet:{}", taster.id),
-                format!(
-                    "{} fährt ein Gerät, das es nicht gibt",
-                    taster.eingang.name
-                ),
+                format!("{} fährt ein Gerät, das es nicht gibt", taster.eingang.name),
             ),
         };
         verstoesse.push(Verstoss { kennung, meldung });

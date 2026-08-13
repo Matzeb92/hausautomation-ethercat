@@ -485,7 +485,11 @@ fn eine_zielfahrt_haelt_am_ziel_an() {
         .expect("Zyklus lebt");
 
     // Genug Takte fuer die halbe Fahrt und den Halt.
-    let jetzt = takte(&mut anlage, jetzt, (FAHRZEIT.as_millis() / TAKT.as_millis()) as u32);
+    let jetzt = takte(
+        &mut anlage,
+        jetzt,
+        (FAHRZEIT.as_millis() / TAKT.as_millis()) as u32,
+    );
 
     assert_eq!(
         anlage

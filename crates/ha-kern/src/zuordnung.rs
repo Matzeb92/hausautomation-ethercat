@@ -360,11 +360,14 @@ mod tests {
         assert_eq!(
             geber.senden(Konfigurationsstand {
                 zuordnung,
-                verknuepfungen: Verknuepfungen::neu(vec![Verknuepfung {
-                    eingang: DatenpunktId::neu("taster.flur"),
-                    ausgang: DatenpunktId::neu("licht.flur"),
-                    art: Eingangsart::Taster,
-                }], Vec::new()),
+                verknuepfungen: Verknuepfungen::neu(
+                    vec![Verknuepfung {
+                        eingang: DatenpunktId::neu("taster.flur"),
+                        ausgang: DatenpunktId::neu("licht.flur"),
+                        art: Eingangsart::Taster,
+                    }],
+                    Vec::new()
+                ),
                 fahrpaare: Fahrpaare::leer(),
             }),
             Ok(())

@@ -1262,11 +1262,14 @@ mod tests {
         use super::*;
 
         fn taster_auf_ausgang(art: Eingangsart) -> Verknuepfungen {
-            Verknuepfungen::neu(vec![Verknuepfung {
-                eingang: DatenpunktId::neu(EINGANG),
-                ausgang: DatenpunktId::neu(AUSGANG),
-                art,
-            }], Vec::new())
+            Verknuepfungen::neu(
+                vec![Verknuepfung {
+                    eingang: DatenpunktId::neu(EINGANG),
+                    ausgang: DatenpunktId::neu(AUSGANG),
+                    art,
+                }],
+                Vec::new(),
+            )
         }
 
         /// Baut einen Zyklus mit einer Verknuepfung und einem Eingang, den der

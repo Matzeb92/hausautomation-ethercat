@@ -700,8 +700,12 @@ mod tests {
         assert_eq!(beobachter.position_promille(), 1000);
 
         // Und zurueck nach oben.
-        quelle.schreiben(&ab, Wert::Digital(false)).expect("Ausgang");
-        quelle.schreiben(&auf, Wert::Digital(true)).expect("Ausgang");
+        quelle
+            .schreiben(&ab, Wert::Digital(false))
+            .expect("Ausgang");
+        quelle
+            .schreiben(&auf, Wert::Digital(true))
+            .expect("Ausgang");
         for _ in 0..1000 {
             quelle.zyklus().expect("der Bus steht");
         }
@@ -730,7 +734,9 @@ mod tests {
             )
             .expect("beide sind Ausgaenge der Bestueckung");
 
-        quelle.schreiben(&auf, Wert::Digital(true)).expect("Ausgang");
+        quelle
+            .schreiben(&auf, Wert::Digital(true))
+            .expect("Ausgang");
         quelle.schreiben(&ab, Wert::Digital(true)).expect("Ausgang");
         quelle.zyklus().expect("der Bus steht");
 

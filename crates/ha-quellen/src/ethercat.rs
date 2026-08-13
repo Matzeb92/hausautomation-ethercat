@@ -33,8 +33,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -127,23 +127,86 @@ enum Verbindung {
 
 struct OffeneVerbindung {
     maindevice: MainDevice<'static>,
-    /// Faellt, sobald der TX/RX-Thread endet.
+    /// Faellt, sobald der TX/RX-Thread endet — samt dem Grund.
     ///
     /// # Warum das ueberwacht werden muss
     ///
-    /// Verschwindet die Karte im Betrieb — der USB-Adapter ist im Haus schon
-    /// einmal auf USB-Ebene ausgestiegen —, dann scheitert der Socket, die
-    /// Aufgabe von `ethercrab` kehrt mit einem Fehler zurueck, und der Thread
-    /// endet. **Mit ihm sind die beiden Haelften des Rahmenspeichers fort**:
-    /// die Aufgabe gibt sie nur bei einem geordneten Ende heraus, nicht auf dem
+    /// Endet die Aufgabe von `ethercrab` mit einem Fehler, endet der Thread,
+    /// und **mit ihm sind die beiden Haelften des Rahmenspeichers fort**: die
+    /// Aufgabe gibt sie nur bei einem geordneten Ende heraus, nicht auf dem
     /// Fehlerweg.
+    ///
+    /// Woran sie scheitert, steht damit nicht fest. Ein im Betrieb gezogener
+    /// USB-Adapter ist ein Weg dorthin, aber nicht der einzige, und die frueher
+    /// hier behauptete Ursache war im Feld nachweislich die falsche — siehe
+    /// [`Traeger`].
     ///
     /// Ohne diese Beobachtung saehe die Lage von aussen aus wie eine
     /// gewoehnliche Busstoerung: die Leiter wuerde alle 30 Sekunden erneut
     /// scannen, jeder Versuch liefe in die Zeitgrenze, und das Busband
     /// verspraeche eine Wiederherstellung, die nicht mehr kommen kann — auch
     /// dann nicht, wenn der Adapter wieder eingesteckt wird.
-    traeger_laeuft: Arc<AtomicBool>,
+    traeger: Arc<Traeger>,
+}
+
+/// Ob der TX/RX-Thread laeuft — und woran er gescheitert ist, falls nicht.
+///
+/// # Warum der Grund mitgefuehrt wird
+///
+/// Frueher stand hier nur ein `AtomicBool`, und das Ergebnis der laufenden
+/// Aufgabe wurde mit `let _ =` weggeworfen. Die Meldung an den Bediener nannte
+/// deshalb eine **geratene** Ursache — „die Karte ist im Betrieb
+/// verschwunden" —, und zwar in genau dem Augenblick, in dem der einzige
+/// belastbare Hinweis vorlag und verfiel.
+///
+/// Im Feld war die Vermutung falsch: der Dienst endete mehrfach am Tag mit
+/// dieser Meldung, waehrend das Kernel-Log zu denselben Zeitpunkten **kein**
+/// Ereignis zur Karte zeigte — kein USB-Abgang, kein Traegerwechsel. Was den
+/// Thread wirklich beendet hat, wusste danach niemand mehr.
+///
+/// Deshalb steht der Grund jetzt hier, wo er beim Beenden anfaellt, und geht
+/// woertlich in die Meldung. Geraten wird nicht mehr.
+#[derive(Debug)]
+struct Traeger {
+    laeuft: AtomicBool,
+    /// Wortlaut des Fehlers, mit dem `tx_rx_task` zurueckkam. `None` heisst:
+    /// die Aufgabe endete ohne Fehler — auch das ist eine Auskunft, denn dann
+    /// liegt es nicht am Socket.
+    grund: Mutex<Option<String>>,
+}
+
+impl Traeger {
+    fn laufend() -> Self {
+        Self {
+            laeuft: AtomicBool::new(true),
+            grund: Mutex::new(None),
+        }
+    }
+
+    fn laeuft(&self) -> bool {
+        self.laeuft.load(Ordering::SeqCst)
+    }
+
+    /// Der Thread endet — mit oder ohne Fehler.
+    fn beendet(&self, grund: Option<String>) {
+        // Erst den Grund hinterlegen, dann die Flagge fallen lassen: wer die
+        // Flagge unten sieht, soll den Grund schon vorfinden.
+        if let Ok(mut fach) = self.grund.lock() {
+            *fach = grund;
+        }
+        self.laeuft.store(false, Ordering::SeqCst);
+    }
+
+    /// Was in der Meldung stehen soll, wenn der Traeger fort ist.
+    fn ausgefallen(&self) -> String {
+        let grund = self
+            .grund
+            .lock()
+            .ok()
+            .and_then(|fach| fach.clone())
+            .unwrap_or_else(|| String::from("ohne Fehler beendet"));
+        format!("{TRAEGER_FORT}: {grund}")
+    }
 }
 
 /// Wo ein Kanal im lokalen Prozessabbild liegt. Im Takt nachgeschlagen.
@@ -223,19 +286,20 @@ impl EtherCatQuelle {
     /// Leiter scannte alle 30 Sekunden weiter, jeder Versuch liefe in die
     /// Zeitgrenze, und das Busband verspraeche eine Wiederherstellung, die
     /// nicht mehr kommen kann — auch dann nicht, wenn der Adapter wieder
-    /// eingesteckt wird. Siehe [`OffeneVerbindung::traeger_laeuft`].
+    /// eingesteckt wird. Siehe [`OffeneVerbindung::traeger`].
     fn verbinden(&mut self) -> Result<(), QuellenFehler> {
         match &self.verbindung {
             // Offen und der Traeger laeuft: nichts zu tun.
-            Verbindung::Offen(offen) if offen.traeger_laeuft.load(Ordering::SeqCst) => {
-                return Ok(())
-            }
+            Verbindung::Offen(offen) if offen.traeger.laeuft() => return Ok(()),
             // Offen gewesen, aber der TX/RX-Thread ist fort — der Fall des
             // verlorenen USB-Adapters. Der Rahmenspeicher ist mit ihm
             // gegangen, also ist auch diese Verbindung verbraucht.
-            Verbindung::Offen(_) => {
-                let fehler = verbraucht_melden(TRAEGER_FORT);
-                self.verbindung = Verbindung::Verbraucht(String::from(TRAEGER_FORT));
+            Verbindung::Offen(offen) => {
+                // Woertlich das, was `tx_rx_task` gemeldet hat — nicht mehr
+                // eine geratene Ursache. Siehe [`Traeger`].
+                let grund = offen.traeger.ausgefallen();
+                let fehler = verbraucht_melden(&grund);
+                self.verbindung = Verbindung::Verbraucht(grund);
                 return Err(fehler);
             }
             Verbindung::Verbraucht(grund) => return Err(verbraucht_melden(grund)),
@@ -249,7 +313,7 @@ impl EtherCatQuelle {
         rechte_pruefen()?;
 
         match socket_oeffnen(&self.schnittstelle) {
-            Ok((rahmenschleife, traeger_laeuft)) => {
+            Ok((rahmenschleife, traeger)) => {
                 self.verbindung = Verbindung::Offen(OffeneVerbindung {
                     maindevice: MainDevice::new(
                         rahmenschleife,
@@ -261,7 +325,7 @@ impl EtherCatQuelle {
                         },
                         MainDeviceConfig::default(),
                     ),
-                    traeger_laeuft,
+                    traeger,
                 });
                 Ok(())
             }
@@ -290,7 +354,7 @@ enum Oeffnungsfehler {
 /// TX/RX-Thread.
 fn socket_oeffnen(
     schnittstelle: &str,
-) -> Result<(PduLoop<'static>, Arc<AtomicBool>), Oeffnungsfehler> {
+) -> Result<(PduLoop<'static>, Arc<Traeger>), Oeffnungsfehler> {
     let (sender, empfaenger, rahmenschleife) = RAHMENSPEICHER.try_split().map_err(|()| {
         Oeffnungsfehler::VorDemAufteilen(QuellenFehler::NichtUnterstuetzt(
             "mehr als eine EtherCAT-Quelle je Prozess — der Rahmenspeicher \
@@ -306,31 +370,37 @@ fn socket_oeffnen(
     // Thread verschwindet.
     let (rueckmeldung, antwort) = mpsc::channel();
     let name = String::from(schnittstelle);
-    let traeger_laeuft = Arc::new(AtomicBool::new(true));
-    let im_thread = Arc::clone(&traeger_laeuft);
+    let traeger = Arc::new(Traeger::laufend());
+    let im_thread = Arc::clone(&traeger);
     thread::Builder::new()
         .name(String::from("ethercat-tx-rx"))
         .spawn(move || {
-            match tx_rx_task(&name, sender, empfaenger) {
+            // **Der Fehler der laufenden Aufgabe wird festgehalten.** Er ist
+            // der einzige Zeuge dafuer, warum der Bus abgerissen ist, und er
+            // faellt genau einmal an — hier.
+            let grund = match tx_rx_task(&name, sender, empfaenger) {
                 Ok(aufgabe) => {
                     let _ = rueckmeldung.send(Ok(()));
-                    let _ = async_io::block_on(aufgabe);
+                    async_io::block_on(aufgabe)
+                        .err()
+                        .map(|fehler| fehler.to_string())
                 }
                 Err(fehler) => {
                     let _ = rueckmeldung.send(Err(fehler.to_string()));
+                    Some(fehler.to_string())
                 }
-            }
+            };
             // Ende des Threads, gleich auf welchem Weg. Ab hier geht kein
             // Rahmen mehr hinaus, und die Haelften des Rahmenspeichers sind
             // fort — siehe `OffeneVerbindung::traeger_laeuft`.
-            im_thread.store(false, Ordering::SeqCst);
+            im_thread.beendet(grund);
         })
         .map_err(|fehler| {
             Oeffnungsfehler::SpeicherVerbraucht(format!("TX/RX-Thread nicht startbar: {fehler}"))
         })?;
 
     match antwort.recv_timeout(START_ZEITGRENZE) {
-        Ok(Ok(())) => Ok((rahmenschleife, traeger_laeuft)),
+        Ok(Ok(())) => Ok((rahmenschleife, traeger)),
         Ok(Err(grund)) => Err(Oeffnungsfehler::SpeicherVerbraucht(
             socket_fehler_deuten(schnittstelle, &grund).to_string(),
         )),
@@ -344,12 +414,15 @@ fn socket_oeffnen(
     }
 }
 
-/// Der Grund, mit dem eine im Betrieb verschwundene Karte die Verbindung
-/// verbraucht.
+/// Der Vorspann, mit dem ein beendeter TX/RX-Thread die Verbindung verbraucht.
+///
+/// **Er nennt die Tatsache, nicht die Ursache.** Was den Thread beendet hat,
+/// haengt `Traeger::ausgefallen` woertlich an — geraten wird nichts mehr, siehe
+/// [`Traeger`].
 ///
 /// Als Konstante, damit die Meldung an den Bediener und der Test denselben
 /// Wortlaut benutzen.
-const TRAEGER_FORT: &str = "der TX/RX-Thread ist beendet; die Karte ist im Betrieb verschwunden";
+const TRAEGER_FORT: &str = "der TX/RX-Thread ist beendet";
 
 /// Die Meldung zum verbrauchten Rahmenspeicher.
 ///
@@ -1004,18 +1077,19 @@ mod tests {
     mod verbrauchte_verbindung {
         use super::*;
 
-        /// Der Fall aus dem Betrieb: der USB-Adapter steigt auf USB-Ebene aus.
+        /// Der Fall aus dem Betrieb: der TX/RX-Thread endet, waehrend der Bus
+        /// laeuft.
         ///
-        /// Damit endet der TX/RX-Thread, und mit ihm sind beide Haelften des
-        /// Rahmenspeichers fort — die Aufgabe gibt sie nur bei einem
-        /// geordneten Ende heraus, nicht auf dem Fehlerweg. Weiterversuchen
-        /// waere aussichtslos, auch nach dem Wiedereinstecken.
+        /// Damit sind beide Haelften des Rahmenspeichers fort — die Aufgabe
+        /// gibt sie nur bei einem geordneten Ende heraus, nicht auf dem
+        /// Fehlerweg. Weiterversuchen waere aussichtslos, auch nach einem
+        /// Wiedereinstecken.
         ///
         /// Der Fehler muss deshalb `endgueltig` sein. Waere er es nicht,
         /// scannte die Leiter alle 30 Sekunden weiter und das Busband
         /// verspraeche eine Wiederherstellung, die nicht mehr kommt.
         #[test]
-        fn eine_im_betrieb_verschwundene_karte_ist_aussichtslos() {
+        fn ein_beendeter_traeger_ist_aussichtslos() {
             let fehler = verbraucht_melden(TRAEGER_FORT);
 
             assert!(
@@ -1025,7 +1099,7 @@ mod tests {
 
             let text = fehler.to_string();
             assert!(
-                text.contains("im Betrieb verschwunden"),
+                text.contains(TRAEGER_FORT),
                 "die Meldung nennt den Grund nicht: {text}"
             );
             // Der Bediener soll im Busband lesen, dass der Neustart schon
@@ -1033,6 +1107,51 @@ mod tests {
             assert!(
                 text.contains("systemd startet ihn neu"),
                 "die Meldung sagt nicht, wie es weitergeht: {text}"
+            );
+        }
+
+        /// **Der Grund des Ausfalls kommt woertlich in der Meldung an.**
+        ///
+        /// Die Zusage, um die es hier geht: `tx_rx_task` meldet genau einmal,
+        /// woran es lag, und diese Auskunft darf nicht verfallen. Vorher wurde
+        /// sie mit `let _ =` weggeworfen und durch eine Vermutung ersetzt —
+        /// „die Karte ist im Betrieb verschwunden" —, die im Feld falsch war:
+        /// der Dienst endete mehrfach am Tag so, waehrend das Kernel-Log zu
+        /// denselben Zeitpunkten kein Ereignis zur Karte zeigte.
+        ///
+        /// Wer diese Zeile wieder herausnimmt, nimmt die einzige Spur heraus,
+        /// die dieser Fehler hinterlaesst.
+        #[test]
+        fn der_grund_des_ausfalls_steht_in_der_meldung() {
+            let traeger = Traeger::laufend();
+            assert!(traeger.laeuft());
+
+            traeger.beendet(Some(String::from(
+                "Netzwerkfehler: No buffer space available",
+            )));
+
+            assert!(!traeger.laeuft());
+            let text = verbraucht_melden(&traeger.ausgefallen()).to_string();
+            assert!(
+                text.contains("No buffer space available"),
+                "der gemeldete Grund fehlt: {text}"
+            );
+            assert!(text.contains(TRAEGER_FORT), "die Tatsache fehlt: {text}");
+        }
+
+        /// Endet die Aufgabe **ohne** Fehler, wird keiner erfunden.
+        ///
+        /// Auch das ist eine Auskunft, und zwar eine wertvolle: dann lag es
+        /// nicht am Socket, und wer sucht, muss anderswo suchen.
+        #[test]
+        fn ein_ende_ohne_fehler_erfindet_keinen() {
+            let traeger = Traeger::laufend();
+            traeger.beendet(None);
+
+            let grund = traeger.ausgefallen();
+            assert!(
+                grund.contains("ohne Fehler beendet"),
+                "hier wurde eine Ursache erfunden: {grund}"
             );
         }
 

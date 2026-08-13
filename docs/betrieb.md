@@ -124,7 +124,7 @@ Bediener stand dann vor einer toten Adresse ohne jeden Hinweis.
 | Adresse belegt | **endet** | Der Riegel gegen zwei Master an einem Strang. Wer zuerst da ist, hat die Adresse; der zweite darf den Bus nicht anfassen. |
 | Datenbank nicht zu öffnen | **endet** | Ohne Konfiguration wäre die Oberfläche eine Attrappe, in der jede Seite scheitert. |
 | Rahmenspeicher verbraucht | **endet** | Aus diesem Zustand führt kein Weg zurück (siehe unten). |
-| Karte verschwindet im Betrieb | **endet** | Mit dem TX/RX-Thread ist der Rahmenspeicher fort — derselbe Fall, nur später. |
+| TX/RX-Thread endet im Betrieb | **endet** | Mit dem TX/RX-Thread ist der Rahmenspeicher fort — derselbe Fall, nur später. |
 | Schnittstelle fehlt | läuft weiter | Der USB-Adapter kommt nach dem Umstecken wieder. |
 | Karte ausgeschaltet | läuft weiter | Ein `ip link set up` genügt, und der Dienst merkt es beim nächsten Versuch. |
 | `CAP_NET_RAW` fehlt | läuft weiter | Kommt nicht von selbst zurück — aber die Meldung im Busband ist vor Ort mehr wert als eine im Journal. |
@@ -176,12 +176,22 @@ Aufteilen**: Schnittstelle vorhanden, Karte eingeschaltet, `CAP_NET_RAW` da.
 Damit bleibt beim **Öffnen** als Restfall nur ein Rennen gegen einen im selben
 Augenblick gezogenen Stecker.
 
-**Der zweite Weg dorthin ist die Karte, die im Betrieb verschwindet.** Genau das
-tat der USB-Adapter. Dann scheitert der Socket, die Aufgabe von `ethercrab`
-kehrt mit einem Fehler zurück, und der TX/RX-Thread endet — **und nimmt beide
-Hälften des Rahmenspeichers mit**, denn herausgegeben werden sie nur bei einem
-geordneten Ende, nicht auf dem Fehlerweg. Das `MainDevice` bleibt dabei stehen
-und sieht unverändert aus.
+**Der zweite Weg dorthin ist der TX/RX-Thread, der im Betrieb endet.** Die
+Aufgabe von `ethercrab` kehrt mit einem Fehler zurück, der Thread endet — **und
+nimmt beide Hälften des Rahmenspeichers mit**, denn herausgegeben werden sie nur
+bei einem geordneten Ende, nicht auf dem Fehlerweg. Das `MainDevice` bleibt
+dabei stehen und sieht unverändert aus.
+
+Ein im Betrieb gezogener USB-Adapter ist ein Weg dorthin, aber **nicht der
+einzige, und die Meldung darf ihn nicht behaupten.** Genau das tat sie eine
+Zeitlang: der Grund stand fest verdrahtet als „die Karte ist im Betrieb
+verschwunden", während das Ergebnis der laufenden Aufgabe mit `let _ =`
+weggeworfen wurde. Im Feld endete der Dienst dann mehrfach am Tag mit dieser
+Meldung, und das Kernel-Log zeigte zu denselben Zeitpunkten *kein* Ereignis zur
+Karte — kein USB-Abgang, kein Trägerwechsel. Die einzige belastbare Auskunft
+fiel genau dort an, wo sie verworfen wurde. Sie wird jetzt festgehalten und
+wörtlich mitgemeldet; die Meldung nennt die Tatsache und hängt den gemeldeten
+Grund an.
 
 Ohne eine eigene Beobachtung wäre das von außen eine gewöhnliche
 Busstörung: die Leiter scannte alle 30 Sekunden weiter, jeder Versuch liefe in
