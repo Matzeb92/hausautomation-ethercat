@@ -44,9 +44,50 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     rollen_pruefen(stand, &mut verstoesse);
     geraete_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
+    wandtaster_pruefen(stand, &mut verstoesse);
     fahrzeiten_pruefen(stand, &mut verstoesse);
 
     verstoesse
+}
+
+/// Ein Wandtaster muss auf einem Gerät liegen, das wirklich ein Antrieb ist.
+///
+/// # Warum das eine Stimmigkeitsregel ist und keine Pruefung beim Anlegen
+///
+/// Beim Anlegen ist das Geraet ein Antrieb, sonst stuende es nicht zur Wahl.
+/// Kaputtgehen kann es **danach**: wer die Art eines Geraets von Rollladen auf
+/// Licht aendert oder ihm den Datenpunkt einer Richtung loest, hat einen Taster
+/// an der Wand, der lautlos nichts tut. Ohne Fahrpaar entsteht kein Fahrbefehl,
+/// und niemand koennte sagen, warum der Rollladen „nicht mehr geht".
+///
+/// Dieselbe Bauart wie alles hier: geprueft wird der Zustand, nicht der Vorgang.
+fn wandtaster_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+    let geraete: BTreeMap<i64, &StandGeraet> =
+        stand.geraete.iter().map(|geraet| (geraet.id, geraet)).collect();
+
+    for taster in &stand.antriebsverknuepfungen {
+        let (kennung, meldung) = match geraete.get(&taster.geraet_id) {
+            Some(geraet) if fahrpaar_von(geraet).is_some() => continue,
+            Some(geraet) => (
+                format!("wandtaster-ohne-antrieb:{}", taster.id),
+                format!(
+                    "{} fährt „{}“, aber das ist kein Antrieb — ein Wandtaster erzeugt einen \
+                     Fahrbefehl, und ohne Fahrpaar geht der ins Leere",
+                    taster.eingang.name, geraet.name
+                ),
+            ),
+            // Kann durch den Fremdschluessel nicht vorkommen; geraten wird
+            // trotzdem nicht.
+            None => (
+                format!("wandtaster-ohne-geraet:{}", taster.id),
+                format!(
+                    "{} fährt ein Gerät, das es nicht gibt",
+                    taster.eingang.name
+                ),
+            ),
+        };
+        verstoesse.push(Verstoss { kennung, meldung });
+    }
 }
 
 /// Ob die Laufzeitbegrenzung eine Referenzfahrt ueberhaupt zulaesst.

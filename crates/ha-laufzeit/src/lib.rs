@@ -357,12 +357,28 @@ impl Zyklus {
                 // vor dem Fehlschlag — daraus eine Flanke abzuleiten hiesse,
                 // einen Tastendruck zu erfinden, den niemand getan hat.
                 let queue = &self.eigene_befehle;
-                self.verknuepfungen.auswerten(&self.abbild, |befehl| {
-                    // Ist der Empfaenger fort, gibt es keinen Zyklus mehr, der
-                    // den Befehl ausfuehren koennte — dann ist auch dieser Takt
-                    // der letzte. Nichts, worauf hier zu reagieren waere.
-                    let _ = queue.senden(befehl);
-                });
+                // Die eine Auskunft, die ein Wandtaster auf einem Antrieb
+                // braucht: faehrt der Antrieb gerade? Nur die
+                // Sicherheitsschicht weiss es — waehrend der Umschaltpause
+                // fliesst kein Strom, und die Laufzeitbegrenzung beendet eine
+                // Fahrt, ohne dass es sonst jemand erfaehrt. Gefragt wird nach
+                // dem Antrieb und nicht nach dem Taster: ein Druck an der Wand
+                // stoppt auch eine Fahrt, die am Panel begonnen hat.
+                let fahrpaare = &self.fahrpaare;
+                let sicherheit = &self.sicherheit;
+                let faehrt = |antrieb: &DatenpunktId| {
+                    fahrpaare
+                        .nummer(antrieb)
+                        .is_some_and(|nummer| sicherheit.bestromt(nummer, jetzt).is_some())
+                };
+                self.verknuepfungen
+                    .auswerten(&self.abbild, jetzt, faehrt, |befehl| {
+                        // Ist der Empfaenger fort, gibt es keinen Zyklus mehr,
+                        // der den Befehl ausfuehren koennte — dann ist auch
+                        // dieser Takt der letzte. Nichts, worauf hier zu
+                        // reagieren waere.
+                        let _ = queue.senden(befehl);
+                    });
 
                 self.positionen_fortschreiben(jetzt);
             }
@@ -1250,7 +1266,7 @@ mod tests {
                 eingang: DatenpunktId::neu(EINGANG),
                 ausgang: DatenpunktId::neu(AUSGANG),
                 art,
-            }])
+            }], Vec::new())
         }
 
         /// Baut einen Zyklus mit einer Verknuepfung und einem Eingang, den der

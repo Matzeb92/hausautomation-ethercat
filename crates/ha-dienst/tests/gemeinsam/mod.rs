@@ -40,6 +40,13 @@ pub const TAKT: Duration = Duration::from_millis(5);
 pub const ANTRIEB_AUF: &str = "rollladen.auf";
 pub const ANTRIEB_AB: &str = "rollladen.ab";
 
+/// Ein zweiter Eingangskanal — ein zweigeteilter Wandtaster braucht zwei.
+pub const ZWEITER_EINGANG: &str = "mock.p1.k2";
+
+/// Namen der beiden Tasterhaelften, wenn sie benannt sind.
+pub const TASTER_AUF: &str = "taster.wz.auf";
+pub const TASTER_AB: &str = "taster.wz.ab";
+
 pub struct Anlage {
     pub zyklus: Zyklus,
     pub absender: Absender,
@@ -113,7 +120,7 @@ pub fn aufbauen() -> Anlage {
 /// rechnet in Takten von [`TAKT`] — er befragt keine Uhr, und der Test tut es
 /// auch nicht.
 pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, false)
+    antrieb_aufbauen(fahrzeit, false, false)
 }
 
 /// Wie `aufbauen_mit_antrieb`, aber der Rollladen steht schon **als Geraet** in
@@ -123,10 +130,23 @@ pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
 /// aus der Konfiguration, vor dem ersten Takt. Kein Test schickt sie hier von
 /// Hand hinunter.
 pub fn aufbauen_mit_antrieb_aus_der_datenbank(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, true)
+    antrieb_aufbauen(fahrzeit, true, false)
 }
 
-fn antrieb_aufbauen(fahrzeit: Duration, als_geraet: bool) -> (Anlage, Fahrbeobachter) {
+/// Wie `aufbauen_mit_antrieb_aus_der_datenbank`, dazu zwei Wandtaster auf dem
+/// Rollladen: [`EINGANG`] faehrt auf, [`ZWEITER_EINGANG`] faehrt ab.
+///
+/// Auch sie kommen den Weg des Betriebs: in die Datenbank, von dort in die
+/// Verknuepfungen, die der Zyklus vor dem ersten Takt bekommt.
+pub fn aufbauen_mit_wandtastern(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
+    antrieb_aufbauen(fahrzeit, true, true)
+}
+
+fn antrieb_aufbauen(
+    fahrzeit: Duration,
+    als_geraet: bool,
+    mit_wandtastern: bool,
+) -> (Anlage, Fahrbeobachter) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
     let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
@@ -172,6 +192,26 @@ fn antrieb_aufbauen(fahrzeit: Duration, als_geraet: bool) -> (Anlage, Fahrbeobac
                 ]),
             )
             .expect("Rollladen anlegen");
+    }
+
+    if mit_wandtastern {
+        let geraet_id = konfiguration
+            .geraete()
+            .expect("Geraete lesen")
+            .first()
+            .expect("der Rollladen steht in der Datenbank")
+            .id;
+        for (adresse, name, richtung) in [
+            (EINGANG, TASTER_AUF, "auf"),
+            (ZWEITER_EINGANG, TASTER_AB, "ab"),
+        ] {
+            konfiguration
+                .zuordnung_setzen(adresse, name, None)
+                .expect("Taster benennen");
+            konfiguration
+                .antriebsverknuepfung_anlegen(name, geraet_id, richtung)
+                .expect("Wandtaster anlegen");
+        }
     }
 
     let zuordnung = konfiguration

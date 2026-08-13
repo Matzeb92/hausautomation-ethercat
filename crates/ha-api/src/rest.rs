@@ -61,6 +61,14 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
             patch(verknuepfung_aendern).delete(verknuepfung_loeschen),
         )
         .route(
+            "/api/antriebsverknuepfungen",
+            post(antriebsverknuepfung_anlegen),
+        )
+        .route(
+            "/api/antriebsverknuepfungen/{id}",
+            patch(antriebsverknuepfung_aendern).delete(antriebsverknuepfung_loeschen),
+        )
+        .route(
             "/api/konfiguration",
             get(konfiguration_holen).put(konfiguration_einspielen),
         )
@@ -1027,8 +1035,13 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
 
 // ----- Verknuepfungen ------------------------------------------------------
 
+/// Beide Sorten in **einer** Antwort: die Oberflaeche zeigt sie in einem
+/// Abschnitt, und wer wissen will, was ein Taster tut, soll nicht zwei Anfragen
+/// zusammensetzen muessen.
 async fn verknuepfungen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
-    let zeilen = sperren(&welt.konfiguration).verknuepfungen()?;
+    let konfiguration = sperren(&welt.konfiguration);
+    let zeilen = konfiguration.verknuepfungen()?;
+    let taster = konfiguration.antriebsverknuepfungen()?;
     Ok(Json(json!({
         "verknuepfungen": zeilen.iter().map(|zeile| json!({
             "id": zeile.id,
@@ -1038,7 +1051,74 @@ async fn verknuepfungen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Valu
             "eingang_bezeichnung": zeile.eingang_bezeichnung,
             "ausgang_bezeichnung": zeile.ausgang_bezeichnung,
         })).collect::<Vec<_>>(),
+        "antriebsverknuepfungen": taster.iter().map(|zeile| json!({
+            "id": zeile.id,
+            "eingang": zeile.eingang,
+            "eingang_bezeichnung": zeile.eingang_bezeichnung,
+            "geraet_id": zeile.geraet_id,
+            "geraet": zeile.geraet,
+            "richtung": zeile.richtung,
+            // `false` heisst: das Geraet ist kein Antrieb (mehr). Der Taster
+            // taete nichts; der Stimmigkeitstrichter sagt es ausfuehrlich.
+            "fahrbar": zeile.antrieb.is_some(),
+        })).collect::<Vec<_>>(),
     })))
+}
+
+#[derive(Debug, Deserialize)]
+struct AntriebsverknuepfungWunsch {
+    eingang: String,
+    geraet_id: i64,
+    richtung: String,
+}
+
+/// Legt einen Wandtaster auf einem Antrieb an: dieser Eingang fährt dieses
+/// Gerät auf oder ab.
+async fn antriebsverknuepfung_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<AntriebsverknuepfungWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let id = sperren(&welt.konfiguration).antriebsverknuepfung_anlegen(
+        &wunsch.eingang,
+        wunsch.geraet_id,
+        &wunsch.richtung,
+    )?;
+    welt.stand_erneuern()?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+#[derive(Debug, Deserialize)]
+struct RichtungWunsch {
+    richtung: String,
+}
+
+/// Aendert die Fahrtrichtung. Wer Eingang oder Gerät wechseln will, meint einen
+/// anderen Taster — dieselbe Regel wie bei der Eingangsart.
+async fn antriebsverknuepfung_aendern(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<RichtungWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if !sperren(&welt.konfiguration).antriebsverknuepfung_richtung_setzen(id, &wunsch.richtung)? {
+        return Err(Fehler::NichtGefunden(format!(
+            "keine Antriebsverknüpfung mit der Nummer {id}"
+        )));
+    }
+    welt.stand_erneuern()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn antriebsverknuepfung_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if !sperren(&welt.konfiguration).antriebsverknuepfung_loeschen(id)? {
+        return Err(Fehler::NichtGefunden(format!(
+            "keine Antriebsverknüpfung mit der Nummer {id}"
+        )));
+    }
+    welt.stand_erneuern()?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1324,11 +1404,13 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
     match fehler {
         KonfigFehler::BusUnbekannt(_)
         | KonfigFehler::KanalUnbekannt(_)
+        | KonfigFehler::GeraetUnbekannt(_)
         | KonfigFehler::DatenpunktUnbekannt(_) => StatusCode::NOT_FOUND,
         KonfigFehler::NameVergeben(_)
         | KonfigFehler::NameAnKanalVergeben { .. }
         | KonfigFehler::NameIstFremdeKanaladresse { .. }
         | KonfigFehler::VerknuepfungVorhanden { .. }
+        | KonfigFehler::AntriebsverknuepfungVorhanden { .. }
         // Kein Fehler im Antrag, sondern ein Zustand, der ihm entgegensteht:
         // erst die Verknuepfungen loesen, dann den Namen.
         | KonfigFehler::DatenpunktInVerknuepfung { .. } => StatusCode::CONFLICT,
@@ -1341,6 +1423,7 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::EingangsartUnbekannt(_)
         | KonfigFehler::DatenpunktUnbenannt(_)
         | KonfigFehler::RichtungFalsch { .. }
+        | KonfigFehler::FahrtrichtungUnbekannt(_)
         | KonfigFehler::VerknuepfungAufSichSelbst(_) => StatusCode::BAD_REQUEST,
         // Kein Fehler im Antrag selbst, sondern im Stand, den er hergestellt
         // haette — dieselbe Sorte wie `DatenpunktInVerknuepfung` und deshalb

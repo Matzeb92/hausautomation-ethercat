@@ -247,6 +247,65 @@ Das Gedächtnis steht dabei je **Eingang**, nicht je Verknüpfung — sonst
 bräuchte die erste Verknüpfung eines Tasters die Flanke auf, und die
 Wechselschaltung schaltete nur das erste Licht.
 
+### Wandtaster auf Antrieben
+
+Ein Fahrausgang wird gefahren und nicht geschaltet — die Sicherheitsschicht
+weist einen Schaltbefehl darauf ab, und der Stimmigkeitstrichter lässt eine
+gewöhnliche Verknüpfung darauf gar nicht erst entstehen. Verknüpft wird deshalb
+nicht Kanal auf Kanal, sondern **Eingang auf Gerät, mit Richtung**; was daraus
+entsteht, ist ein `Befehl::Fahren` und geht denselben Weg wie jeder andere:
+Befehlsqueue, Sicherheitsschicht.
+
+Ein zweigeteilter Taster hat keine Stop-Taste. Die Regel lautet deshalb:
+
+| Zustand | Antippen | Gedrückthalten |
+|---|---|---|
+| Antrieb steht | fährt bis zur Endlage | fährt, solange gehalten wird |
+| Antrieb fährt | hält an, egal welche Taste | hält an; weiter halten tut nichts mehr |
+
+**Ob ein Druck ein Tipper oder ein Halten war, steht erst beim Loslassen
+fest.** Genau diese Lage hat das Panel auch — `pointerdown` sagt nicht, was
+gemeint ist —, und sie wird an der Wand genauso aufgelöst wie dort: beim
+Drücken geht sofort der **getastete** Befehl, begrenzt auf die Totmannfrist;
+solange die Taste liegt, wird er nachgeschickt; und die zweite Flanke
+entscheidet nachträglich, was es war. Die zweite Flanke ist damit nicht das
+Problem, sondern die Lösung — sie ist das `pointerup`.
+
+| | Panel | Wandtaster |
+|---|---|---|
+| Anfang | `pointerdown` | steigende Flanke |
+| Nachschub | alle 200 ms, solange der Finger liegt | alle 100 ms, solange der Eingang `true` meldet |
+| kurzes Ende | `pointerup` unter 250 ms | fallende Flanke unter 250 ms |
+| Ende ohne Ereignis | Tab weg, Netz weg | Klemme weg, Bus gestört |
+
+Die Beweislage ist am Eingang sogar besser. Am Panel muss `nachschubErlaubt`
+fünf Dinge positiv nachweisen, weil das Loslassen über einen Browser nie
+ankommen kann; am Eingang ist der Nachweis der Wert selbst, in jedem Takt
+frisch — und **unbekannt ist bereits nicht `true`**. Deshalb werden drei Fälle
+unterschieden und nicht zwei: `Digital(false)` ist ein beobachtetes Loslassen,
+alles andere ist keines. Bei unbekanntem Wert verfällt die Geste, es wird
+*nichts* gesendet, und der ausbleibende Nachschub hält den Antrieb an. Ein
+durchfahrender Befehl an dieser Stelle wäre eine Fahrt bis zur Endlage, die
+niemand befohlen hat.
+
+Die Auskunft „fährt der Antrieb gerade?" hat allein die Sicherheitsschicht —
+während der Umschaltpause fließt kein Strom, und die Laufzeitbegrenzung beendet
+eine Fahrt, ohne dass es sonst jemand erfährt. Sie wird als Frage in die
+Auswertung hineingereicht, wie der Ausgabeweg hinaus; `ha-kern` lernt dadurch
+keine Sicherheitsschicht kennen. Gefragt wird nach dem **Antrieb** und nicht
+nach dem Taster: ein Druck an der Wand stoppt auch eine Fahrt, die am Panel
+begonnen hat.
+
+Anders als beim Umschalten wird diese Entscheidung **nicht** in die
+Sicherheitsschicht verlegt, obwohl die Auskunft dabei einen Takt alt wird. Dort
+war die Falschheit systematisch — zwei Bedienstellen hoben sich gegenseitig
+auf —, hier ist sie das Zusammentreffen zweier Ereignisse im selben
+5-ms-Fenster, und beide Ausgänge sind vertretbar. Vor allem aber hängt der
+**Rest der Geste** an der Entscheidung: entschiede die Sicherheitsschicht still
+auf Halt, liefe der Nachschub weiter und der Antrieb nach dem Stoppen wieder
+an. Sie müsste dafür die ganze Geste samt Antippgrenze führen — sie erzwingt
+Grenzen, sie steuert nicht.
+
 ### Was eine Verknüpfung nicht überlebt
 
 Einen toten Prozess. Bis systemd neu gestartet hat, geht nichts — und während
@@ -507,6 +566,11 @@ müsste.
   (schaltet bei jeder Änderung um, in beide Richtungen). Verknüpft wird nur,
   was benannt ist; die Verknüpfung hängt an der Zuordnungszeile und nicht am
   Namen, deshalb überlebt sie ein Umbenennen.
+- **Wandtaster auf einem Antrieb** — ein Eingang fährt ein **Gerät** in eine
+  Richtung (`auf` oder `ab`). Eigene Zeile und eigene Tabelle, weil ein
+  Fahrausgang gefahren und nicht geschaltet wird; eine Eingangsart gibt es
+  dort nicht, die Geste *ist* die Tasterlogik. Derselbe Taster fährt denselben
+  Antrieb in höchstens eine Richtung.
 - **Szene** — benannter Satz von Zielzuständen.
 
 Alles davon legt der **Nutzer in der Oberfläche** an. Nichts davon steht im

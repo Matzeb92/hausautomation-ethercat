@@ -33,7 +33,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
-use ha_kern::verknuepfung::{Eingangsart, Verknuepfung, Verknuepfungen};
+use ha_kern::befehl::Fahrtrichtung;
+use ha_kern::verknuepfung::{
+    Antriebsverknuepfung, Eingangsart, Verknuepfung, Verknuepfungen,
+};
 use ha_kern::zuordnung::{Eintrag, Zuordnung};
 
 pub use abgleich::{Abgleich, Befund};
@@ -104,6 +107,7 @@ pub type Stimmigkeitspruefung = Box<dyn Fn(&Stand) -> Vec<Verstoss> + Send>;
 pub struct Stand {
     pub geraete: Vec<StandGeraet>,
     pub verknuepfungen: Vec<StandVerknuepfung>,
+    pub antriebsverknuepfungen: Vec<StandAntriebsverknuepfung>,
 }
 
 /// Ein Datenpunkt im [`Stand`]: Nummer zum Vergleichen, Name zum Melden.
@@ -132,6 +136,21 @@ pub struct StandVerknuepfung {
     pub id: i64,
     pub eingang: StandPunkt,
     pub ausgang: StandPunkt,
+}
+
+/// Ein Wandtaster auf einem Antrieb im [`Stand`].
+///
+/// Das Ziel steht als **Geraetenummer** und nicht als Datenpunkt: welche Kanaele
+/// dazugehoeren, sagen die Rollen des Geraets, und ob es ueberhaupt ein Antrieb
+/// ist, deutet erst `ha-api`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandAntriebsverknuepfung {
+    pub id: i64,
+    pub eingang: StandPunkt,
+    pub geraet_id: i64,
+    /// `"auf"` oder `"ab"`. Wie `art` bei der Verknuepfung: als Text, dieses
+    /// Crate deutet sie nicht.
+    pub richtung: String,
 }
 
 /// Ein Bus, wie er gespeichert ist.
@@ -180,6 +199,24 @@ pub struct VerknuepfungZeile {
     pub art: String,
     pub eingang_bezeichnung: Option<String>,
     pub ausgang_bezeichnung: Option<String>,
+}
+
+/// Ein Wandtaster auf einem Antrieb, wie er gespeichert ist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AntriebsverknuepfungZeile {
+    pub id: i64,
+    pub eingang: String,
+    pub eingang_bezeichnung: Option<String>,
+    pub geraet_id: i64,
+    pub geraet: String,
+    /// `"auf"` oder `"ab"`.
+    pub richtung: String,
+    /// Der Datenpunkt, der das Fahrpaar benennt — die `auf`-Rolle des Geraets.
+    ///
+    /// `None` heisst: dieses Geraet hat keine `auf`-Rolle und ist damit kein
+    /// Antrieb. Der Taster taete dann nichts; der Stimmigkeitstrichter meldet
+    /// es.
+    pub antrieb: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,9 +358,31 @@ impl Konfiguration {
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
+        let antriebsverknuepfungen = self
+            .verbindung
+            .prepare(
+                "SELECT a.id, ein.id, ein.datenpunkt, a.geraet_id, a.richtung
+                 FROM antriebsverknuepfung a
+                 JOIN zuordnung ein ON ein.id = a.eingang_id
+                 ORDER BY a.id",
+            )?
+            .query_map([], |zeile| {
+                Ok(StandAntriebsverknuepfung {
+                    id: zeile.get(0)?,
+                    eingang: StandPunkt {
+                        zuordnung_id: zeile.get(1)?,
+                        name: zeile.get(2)?,
+                    },
+                    geraet_id: zeile.get(3)?,
+                    richtung: zeile.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(Stand {
             geraete,
             verknuepfungen,
+            antriebsverknuepfungen,
         })
     }
 
@@ -1018,6 +1077,129 @@ impl Konfiguration {
         })
     }
 
+    // ----- Wandtaster auf Antrieben ----------------------------------------
+
+    /// Alle Antriebsverknuepfungen, wie die Konfigurationsansicht sie zeigt.
+    pub fn antriebsverknuepfungen(&self) -> Result<Vec<AntriebsverknuepfungZeile>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT a.id, ein.datenpunkt, ein.bezeichnung, g.id, g.name, a.richtung, auf.datenpunkt
+             FROM antriebsverknuepfung a
+             JOIN zuordnung ein ON ein.id = a.eingang_id
+             JOIN geraet g ON g.id = a.geraet_id
+             LEFT JOIN geraet_datenpunkt gd
+                    ON gd.geraet_id = g.id AND gd.rolle = 'auf'
+             LEFT JOIN zuordnung auf ON auf.id = gd.zuordnung_id
+             ORDER BY g.name, ein.datenpunkt",
+        )?;
+        let zeilen = abfrage
+            .query_map([], |zeile| {
+                Ok(AntriebsverknuepfungZeile {
+                    id: zeile.get(0)?,
+                    eingang: zeile.get(1)?,
+                    eingang_bezeichnung: zeile.get(2)?,
+                    geraet_id: zeile.get(3)?,
+                    geraet: zeile.get(4)?,
+                    richtung: zeile.get(5)?,
+                    antrieb: zeile.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(zeilen)
+    }
+
+    /// Legt einen Wandtaster auf einem Antrieb an. Liefert seine Nummer.
+    ///
+    /// Geprueft wird, was der Nutzer sofort erklaert bekommen soll: der Eingang
+    /// muss **benannt** sein und ein Eingang, die Richtung muss `auf` oder `ab`
+    /// heissen, das Geraet muss es geben, und dieselbe Strecke darf es nicht
+    /// zweimal geben.
+    ///
+    /// **Nicht** geprueft wird hier, ob das Geraet ein Antrieb ist: dieses Crate
+    /// deutet keine Geraetearten. Das erledigt der Stimmigkeitstrichter in
+    /// `ha-api`, und zwar am Zustand statt am Vorgang — sonst faende niemand den
+    /// Taster, der erst dadurch ins Leere zeigt, dass jemand das Geraet spaeter
+    /// zu einem Licht macht.
+    pub fn antriebsverknuepfung_anlegen(
+        &mut self,
+        eingang: &str,
+        geraet_id: i64,
+        richtung: &str,
+    ) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| {
+            if Fahrtrichtung::aus_text(richtung).is_none() {
+                return Err(KonfigFehler::FahrtrichtungUnbekannt(richtung.to_owned()));
+            }
+            let eingang_id = k.zuordnung_id_pruefen(eingang, Leserichtung::Eingang)?;
+            let geraet = k.geraet_name(geraet_id)?;
+
+            let vorhanden: Option<i64> = k
+                .verbindung
+                .query_row(
+                    "SELECT id FROM antriebsverknuepfung
+                     WHERE eingang_id = ?1 AND geraet_id = ?2",
+                    params![eingang_id, geraet_id],
+                    |zeile| zeile.get(0),
+                )
+                .optional()?;
+            if vorhanden.is_some() {
+                return Err(KonfigFehler::AntriebsverknuepfungVorhanden {
+                    eingang: eingang.to_owned(),
+                    geraet,
+                });
+            }
+
+            k.verbindung.execute(
+                "INSERT INTO antriebsverknuepfung (eingang_id, geraet_id, richtung)
+                 VALUES (?1, ?2, ?3)",
+                params![eingang_id, geraet_id, richtung],
+            )?;
+            Ok(k.verbindung.last_insert_rowid())
+        })
+    }
+
+    /// Aendert die Fahrtrichtung. `false` heisst: es gibt keine mit dieser
+    /// Nummer.
+    pub fn antriebsverknuepfung_richtung_setzen(
+        &mut self,
+        id: i64,
+        richtung: &str,
+    ) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            if Fahrtrichtung::aus_text(richtung).is_none() {
+                return Err(KonfigFehler::FahrtrichtungUnbekannt(richtung.to_owned()));
+            }
+            let betroffen = k.verbindung.execute(
+                "UPDATE antriebsverknuepfung SET richtung = ?2 WHERE id = ?1",
+                params![id, richtung],
+            )?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    /// Loescht einen Wandtaster. `false` heisst: es gab keinen mit dieser Nummer.
+    pub fn antriebsverknuepfung_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let betroffen = k.verbindung.execute(
+                "DELETE FROM antriebsverknuepfung WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    /// Der Name eines Geraets, oder ein Fehler, wenn es keines mit dieser
+    /// Nummer gibt.
+    fn geraet_name(&self, geraet_id: i64) -> Result<String, KonfigFehler> {
+        self.verbindung
+            .query_row(
+                "SELECT name FROM geraet WHERE id = ?1",
+                params![geraet_id],
+                |zeile| zeile.get(0),
+            )
+            .optional()?
+            .ok_or(KonfigFehler::GeraetUnbekannt(geraet_id))
+    }
+
     /// Baut die Verknuepfungen, die der Buszyklus auswertet.
     ///
     /// Anders als bei der Zuordnung wird hier **nicht** gegen das Scanergebnis
@@ -1040,7 +1222,27 @@ impl Konfiguration {
                 })
             })
             .collect();
-        Ok(Verknuepfungen::neu(eintraege))
+
+        // Der Antrieb wird ueber die `auf`-Rolle seines Geraets benannt: ein
+        // Fahrbefehl nimmt jeden der beiden Datenpunkte eines Paares als
+        // Kennung an. Ein Geraet ohne `auf`-Rolle ist kein Antrieb — die Zeile
+        // faellt hier weg statt zu raten, und der Stimmigkeitstrichter sagt
+        // dem Nutzer warum.
+        let antriebe = self
+            .antriebsverknuepfungen()?
+            .into_iter()
+            .filter_map(|zeile| {
+                let antrieb = zeile.antrieb?;
+                let richtung = Fahrtrichtung::aus_text(&zeile.richtung)?;
+                Some(Antriebsverknuepfung {
+                    eingang: DatenpunktId::neu(zeile.eingang),
+                    antrieb: DatenpunktId::neu(antrieb),
+                    richtung,
+                })
+            })
+            .collect();
+
+        Ok(Verknuepfungen::neu(eintraege, antriebe))
     }
 
     /// Die Nummer der Zuordnungszeile eines benannten Datenpunkts, samt
@@ -1078,7 +1280,28 @@ impl Konfiguration {
     ///
     /// Fuer die Meldung beim Loesen eines Namens: der Nutzer soll lesen, was er
     /// gerade verlieren wuerde, und nicht raten muessen.
+    ///
+    /// **Die Wandtaster auf Antrieben zaehlen mit.** Sie haengen mit
+    /// `ON DELETE CASCADE` an derselben Zuordnungszeile; ohne diese Zeile
+    /// loeschte das Loesen eines Namens sie lautlos mit.
     fn verknuepfungen_an(&self, datenpunkt: &str) -> Result<Vec<String>, KonfigFehler> {
+        let mut an_antrieben = self.verbindung.prepare(
+            "SELECT ein.datenpunkt, a.richtung, g.name
+             FROM antriebsverknuepfung a
+             JOIN zuordnung ein ON ein.id = a.eingang_id
+             JOIN geraet g ON g.id = a.geraet_id
+             WHERE ein.datenpunkt = ?1
+             ORDER BY g.name",
+        )?;
+        let mut zeilen = an_antrieben
+            .query_map(params![datenpunkt], |zeile| {
+                let eingang: String = zeile.get(0)?;
+                let richtung: String = zeile.get(1)?;
+                let geraet: String = zeile.get(2)?;
+                Ok(format!("{eingang} → {geraet} ({richtung})"))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
         let mut abfrage = self.verbindung.prepare(
             "SELECT ein.datenpunkt, aus.datenpunkt
              FROM verknuepfung v
@@ -1087,13 +1310,15 @@ impl Konfiguration {
              WHERE ein.datenpunkt = ?1 OR aus.datenpunkt = ?1
              ORDER BY ein.datenpunkt, aus.datenpunkt",
         )?;
-        let zeilen = abfrage
-            .query_map(params![datenpunkt], |zeile| {
-                let eingang: String = zeile.get(0)?;
-                let ausgang: String = zeile.get(1)?;
-                Ok(format!("{eingang} → {ausgang}"))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        zeilen.extend(
+            abfrage
+                .query_map(params![datenpunkt], |zeile| {
+                    let eingang: String = zeile.get(0)?;
+                    let ausgang: String = zeile.get(1)?;
+                    Ok(format!("{eingang} → {ausgang}"))
+                })?
+                .collect::<Result<Vec<_>, _>>()?,
+        );
         Ok(zeilen)
     }
 
@@ -1474,6 +1699,30 @@ impl Konfiguration {
             })
             .collect();
 
+        // Der Raum steht dabei, weil erst „Name im Raum" ein Geraet eindeutig
+        // macht — zwei Raeume duerfen einen „Rollladen" haben.
+        let geraeteraeume: BTreeMap<i64, Option<String>> = self
+            .geraete()?
+            .into_iter()
+            .map(|geraet| {
+                (
+                    geraet.id,
+                    geraet.raum.and_then(|id| raum_namen.get(&id).cloned()),
+                )
+            })
+            .collect();
+
+        let antriebsverknuepfungen = self
+            .antriebsverknuepfungen()?
+            .into_iter()
+            .map(|zeile| sicherung::AntriebsverknuepfungSicherung {
+                eingang: zeile.eingang,
+                raum: geraeteraeume.get(&zeile.geraet_id).cloned().flatten(),
+                geraet: zeile.geraet,
+                richtung: zeile.richtung,
+            })
+            .collect();
+
         Ok(Sicherung {
             schema_version: SCHEMA_VERSION,
             busse,
@@ -1486,6 +1735,7 @@ impl Konfiguration {
                 .collect(),
             geraete,
             verknuepfungen,
+            antriebsverknuepfungen,
         })
     }
 
@@ -1604,6 +1854,11 @@ impl Konfiguration {
             }
         }
 
+        // Erst „Raum, Name" macht ein Geraet eindeutig — zwei Raeume duerfen
+        // einen „Rollladen" haben. Die Antriebsverknuepfungen schlagen darin
+        // nach, wenn die Zeilen stehen.
+        let mut geraet_ids: BTreeMap<(Option<String>, String), i64> = BTreeMap::new();
+
         for geraet in &sicherung.geraete {
             let raum_id = match &geraet.raum {
                 Some(name) => Some(*raum_ids.get(name).ok_or_else(|| {
@@ -1628,6 +1883,7 @@ impl Konfiguration {
                 ],
             )?;
             let geraet_id = transaktion.last_insert_rowid();
+            geraet_ids.insert((geraet.raum.clone(), geraet.name.clone()), geraet_id);
 
             for (rolle, datenpunkt) in &geraet.rollen {
                 let zuordnung_id = *zuordnung_ids.get(datenpunkt).ok_or_else(|| {
@@ -1686,6 +1942,34 @@ impl Konfiguration {
             transaktion.execute(
                 "INSERT INTO verknuepfung (eingang_id, ausgang_id, art) VALUES (?1, ?2, ?3)",
                 params![eingang_id, ausgang_id, verknuepfung.art],
+            )?;
+        }
+
+        for taster in &sicherung.antriebsverknuepfungen {
+            if Fahrtrichtung::aus_text(&taster.richtung).is_none() {
+                return Err(KonfigFehler::FahrtrichtungUnbekannt(taster.richtung.clone()));
+            }
+            let eingang_id = *zuordnung_ids.get(&taster.eingang).ok_or_else(|| {
+                KonfigFehler::SicherungUnschluessig(format!(
+                    "der Wandtaster auf {:?} nennt den Datenpunkt {:?}, den es in der Sicherung \
+                     nicht gibt",
+                    taster.geraet, taster.eingang
+                ))
+            })?;
+            let geraet_id = *geraet_ids
+                .get(&(taster.raum.clone(), taster.geraet.clone()))
+                .ok_or_else(|| {
+                    KonfigFehler::SicherungUnschluessig(format!(
+                        "der Wandtaster auf {:?} nennt ein Gerät, das es in der Sicherung nicht \
+                         gibt",
+                        taster.geraet
+                    ))
+                })?;
+
+            transaktion.execute(
+                "INSERT INTO antriebsverknuepfung (eingang_id, geraet_id, richtung)
+                 VALUES (?1, ?2, ?3)",
+                params![eingang_id, geraet_id, taster.richtung],
             )?;
         }
 
@@ -1789,6 +2073,14 @@ pub enum KonfigFehler {
         eingang: String,
         ausgang: String,
     },
+    /// Eine Fahrtrichtung, die dieser Programmstand nicht kennt.
+    FahrtrichtungUnbekannt(String),
+    /// Ein Geraet mit dieser Nummer gibt es nicht.
+    GeraetUnbekannt(i64),
+    AntriebsverknuepfungVorhanden {
+        eingang: String,
+        geraet: String,
+    },
     /// Der Name soll geloest werden, aber es haengen Verknuepfungen daran.
     ///
     /// Sie mitzuloeschen waere ein stiller Verlust von Konfiguration, siehe
@@ -1883,6 +2175,17 @@ impl fmt::Display for KonfigFehler {
                 f,
                 "{eingang} schaltet {ausgang} bereits — eine zweite Verknüpfung derselben \
                  Strecke würde bei jedem Druck zweimal umschalten und damit gar nichts"
+            ),
+            Self::FahrtrichtungUnbekannt(richtung) => write!(
+                f,
+                "unbekannte Fahrtrichtung: {richtung} — möglich sind „auf“ und „ab“"
+            ),
+            Self::GeraetUnbekannt(id) => write!(f, "es gibt kein Gerät mit der Nummer {id}"),
+            Self::AntriebsverknuepfungVorhanden { eingang, geraet } => write!(
+                f,
+                "{eingang} fährt „{geraet}“ bereits — derselbe Taster fährt denselben Antrieb \
+                 in höchstens eine Richtung, sonst entstünden bei jedem Druck zwei \
+                 gegenläufige Fahrbefehle"
             ),
             Self::DatenpunktInVerknuepfung {
                 datenpunkt,

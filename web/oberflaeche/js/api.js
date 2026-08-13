@@ -164,6 +164,17 @@ export const verknuepfungArtSetzen = (id, art) =>
 
 export const verknuepfungLoeschen = (id) => anfragen("DELETE", `/api/verknuepfungen/${id}`);
 
+// Wandtaster auf Antrieben. Gelesen werden sie mit `verknuepfungen()` — beide
+// Sorten kommen in einer Antwort, weil sie in einem Abschnitt stehen.
+export const antriebsverknuepfungAnlegen = (eingang, geraet_id, richtung) =>
+  anfragen("POST", "/api/antriebsverknuepfungen", { eingang, geraet_id, richtung });
+
+export const antriebsverknuepfungRichtungSetzen = (id, richtung) =>
+  anfragen("PATCH", `/api/antriebsverknuepfungen/${id}`, { richtung });
+
+export const antriebsverknuepfungLoeschen = (id) =>
+  anfragen("DELETE", `/api/antriebsverknuepfungen/${id}`);
+
 // ----- Sicherung -------------------------------------------------------------
 
 export const konfigurationHolen = () => holen("/api/konfiguration");

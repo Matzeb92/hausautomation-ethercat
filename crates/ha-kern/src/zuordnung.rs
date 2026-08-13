@@ -364,7 +364,7 @@ mod tests {
                     eingang: DatenpunktId::neu("taster.flur"),
                     ausgang: DatenpunktId::neu("licht.flur"),
                     art: Eingangsart::Taster,
-                }]),
+                }], Vec::new()),
                 fahrpaare: Fahrpaare::leer(),
             }),
             Ok(())

@@ -35,7 +35,13 @@ use crate::KonfigFehler;
 /// **Eine gelaufene Migration wird nie geaendert.** Wer das Schema anpassen
 /// will, haengt eine neue an — sonst haben bestehende Anlagen ein anderes
 /// Schema als neue.
-const MIGRATIONEN: &[&str] = &[MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4];
+const MIGRATIONEN: &[&str] = &[
+    MIGRATION_1,
+    MIGRATION_2,
+    MIGRATION_3,
+    MIGRATION_4,
+    MIGRATION_5,
+];
 
 /// Schemaversion, die dieser Programmstand herstellt.
 pub const SCHEMA_VERSION: u32 = MIGRATIONEN.len() as u32;
@@ -230,6 +236,51 @@ const MIGRATION_4: &str = r#"
 -- faehrt weiter wie bisher, seine Position bleibt unbekannt, und die
 -- Oberflaeche sagt warum. Keine erfundenen Werte.
 ALTER TABLE geraet ADD COLUMN fahrzeit_ms INTEGER;
+"#;
+
+/// Wandtaster auf Antrieben: dieser Taster faehrt auf, jener ab.
+const MIGRATION_5: &str = r#"
+-- Ein Eingang faehrt einen Antrieb in eine Richtung.
+--
+-- # Warum eine zweite Tabelle und keine Spalten in `verknuepfung`
+--
+-- Weil es nicht dieselbe Zeile ist. Die Spalten sind wirklich verschieden:
+-- `art` (Taster/Schalter) ergibt fuer einen Antrieb keinen Sinn — ein
+-- Wandtaster fuer Rollladen ist immer ein Taster, die Geste **ist** die
+-- Tasterlogik —, und `richtung` ergibt fuer ein Licht keinen Sinn. Nullbare
+-- Spalten samt CHECK, welche davon gerade gilt, waeren zwei Tabellen in einer.
+--
+-- Dazu kommt, was eine Migration an einer bestehenden Anlage anrichten darf:
+-- `ausgang_id` nullbar zu machen hiesse in SQLite, die Tabelle neu zu bauen und
+-- die Daten umzukopieren. `CREATE TABLE` kann nichts kaputtmachen.
+--
+-- Und die Regel „keine Verknuepfung auf einem Fahrausgang" bleibt fuer
+-- `verknuepfung` woertlich wahr — keine Ausnahme, die dort hineingeschnitzt
+-- werden muss.
+--
+-- # Warum auf `geraet` verwiesen wird und nicht auf zwei Kanaele
+--
+-- Ein Fahrausgang wird gefahren und nicht geschaltet. Verknuepft wird deshalb
+-- Eingang auf **Geraet**, mit Richtung; was daraus entsteht, ist ein
+-- Fahrbefehl. Welche zwei Kanaele das sind, weiss das Geraet ueber seine
+-- Rollen, und dass sie zusammengehoeren, erzwingt die Sicherheitsschicht ueber
+-- das Fahrpaar.
+--
+-- # Warum die Eindeutigkeit ohne die Richtung steht
+--
+-- Derselbe Taster faehrt denselben Antrieb in hoechstens **eine** Richtung.
+-- Sonst erzeugte ein Druck zwei gegenlaeufige Fahrbefehle, und welcher gilt,
+-- entschiede die Reihenfolge der Liste.
+CREATE TABLE antriebsverknuepfung (
+    id         INTEGER PRIMARY KEY,
+    eingang_id INTEGER NOT NULL REFERENCES zuordnung(id) ON DELETE CASCADE,
+    geraet_id  INTEGER NOT NULL REFERENCES geraet(id)    ON DELETE CASCADE,
+    richtung   TEXT    NOT NULL CHECK (richtung IN ('auf', 'ab')),
+    UNIQUE (eingang_id, geraet_id)
+);
+
+CREATE INDEX antriebsverknuepfung_nach_eingang ON antriebsverknuepfung (eingang_id);
+CREATE INDEX antriebsverknuepfung_nach_geraet ON antriebsverknuepfung (geraet_id);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

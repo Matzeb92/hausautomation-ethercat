@@ -28,6 +28,28 @@ pub struct Sicherung {
     pub raeume: Vec<RaumSicherung>,
     pub geraete: Vec<GeraetSicherung>,
     pub verknuepfungen: Vec<VerknuepfungSicherung>,
+    /// Die Wandtaster auf Antrieben.
+    ///
+    /// `#[serde(default)]`, damit eine Sicherung aus einem Stand ohne diese
+    /// Tabelle lesbar bleibt — sie hat dann eben keine.
+    #[serde(default)]
+    pub antriebsverknuepfungen: Vec<AntriebsverknuepfungSicherung>,
+}
+
+/// Ein Wandtaster auf einem Antrieb in der Sicherungsdatei.
+///
+/// Wie ueberall hier Namen statt Zaehlnummern — das Ziel ist der **Geraetename**
+/// und nicht seine Nummer, damit `taster.wz.ab → Rollladen Süd (ab)` dasteht.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AntriebsverknuepfungSicherung {
+    pub eingang: String,
+    /// Name des Geraets. Er ist je Raum eindeutig; steht ein Raum dabei, gehoert
+    /// er dazu.
+    pub geraet: String,
+    /// Name des Raums, in dem das Geraet steht — `None` heisst „ohne Raum".
+    pub raum: Option<String>,
+    /// `"auf"` oder `"ab"`.
+    pub richtung: String,
 }
 
 /// Eine Verknuepfung in der Sicherungsdatei.

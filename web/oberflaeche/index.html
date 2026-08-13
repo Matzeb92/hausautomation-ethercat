@@ -251,6 +251,35 @@
               <button class="taste" type="submit">Anlegen</button>
             </form>
             <ol id="verknuepfungen-liste" class="liste"></ol>
+
+            <h3>Wandtaster für Antriebe</h3>
+            <p class="leise">
+              Ein Rollladen wird gefahren und nicht geschaltet: verknüpft wird
+              deshalb nicht Kanal auf Kanal, sondern Eingang auf <em>Gerät</em>,
+              mit Richtung. Kurzes Antippen fährt bis in die Endlage, Gedrückthalten
+              fährt nur, solange die Taste liegt — und während der Fahrt hält jede
+              der beiden Tasten an. Ein zweigeteilter Taster braucht deshalb keine
+              Stop-Taste.
+            </p>
+            <form id="antriebsverknuepfung-anlegen" class="zeilenformular">
+              <label class="feld">
+                <span>Eingang</span>
+                <select name="eingang" required></select>
+              </label>
+              <label class="feld">
+                <span>fährt</span>
+                <select name="geraet" required></select>
+              </label>
+              <label class="feld">
+                <span>Richtung</span>
+                <select name="richtung">
+                  <option value="auf">auf</option>
+                  <option value="ab">ab</option>
+                </select>
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="antriebsverknuepfungen-liste" class="liste"></ol>
           </section>
 
           <section class="block" id="abschnitt-sicherung">

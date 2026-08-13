@@ -1,0 +1,241 @@
+//! Durchstich fuer den Wandtaster am Rollladen: von der Flanke bis ins
+//! Prozessabbild.
+//!
+//! Die vollstaendige Kette, nur mit dem Mock an der Stelle der Klemme: der
+//! Eingang meldet einen Tastendruck, der Zyklus wertet die Verknuepfung aus,
+//! der entstehende Fahrbefehl geht durch die **Befehlsqueue** und von dort
+//! durch die Sicherheitsschicht auf die beiden Ausgaenge.
+//!
+//! **Der Gestenautomat selbst hat seine Tests in `ha-kern`.** Hier wird
+//! geprueft, was dort niemand sehen kann: dass wirklich ein Antrieb faehrt,
+//! dass die Auskunft „faehrt gerade" aus der Sicherheitsschicht ankommt — und
+//! dass die Richtungsverriegelung dabei haelt. Der Mock zaehlt jeden Takt mit,
+//! in dem beide Richtungen bestromt waren; dieser Zaehler muss null bleiben.
+//!
+//! Ein Befehl aus der Auswertung wird erst im **naechsten** Takt angewendet:
+//! eine Verknuepfung ist eine Befehlsquelle und kein zweiter Weg an der
+//! Sicherheitsschicht vorbei. Die Tests fahren deshalb immer mindestens zwei
+//! Takte, bevor sie hinsehen.
+
+mod gemeinsam;
+
+use std::time::{Duration, Instant};
+
+use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Wert};
+
+use gemeinsam::{
+    aufbauen_mit_wandtastern, Anlage, ANTRIEB_AB, ANTRIEB_AUF, EINGANG, TAKT, ZWEITER_EINGANG,
+};
+
+/// Eine volle Fahrt von Endlage zu Endlage.
+const FAHRZEIT: Duration = Duration::from_secs(20);
+
+fn takte(anlage: &mut Anlage, jetzt: Instant, anzahl: u32) -> Instant {
+    let mut jetzt = jetzt;
+    for _ in 0..anzahl {
+        anlage.zyklus.schritt_um(jetzt).expect("der Bus steht");
+        jetzt += TAKT;
+    }
+    jetzt
+}
+
+/// Wie viele Takte auf `dauer` gehen.
+fn in_takten(dauer: Duration) -> u32 {
+    (dauer.as_micros() / TAKT.as_micros()) as u32
+}
+
+/// Die Taste druecken oder loslassen — so, wie es die Klemme meldet.
+fn taste(anlage: &Anlage, kanal: &str, gedrueckt: bool) {
+    anlage
+        .geber
+        .setzen(&Kanaladresse::neu(kanal), Wert::Digital(gedrueckt))
+        .expect("der Kanal gehoert zur Beispielbestueckung");
+}
+
+/// Was gerade wirklich bestromt ist: (auf, ab).
+fn ausgaenge(anlage: &Anlage) -> (bool, bool) {
+    let stand = anlage.verteiler.lesen();
+    let lesen = |name: &str| stand.lesen(&DatenpunktId::neu(name)) == Some(Wert::Digital(true));
+    (lesen(ANTRIEB_AUF), lesen(ANTRIEB_AB))
+}
+
+/// Kurzes Antippen faehrt bis in die Endlage — auch nachdem der Finger laengst
+/// weg ist.
+///
+/// Beim Druecken geht nur der getastete Befehl; ohne das Loslassen stuende der
+/// Antrieb nach 300 ms. Dass er weiterfaehrt, ist der Beweis, dass die fallende
+/// Flanke als Tipper gedeutet und der durchfahrende Befehl nachgeschickt wurde.
+#[test]
+fn ein_tipper_an_der_wand_faehrt_bis_zur_endlage() {
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    taste(&anlage, ZWEITER_EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    assert_eq!(
+        ausgaenge(&anlage),
+        (false, true),
+        "der Druck haette den Antrieb anlaufen lassen muessen"
+    );
+
+    // Innerhalb der Antippgrenze wieder los.
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_millis(100)));
+    taste(&anlage, ZWEITER_EINGANG, false);
+    jetzt = takte(&mut anlage, jetzt, 2);
+
+    // Weit ueber die Totmannfrist hinaus: ein getasteter Befehl waere hier
+    // laengst abgelaufen.
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_secs(2)));
+    assert_eq!(
+        ausgaenge(&anlage),
+        (false, true),
+        "der Tipper haette bis zur Endlage durchfahren muessen"
+    );
+
+    // Und er kommt auch dort an.
+    takte(&mut anlage, jetzt, in_takten(FAHRZEIT));
+    assert_eq!(beobachter.position_promille(), 1000);
+    assert_eq!(beobachter.verstoesse(), 0);
+}
+
+/// Gedrueckthalten faehrt, solange gehalten wird — und **nur** solange.
+///
+/// Das Aufhoeren ist dabei die Sicherheitsfunktion: der Nachschub haelt die
+/// Fahrt am Leben, sein Ausbleiben beendet sie.
+#[test]
+fn gedrueckthalten_faehrt_nur_solange_gehalten_wird() {
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    taste(&anlage, ZWEITER_EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 2);
+
+    // Zwei Sekunden halten — der Nachschub traegt ueber jede Totmannfrist.
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_secs(2)));
+    assert_eq!(ausgaenge(&anlage), (false, true), "der Nachschub blieb aus");
+    let unterwegs = beobachter.position_promille();
+    assert!(unterwegs > 0 && unterwegs < 1000, "steht bei {unterwegs}");
+
+    // Ueber der Antippgrenze losgelassen: ein Halt, keine volle Fahrt.
+    taste(&anlage, ZWEITER_EINGANG, false);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    assert_eq!(ausgaenge(&anlage), (false, false));
+
+    // Und er bleibt stehen, wo er war.
+    takte(&mut anlage, jetzt, in_takten(Duration::from_secs(2)));
+    assert_eq!(beobachter.position_promille(), unterwegs);
+    assert_eq!(beobachter.verstoesse(), 0);
+}
+
+/// Zweigeteilte Taster haben keine Stop-Taste: waehrend der Fahrt haelt jede
+/// der beiden Tasten an.
+///
+/// Hier faehrt der Antrieb wegen der einen Taste und wird von der **anderen**
+/// gestoppt — das ist zugleich die Probe darauf, dass die Auskunft „faehrt
+/// gerade" wirklich aus der Sicherheitsschicht kommt und nicht aus der Geste
+/// des Tasters, der gedrueckt wurde.
+#[test]
+fn die_andere_taste_stoppt_die_fahrt() {
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    // Antippen: faehrt ab, bis zur Endlage.
+    taste(&anlage, ZWEITER_EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    taste(&anlage, ZWEITER_EINGANG, false);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_secs(3)));
+    assert_eq!(ausgaenge(&anlage), (false, true));
+
+    // Jetzt die Auf-Taste antippen. Sie faehrt nicht auf — sie stoppt.
+    taste(&anlage, EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 3);
+    assert_eq!(
+        ausgaenge(&anlage),
+        (false, false),
+        "die Gegentaste haette anhalten muessen, statt umzukehren"
+    );
+    let angehalten = beobachter.position_promille();
+
+    // Weiter halten faehrt nicht an: der Druck war ein Halt und ist erledigt.
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_secs(1)));
+    assert_eq!(ausgaenge(&anlage), (false, false));
+
+    // Auch das Loslassen erzeugt nichts mehr.
+    taste(&anlage, EINGANG, false);
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_secs(1)));
+    assert_eq!(ausgaenge(&anlage), (false, false));
+    assert_eq!(beobachter.position_promille(), angehalten);
+
+    // Der naechste Druck faehrt wieder — und zwar auf.
+    taste(&anlage, EINGANG, true);
+    takte(&mut anlage, jetzt, 3);
+    assert_eq!(ausgaenge(&anlage), (true, false));
+    assert_eq!(beobachter.verstoesse(), 0);
+}
+
+/// Beide Tasten zugleich gedrueckt: die Verriegelung haelt, im Prozessabbild.
+///
+/// Der Fall, der nie passieren darf, und der einzige Ort, an dem er sich
+/// nachweisen laesst — der Mock zaehlt jeden Takt mit, in dem beide Richtungen
+/// Strom fuehrten.
+#[test]
+fn zwei_tasten_zugleich_bestromen_nie_beide_richtungen() {
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    for _ in 0..5 {
+        taste(&anlage, EINGANG, true);
+        taste(&anlage, ZWEITER_EINGANG, true);
+        jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_millis(400)));
+
+        let (auf, ab) = ausgaenge(&anlage);
+        assert!(!(auf && ab), "beide Richtungen zugleich bestromt");
+
+        taste(&anlage, EINGANG, false);
+        taste(&anlage, ZWEITER_EINGANG, false);
+        jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_millis(400)));
+    }
+
+    assert_eq!(
+        beobachter.verstoesse(),
+        0,
+        "die Richtungsverriegelung hat im Prozessabbild nicht gehalten"
+    );
+}
+
+/// Ein Bus, der ausfaellt, waehrend die Taste liegt, ist **kein** Loslassen.
+///
+/// Der Antrieb steht danach, und zwar ohne dass jemand einen Halt geschickt
+/// haette: es kommt kein Nachschub mehr, und das genuegt. Ein gedeutetes
+/// Loslassen waere hier das Gefaehrliche — als Tipper gelesen, faehre der
+/// Rollladen bis in die Endlage, waehrend der Bus fort ist.
+///
+/// Dass auch die **Rueckkehr** kein neuer Druck ist, prueft
+/// `ha_kern::verknuepfung`: die Wiederherstellung des Busses haengt an der
+/// Zyklusschleife, und dieser Test taktet von Hand.
+#[test]
+fn eine_busstoerung_beendet_die_geste_ohne_sie_zu_deuten() {
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let mut jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    taste(&anlage, ZWEITER_EINGANG, true);
+    jetzt = takte(&mut anlage, jetzt, 2);
+    assert_eq!(ausgaenge(&anlage), (false, true));
+
+    // Der Bus faellt aus, waehrend die Taste liegt.
+    anlage.busschalter.ausfallen();
+    jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_millis(100)));
+    assert!(anlage.aufsicht.gestoert());
+    assert_eq!(
+        ausgaenge(&anlage),
+        (false, false),
+        "waehrend der Stoerung darf nichts bestromt sein"
+    );
+
+    // Und es bleibt dabei: weit ueber jede Totmannfrist hinaus faehrt nichts
+    // mehr an, obwohl die Taste unveraendert liegt.
+    takte(&mut anlage, jetzt, in_takten(Duration::from_secs(2)));
+    assert_eq!(ausgaenge(&anlage), (false, false));
+    assert_eq!(beobachter.verstoesse(), 0);
+}

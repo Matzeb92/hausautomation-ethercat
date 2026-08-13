@@ -48,6 +48,7 @@ let raeume = [];
 let geraete = [];
 let datenpunkte = [];
 let verknuepfungen = [];
+let antriebsverknuepfungen = [];
 
 /** Wird nach jeder Aenderung gerufen, damit die Bedienseite nachzieht. */
 let nachAenderung = () => {};
@@ -391,10 +392,12 @@ async function listenLaden() {
   geraete = antwortGeraete.geraete;
   datenpunkte = antwortPunkte.datenpunkte;
   verknuepfungen = antwortVerknuepfungen.verknuepfungen;
+  antriebsverknuepfungen = antwortVerknuepfungen.antriebsverknuepfungen;
 
   raeumeZeichnen();
   geraeteZeichnen();
   verknuepfungenZeichnen();
+  antriebsverknuepfungenZeichnen();
   formularFuellen();
 }
 
@@ -658,6 +661,7 @@ function formularFuellen() {
 
   datenpunktwahlFuellen();
   verknuepfungswahlFuellen();
+  antriebswahlFuellen();
 }
 
 /**
@@ -894,6 +898,128 @@ function verknuepfungswahlFuellen() {
   }
 }
 
+// ----- Wandtaster auf Antrieben ----------------------------------------------
+
+const RICHTUNGEN = { auf: "auf", ab: "ab" };
+
+function antriebsverknuepfungenZeichnen() {
+  const liste = document.getElementById("antriebsverknuepfungen-liste");
+  liste.replaceChildren();
+
+  if (antriebsverknuepfungen.length === 0) {
+    const leer = document.createElement("li");
+    leer.className = "leise";
+    leer.textContent = "Noch kein Wandtaster angelegt.";
+    liste.append(leer);
+    return;
+  }
+
+  for (const taster of antriebsverknuepfungen) {
+    const zeile = document.createElement("li");
+
+    const strecke = document.createElement("span");
+    strecke.className = "fuellt";
+    strecke.textContent = `${punktname(
+      taster.eingang,
+      taster.eingang_bezeichnung
+    )} → ${taster.geraet}`;
+    // Das Geraet ist kein Antrieb (mehr): der Taster tut nichts. Ausfuehrlich
+    // steht das im Stimmigkeitsbericht; hier genuegt der Hinweis an der Zeile,
+    // damit er nicht nur dort steht, wo niemand hinsieht.
+    if (!taster.fahrbar) {
+      strecke.textContent += " — kein Antrieb, der Taster tut nichts";
+      strecke.classList.add("warnung");
+    }
+
+    const richtungswahl = document.createElement("select");
+    for (const [wert, beschriftung] of Object.entries(RICHTUNGEN)) {
+      const eintrag = document.createElement("option");
+      eintrag.value = wert;
+      eintrag.textContent = beschriftung;
+      richtungswahl.append(eintrag);
+    }
+    richtungswahl.value = taster.richtung;
+    richtungswahl.setAttribute("aria-label", "Fahrtrichtung");
+    richtungswahl.addEventListener("change", async () => {
+      const { ok } = await vorgang("Wandtaster", () =>
+        api.antriebsverknuepfungRichtungSetzen(taster.id, richtungswahl.value)
+      );
+      // Abgelehnt: das Feld zeigt wieder die Richtung, die tatsaechlich gilt.
+      if (!ok) richtungswahl.value = taster.richtung;
+    });
+
+    const loeschen = document.createElement("button");
+    loeschen.type = "button";
+    loeschen.className = "taste";
+    loeschen.textContent = "Löschen";
+    loeschen.addEventListener("click", async () => {
+      const weiter = await rueckfragen(
+        "Wandtaster löschen?",
+        `${taster.eingang} fährt danach „${taster.geraet}“ nicht mehr. ` +
+          "Die Benennung der Kanäle bleibt erhalten.",
+        "Löschen"
+      );
+      if (!weiter) return;
+      await vorgang("Wandtaster", () => api.antriebsverknuepfungLoeschen(taster.id));
+    });
+
+    zeile.append(strecke, richtungswahl, loeschen);
+    liste.append(zeile);
+  }
+}
+
+/**
+ * Fuellt die beiden Auswahlfelder des Wandtaster-Formulars.
+ *
+ * Eingaenge wie bei den Verknuepfungen: benannt muss er sein, am Bus muss er
+ * nicht haengen. Zur Wahl stehen dagegen nur Geraete **fahrbarer Art** — ein
+ * Licht laesst sich nicht auf- und abfahren, und was die API ohnehin als
+ * unstimmig meldete, soll hier gar nicht erst angeboten werden.
+ */
+function antriebswahlFuellen() {
+  const formular = document.getElementById("antriebsverknuepfung-anlegen");
+
+  const eingaenge = formular.elements.eingang;
+  const vorherEingang = eingaenge.value;
+  eingaenge.replaceChildren();
+  const passend = datenpunkte.filter(
+    (punkt) => punkt.benannt && punkt.richtung === "eingang"
+  );
+  if (passend.length === 0) {
+    const leer = document.createElement("option");
+    leer.value = "";
+    leer.textContent = "kein benannter Eingang vorhanden — Kanal zuerst benennen";
+    eingaenge.append(leer);
+  } else {
+    for (const punkt of passend) {
+      const eintrag = document.createElement("option");
+      eintrag.value = punkt.id;
+      eintrag.textContent = punktname(punkt.id, punkt.bezeichnung);
+      eingaenge.append(eintrag);
+    }
+    eingaenge.value = vorherEingang;
+  }
+
+  const antriebe = formular.elements.geraet;
+  const vorherGeraet = antriebe.value;
+  antriebe.replaceChildren();
+  const fahrbare = geraete.filter((geraet) => FAHRBARE_ARTEN.has(geraet.art));
+  if (fahrbare.length === 0) {
+    const leer = document.createElement("option");
+    leer.value = "";
+    leer.textContent = "kein Antrieb angelegt — zuerst ein Gerät anlegen";
+    antriebe.append(leer);
+    return;
+  }
+  for (const geraet of fahrbare) {
+    const eintrag = document.createElement("option");
+    eintrag.value = String(geraet.id);
+    eintrag.textContent = geraet.name;
+    antriebe.append(eintrag);
+  }
+  antriebe.value = vorherGeraet;
+}
+
 // ----- Sicherung -------------------------------------------------------------
 
 async function sicherungHolen() {
@@ -1100,6 +1226,25 @@ export function aufsetzen(beiAenderung) {
         "fehler"
       );
     }
+  });
+
+  const antriebsformular = document.getElementById("antriebsverknuepfung-anlegen");
+  antriebsformular.addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    const eingang = antriebsformular.elements.eingang.value;
+    const geraet = antriebsformular.elements.geraet.value;
+    if (eingang === "" || geraet === "") {
+      melden("Wandtaster anlegen: Es fehlt ein benannter Eingang oder ein Antrieb.", "fehler");
+      return;
+    }
+
+    await vorgang("Wandtaster anlegen", () =>
+      api.antriebsverknuepfungAnlegen(
+        eingang,
+        Number(geraet),
+        antriebsformular.elements.richtung.value
+      )
+    );
   });
 
   const verknuepfungsformular = document.getElementById("verknuepfung-anlegen");

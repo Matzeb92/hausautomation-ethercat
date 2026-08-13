@@ -29,6 +29,16 @@ dem Panel und nicht neben dem Zeitplan.
 Ausgewertet wird sie im Buszyklus. Warum dort und nicht in der Bedien-Welt,
 steht in `docs/architektur.md`, Abschnitt "Verknüpfungen".
 
+### Wandtaster auf Antrieben (Phase 2)
+
+Dieselbe Sache für Rollladen, nachgetragen mit den Antrieben: verknüpft wird
+Eingang auf **Gerät** mit Richtung, und was entsteht, ist ein Fahrbefehl statt
+eines Schaltbefehls. Antippen fährt bis zur Endlage, Gedrückthalten fährt
+solange gehalten wird, und während der Fahrt hält jede der beiden Tasten an —
+ein zweigeteilter Taster braucht keine Stop-Taste. Wie „Antippen" und „Halten"
+an einer einzigen Flanke auseinandergehalten werden, steht in
+`docs/architektur.md`, Abschnitt "Wandtaster auf Antrieben".
+
 ## Was in Phase 1 ausdrücklich NICHT gebaut wird
 
 - Keine Rollladen-Logik (nur die Datenstruktur darf sie vorsehen)

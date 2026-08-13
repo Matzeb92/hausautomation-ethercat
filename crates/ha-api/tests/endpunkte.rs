@@ -1454,6 +1454,91 @@ async fn eine_verknuepfung_laesst_sich_anlegen_aendern_und_loeschen() {
         .is_empty());
 }
 
+/// Ein Wandtaster zeigt auf ein **Geraet**, nicht auf einen Kanal — und er
+/// steht in derselben Antwort wie die Schaltverknuepfungen.
+#[tokio::test]
+async fn ein_wandtaster_laesst_sich_anlegen_aendern_und_loeschen() {
+    let (router, _aufbau) = benannte_anlage().await;
+
+    // Aus den beiden Ausgaengen einen Rollladen machen.
+    let (kode, _) = anfragen(
+        &router,
+        "PUT",
+        &format!("/api/kanaele/{ANDERER_AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "rollladen.ab" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+    let (kode, inhalt) = anfragen(
+        &router,
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "licht.flur", "ab": "rollladen.ab" },
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED, "{inhalt}");
+    let geraet_id = inhalt["id"].as_i64().expect("Nummer");
+
+    let (kode, inhalt) = anfragen(
+        &router,
+        "POST",
+        "/api/antriebsverknuepfungen",
+        Some(json!({ "eingang": "taster.flur", "geraet_id": geraet_id, "richtung": "ab" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED, "{inhalt}");
+    let id = inhalt["id"].as_i64().expect("Nummer");
+
+    let (kode, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert_eq!(kode, StatusCode::OK);
+    let liste = inhalt["antriebsverknuepfungen"].as_array().expect("Liste");
+    assert_eq!(liste.len(), 1);
+    assert_eq!(liste[0]["eingang"], "taster.flur");
+    assert_eq!(liste[0]["geraet"], "Südfenster");
+    assert_eq!(liste[0]["richtung"], "ab");
+    assert_eq!(liste[0]["fahrbar"], json!(true));
+
+    // Derselbe Taster auf demselben Antrieb ein zweites Mal: das gaebe bei
+    // jedem Druck zwei gegenlaeufige Fahrbefehle.
+    let (kode, _) = anfragen(
+        &router,
+        "POST",
+        "/api/antriebsverknuepfungen",
+        Some(json!({ "eingang": "taster.flur", "geraet_id": geraet_id, "richtung": "auf" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CONFLICT);
+
+    let (kode, _) = anfragen(
+        &router,
+        "PATCH",
+        &format!("/api/antriebsverknuepfungen/{id}"),
+        Some(json!({ "richtung": "auf" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+    let (_, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert_eq!(inhalt["antriebsverknuepfungen"][0]["richtung"], "auf");
+
+    let (kode, _) = anfragen(
+        &router,
+        "DELETE",
+        &format!("/api/antriebsverknuepfungen/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+    let (_, inhalt) = anfragen(&router, "GET", "/api/verknuepfungen", None).await;
+    assert!(inhalt["antriebsverknuepfungen"]
+        .as_array()
+        .expect("Liste")
+        .is_empty());
+}
+
 /// Eine Lampe, die einen Taster schalten soll, ist ein Konfigurationsfehler —
 /// und der Nutzer bekommt ihn als Klartext, nicht als leere Wirkung.
 #[tokio::test]

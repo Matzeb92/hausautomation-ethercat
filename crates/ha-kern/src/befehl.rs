@@ -101,6 +101,39 @@ pub enum Fahrtrichtung {
     Ab,
 }
 
+impl Fahrtrichtung {
+    /// Wie die Richtung in der Konfigurationsdatenbank steht.
+    pub fn als_text(self) -> &'static str {
+        match self {
+            Self::Auf => "auf",
+            Self::Ab => "ab",
+        }
+    }
+
+    pub fn aus_text(text: &str) -> Option<Self> {
+        match text {
+            "auf" => Some(Self::Auf),
+            "ab" => Some(Self::Ab),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Fahrtrichtung {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.als_text())
+    }
+}
+
+impl From<Fahrtrichtung> for Fahrt {
+    fn from(richtung: Fahrtrichtung) -> Self {
+        match richtung {
+            Fahrtrichtung::Auf => Self::Auf,
+            Fahrtrichtung::Ab => Self::Ab,
+        }
+    }
+}
+
 /// Ein Befehl aus der Bedien-Welt.
 ///
 /// Bewusst **nicht** `non_exhaustive`: eine neue Variante soll die

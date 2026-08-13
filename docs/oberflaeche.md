@@ -81,7 +81,29 @@ ist.
 **Einen Namen zu lösen, an dem Verknüpfungen hängen, wird abgewiesen** — mit
 der Angabe, welche das sind. Die Datenbank würde sie sonst stillschweigend
 mitlöschen. Wer nur den Namen ändern will, benennt um; das erhält die
-Verknüpfungen, weil sie am Kanal hängen und nicht am Namen.
+Verknüpfungen, weil sie am Kanal hängen und nicht am Namen. Die Wandtaster
+zählen dabei mit.
+
+### Wandtaster für Antriebe
+
+Eine zweite Liste im selben Abschnitt, weil ein Rollladen gefahren und nicht
+geschaltet wird: gewählt werden **Eingang, Gerät und Richtung**, nicht Kanal
+auf Kanal. Zur Wahl stehen nur Geräte, die wirklich einen Antrieb haben; eine
+Eingangsart gibt es hier nicht, ein Wandtaster für Rollladen ist immer ein
+Taster.
+
+Bedient wird damit genau wie am Panel:
+
+- **Kurzes Antippen** fährt bis in die Endlage — der Alltagsfall, der die
+  Position nebenbei referenziert.
+- **Gedrückthalten** fährt nur, solange die Taste liegt.
+- **Antippen während der Fahrt hält an**, egal welche der beiden Tasten. Ein
+  zweigeteilter Taster braucht deshalb keine Stop-Taste. Wer die Taste danach
+  weiter hält, bekommt nichts — erst der nächste Druck fährt wieder.
+
+Zeigt ein Wandtaster auf ein Gerät, das kein Antrieb (mehr) ist — weil jemand
+seine Art geändert oder ihm einen Datenpunkt gelöst hat —, steht das an der
+Zeile und im Stimmigkeitsbericht. Der Taster täte sonst lautlos nichts.
 
 ## 3. Diagnose
 

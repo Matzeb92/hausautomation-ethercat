@@ -36,10 +36,27 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::{Duration, Instant};
 
-use crate::befehl::Befehl;
+use crate::befehl::{Befehl, Fahrt, Fahrtrichtung, Hoechstdauer};
 use crate::datenpunkt::{DatenpunktId, Wert};
 use crate::zustandsabbild::Zustandsabbild;
+
+/// Bis hierhin gilt ein Druck als Tipper.
+///
+/// Dieselbe Zahl wie `ANTIPPGRENZE` in `web/oberflaeche/js/halten.js`, und das
+/// ist der ganze Grund: dieselbe Geste soll sich an der Wand anfuehlen wie am
+/// Panel. Wer sie hier aendert, aendert sie dort mit.
+pub const ANTIPPGRENZE: Duration = Duration::from_millis(250);
+
+/// Wie oft ein gehaltener Fahrbefehl nachgeschickt wird.
+///
+/// Ein getasteter Befehl gilt 300 ms (`TOTMANNFRIST` in `ha-sicherheit`), also
+/// liegen hier drei Nachschuebe je Frist. Am Panel sind es 200 ms; hier darf es
+/// enger sein, weil ein Nachschub nichts kostet — und es soll enger sein, weil
+/// die Auswertung bei fehlgeschlagenen Takten aussetzt (siehe `Busregeln`) und
+/// ein ausgelassener Nachschub den Antrieb sonst mitten im Halten anhielte.
+const NACHSCHUBTAKT: Duration = Duration::from_millis(100);
 
 /// Was fuer ein Geber am Eingang haengt — je Verknuepfung waehlbar.
 ///
@@ -107,6 +124,62 @@ pub struct Verknuepfung {
     pub art: Eingangsart,
 }
 
+/// Ein Eingang faehrt einen Antrieb in eine Richtung.
+///
+/// # Warum das nicht dieselbe Zeile ist wie oben
+///
+/// Ein Fahrausgang wird gefahren und nicht geschaltet — die Sicherheitsschicht
+/// weist ein `Schalten` darauf ab, und der Stimmigkeitstrichter laesst eine
+/// gewoehnliche [`Verknuepfung`] darauf gar nicht erst entstehen. Verknuepft
+/// wird deshalb nicht Kanal auf Kanal, sondern Eingang auf **Geraet**, mit
+/// Richtung, und was entsteht, ist ein [`Befehl::Fahren`].
+///
+/// `antrieb` benennt das **Paar**, nicht den Kanal der Richtung: `Fahren` nimmt
+/// jeden der beiden Datenpunkte eines Paares als Kennung an, und welcher davon
+/// Strom bekommt, sagt `richtung`. Die Bedien-Welt setzt hier den Datenpunkt
+/// ein, den sie beim Bauen des Fahrpaares ohnehin nachschlaegt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Antriebsverknuepfung {
+    pub eingang: DatenpunktId,
+    pub antrieb: DatenpunktId,
+    pub richtung: Fahrtrichtung,
+}
+
+/// Wo eine Geste an einem Wandtaster gerade steht.
+///
+/// # Warum es ueberhaupt einen Zustand braucht
+///
+/// Ein zweigeteilter Taster hat keine Stop-Taste, und ob ein Druck ein Tipper
+/// oder ein Halten war, steht erst beim **Loslassen** fest. Genau diese Lage
+/// hat das Panel auch: `pointerdown` sagt nicht, was gemeint ist. Aufgeloest
+/// wird sie dort wie hier, indem sofort der getastete Befehl geht — der Antrieb
+/// laeuft ohne Verzoegerung an, begrenzt auf die Totmannfrist — und das Ende
+/// der Geste nachtraeglich entscheidet, was es war.
+///
+/// Die zweite Flanke ist damit kein Problem, sondern die Loesung: sie **ist**
+/// das `pointerup`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Geste {
+    /// Keine Taste gedrueckt — oder eine, deren Druck schon abgehandelt ist.
+    Ruht,
+    /// Gedrueckt, und der Antrieb stand: es wird gefahren, solange die Taste
+    /// liegt.
+    Faehrt {
+        /// Wann gedrueckt wurde. Daran entscheidet sich beim Loslassen, ob es
+        /// ein Tipper war.
+        seit: Instant,
+        /// Wann der letzte Nachschub ging.
+        nachschub: Instant,
+    },
+    /// Gedrueckt, aber der Antrieb fuhr: der Druck war ein Halt und ist damit
+    /// erledigt.
+    ///
+    /// Wer die Taste danach weiter haelt, bekommt nichts — kein Nachschub, kein
+    /// Anfahren. Die Alternative waere ein Antrieb, der nach einem Viertel
+    /// Sekunde wieder anlaeuft, obwohl der Nutzer ihn gerade angehalten hat.
+    Verbraucht,
+}
+
 /// Was ein Eingang zwischen dem vorigen und diesem Takt getan hat.
 ///
 /// `None` heisst **unbekannt**: die Quelle hat den Kanal noch nie gemeldet, der
@@ -137,6 +210,17 @@ pub struct Verknuepfungen {
     /// vorkommenden Eingang. Im Takt wird darin nur gelesen und ueberschrieben,
     /// nie eingefuegt — sonst allokierte die Auswertung.
     gedaechtnis: BTreeMap<DatenpunktId, Uebergang>,
+    /// Die Wandtaster auf Antrieben.
+    ///
+    /// Sie teilen sich das `gedaechtnis` mit den Schaltverknuepfungen: derselbe
+    /// Eingang darf ein Licht schalten und einen Rollladen fahren, und die
+    /// Flanke gehoert dem Eingang, nicht der Zeile.
+    antriebe: Vec<Antriebsverknuepfung>,
+    /// Je Antriebsverknuepfung eine Geste, in der Reihenfolge von `antriebe`.
+    ///
+    /// Als `Vec` und nicht als Karte, und einmal beim Bauen angelegt: im Takt
+    /// wird darin nur gelesen und ueberschrieben, nie eingefuegt.
+    gesten: Vec<Geste>,
 }
 
 impl Verknuepfungen {
@@ -150,14 +234,24 @@ impl Verknuepfungen {
     /// dieses Konstruktors: nach einer Aenderung an der Konfiguration ist jeder
     /// Eingang zunaechst unbekannt, und der erste gelesene Wert loest nichts
     /// aus. **Konfigurieren schaltet nie ein Licht.**
-    pub fn neu(eintraege: Vec<Verknuepfung>) -> Self {
+    ///
+    /// Fuer die Wandtaster gilt dasselbe, und es heisst dort: **Konfigurieren
+    /// faehrt nie einen Rollladen.** Jede Geste faengt bei [`Geste::Ruht`] an;
+    /// eine Taste, die waehrend des Speicherns gedrueckt war, faehrt erst
+    /// wieder, nachdem sie losgelassen und neu gedrueckt wurde.
+    pub fn neu(eintraege: Vec<Verknuepfung>, antriebe: Vec<Antriebsverknuepfung>) -> Self {
         let gedaechtnis = eintraege
             .iter()
-            .map(|verknuepfung| (verknuepfung.eingang.clone(), Uebergang::default()))
+            .map(|verknuepfung| verknuepfung.eingang.clone())
+            .chain(antriebe.iter().map(|taster| taster.eingang.clone()))
+            .map(|eingang| (eingang, Uebergang::default()))
             .collect();
+        let gesten = vec![Geste::Ruht; antriebe.len()];
         Self {
             eintraege,
             gedaechtnis,
+            antriebe,
+            gesten,
         }
     }
 
@@ -167,6 +261,14 @@ impl Verknuepfungen {
 
     pub fn alle(&self) -> impl Iterator<Item = &Verknuepfung> {
         self.eintraege.iter()
+    }
+
+    pub fn antriebe_anzahl(&self) -> usize {
+        self.antriebe.len()
+    }
+
+    pub fn antriebe(&self) -> impl Iterator<Item = &Antriebsverknuepfung> {
+        self.antriebe.iter()
     }
 
     /// Wertet einmal aus und ruft `ausgeben` fuer jeden entstehenden Befehl.
@@ -196,7 +298,64 @@ impl Verknuepfungen {
     /// zwei aus und eine an. Das ist das Verhalten dreier Stromstossrelais und
     /// die einzige Deutung, die ohne einen Gruppenbegriff auskommt — den bringt
     /// Phase 3.
-    pub fn auswerten(&mut self, abbild: &Zustandsabbild, mut ausgeben: impl FnMut(Befehl)) {
+    ///
+    /// # Wie ein Wandtaster einen Antrieb bedient
+    ///
+    /// Dieselbe Choreografie wie am Panel, siehe [`Geste`], nur mit anderen
+    /// Ereignisquellen:
+    ///
+    /// | | Panel | Wandtaster |
+    /// |---|---|---|
+    /// | Anfang | `pointerdown` | steigende Flanke |
+    /// | Nachschub | alle 200 ms, solange der Finger liegt | alle 100 ms, solange der Eingang `true` meldet |
+    /// | kurzes Ende | `pointerup` unter der Antippgrenze | fallende Flanke unter der Antippgrenze |
+    /// | langes Ende | `pointerup` darueber | fallende Flanke darueber |
+    /// | Ende ohne Ereignis | Tab weg, Netz weg | Klemme weg, Bus gestoert |
+    ///
+    /// Die Beweislage ist am Eingang sogar besser als am Panel. Dort muss
+    /// `nachschubErlaubt` fuenf Dinge positiv nachweisen, weil das Loslassen
+    /// ueber einen Browser nie ankommen kann. Hier ist der Nachweis der Wert
+    /// selbst, in jedem Takt frisch: `Digital(true)` heisst „die Taste ist
+    /// gedrueckt", und **unbekannt ist bereits nicht `true`**.
+    ///
+    /// Genau darum werden drei Faelle unterschieden und nicht zwei:
+    ///
+    /// - `Digital(false)` ist ein **beobachtetes Loslassen** und entscheidet
+    ///   zwischen Tipper und Halt-Ende.
+    /// - **Unbekannt** ist kein Loslassen. Die Geste verfaellt, es wird
+    ///   *nichts* gesendet, und der Antrieb steht ueber die Totmannfrist von
+    ///   selbst. Ein durchfahrender Befehl an dieser Stelle waere eine Fahrt
+    ///   bis zur Endlage, die niemand befohlen hat.
+    /// - Jeder andere Wert — kaeme spaeter einmal ein Analogwert an einem
+    ///   Eingang an — faellt auf dieselbe sichere Seite wie unbekannt.
+    ///
+    /// # Woher `faehrt` kommt und warum es hereingereicht wird
+    ///
+    /// „Antippen waehrend der Fahrt stoppt" braucht eine Auskunft, die allein
+    /// die Sicherheitsschicht hat. Sie kommt als Frage mit `bool` als Antwort
+    /// herein, wie `ausgeben` als Weg hinaus: dieses Crate lernt dadurch keine
+    /// Sicherheitsschicht kennen.
+    ///
+    /// Gelesen wird sie in **diesem** Takt, angewendet wird der Befehl im
+    /// naechsten — die Auskunft ist 5 ms alt. Das ist bewusst nicht wie bei
+    /// [`Befehl::Umschalten`] geloest, wo die Aufloesung deshalb in der
+    /// Sicherheitsschicht steht: dort war die Falschheit systematisch, hier ist
+    /// sie das Zusammentreffen zweier Ereignisse im selben 5-ms-Fenster, und
+    /// beide Ausgaenge sind vertretbar. Vor allem aber haengt der **Rest der
+    /// Geste** an der Entscheidung: entschiede die Sicherheitsschicht still auf
+    /// Halt, liefe der Nachschub weiter und der Antrieb nach dem Stoppen wieder
+    /// an. Sie muesste dafuer die ganze Geste fuehren — sie erzwingt Grenzen,
+    /// sie steuert nicht.
+    ///
+    /// Gefragt wird nach dem **Antrieb**, nicht nach dem Taster: ein Wandtaster
+    /// stoppt auch eine Fahrt, die am Panel begonnen hat.
+    pub fn auswerten(
+        &mut self,
+        abbild: &Zustandsabbild,
+        jetzt: Instant,
+        faehrt: impl Fn(&DatenpunktId) -> bool,
+        mut ausgeben: impl FnMut(Befehl),
+    ) {
         // Erst jeden **Eingang** einmal fortschreiben, dann die Verknuepfungen
         // auswerten. Beides in einem Durchgang zu erledigen waere die
         // Wechselschaltung, die nur das erste Licht schaltet: die erste
@@ -222,6 +381,85 @@ impl Verknuepfungen {
                 });
             }
         }
+
+        for (taster, geste) in self.antriebe.iter().zip(&mut self.gesten) {
+            let uebergang = self
+                .gedaechtnis
+                .get(&taster.eingang)
+                .copied()
+                .unwrap_or_default();
+            // Alles andere als ein gemeldetes „an" gilt als nicht gedrueckt.
+            let gedrueckt = uebergang.jetzt == Some(Wert::Digital(true));
+            // Ein beobachtetes Loslassen — und nur das. Unbekannt ist es nicht.
+            let losgelassen = uebergang.jetzt == Some(Wert::Digital(false));
+            // Dieselbe Regel wie bei den Schaltverknuepfungen: eine Flanke
+            // braucht zwei bekannte Werte. Sonst faehre jeder Neustart und jede
+            // Rueckkehr des Busses jeden Rollladen an, dessen Taster gerade
+            // klemmt.
+            let steigend = gedrueckt && uebergang.vorher == Some(Wert::Digital(false));
+
+            let mut fahren = |fahrt: Fahrt, dauer: Hoechstdauer| {
+                ausgeben(Befehl::Fahren {
+                    datenpunkt: taster.antrieb.clone(),
+                    fahrt,
+                    dauer,
+                });
+            };
+
+            match *geste {
+                Geste::Ruht => {
+                    if !steigend {
+                        continue;
+                    }
+                    if faehrt(&taster.antrieb) {
+                        // Der Antrieb faehrt: dieser Druck ist ein Halt, egal
+                        // welche der beiden Tasten es war.
+                        fahren(Fahrt::Halt, Hoechstdauer::Voll);
+                        *geste = Geste::Verbraucht;
+                    } else {
+                        // Der Antrieb steht: losfahren, aber nur auf
+                        // Totmannfrist. Ob daraus ein Tipper oder ein Halten
+                        // wird, entscheidet erst das Loslassen.
+                        fahren(taster.richtung.into(), Hoechstdauer::Getastet);
+                        *geste = Geste::Faehrt {
+                            seit: jetzt,
+                            nachschub: jetzt,
+                        };
+                    }
+                }
+                Geste::Faehrt { seit, nachschub } => {
+                    if gedrueckt {
+                        if jetzt.duration_since(nachschub) >= NACHSCHUBTAKT {
+                            fahren(taster.richtung.into(), Hoechstdauer::Getastet);
+                            *geste = Geste::Faehrt {
+                                seit,
+                                nachschub: jetzt,
+                            };
+                        }
+                    } else if losgelassen {
+                        // Kurz: es war ein Tipper, und der durchfahrende Befehl
+                        // loest den getasteten ab — die Sicherheitsschicht
+                        // behandelt das als dieselbe Fahrt und faengt die
+                        // Laufzeitbegrenzung nicht neu an.
+                        if jetzt.duration_since(seit) < ANTIPPGRENZE {
+                            fahren(taster.richtung.into(), Hoechstdauer::Voll);
+                        } else {
+                            fahren(Fahrt::Halt, Hoechstdauer::Voll);
+                        }
+                        *geste = Geste::Ruht;
+                    } else {
+                        // Unbekannt. Kein Loslassen, also kein Befehl: der
+                        // ausbleibende Nachschub haelt den Antrieb an.
+                        *geste = Geste::Ruht;
+                    }
+                }
+                Geste::Verbraucht => {
+                    if !gedrueckt {
+                        *geste = Geste::Ruht;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -240,12 +478,28 @@ mod tests {
     struct Anlage {
         abbild: Zustandsabbild,
         recht: Schreibrecht,
+        /// Die Gegenwart. Der Zyklus misst sie einmal je Takt und reicht sie
+        /// herein; hier stellt der Test sie.
+        jetzt: Instant,
+        /// Was die Sicherheitsschicht auf die Frage „faehrt der Antrieb?"
+        /// antwortet.
+        faehrt: bool,
     }
 
     impl Anlage {
         fn neu() -> Self {
             let (abbild, recht) = kern_starten();
-            Self { abbild, recht }
+            Self {
+                abbild,
+                recht,
+                jetzt: Instant::now(),
+                faehrt: false,
+            }
+        }
+
+        /// Zeit vergeht, ohne dass etwas gemeldet wird.
+        fn warten(&mut self, ms: u64) {
+            self.jetzt += Duration::from_millis(ms);
         }
 
         /// Der Eingang meldet einen Wert — so, wie es der Zyklus nach dem
@@ -266,8 +520,19 @@ mod tests {
         /// Wertet aus und sammelt, was dabei an Befehlen entsteht.
         fn takt(&self, verknuepfungen: &mut Verknuepfungen) -> Vec<Befehl> {
             let mut befehle = Vec::new();
-            verknuepfungen.auswerten(&self.abbild, |befehl| befehle.push(befehl));
+            verknuepfungen.auswerten(
+                &self.abbild,
+                self.jetzt,
+                |_| self.faehrt,
+                |befehl| befehle.push(befehl),
+            );
             befehle
+        }
+
+        /// Ein Takt, nachdem `ms` vergangen sind.
+        fn takt_nach(&mut self, ms: u64, verknuepfungen: &mut Verknuepfungen) -> Vec<Befehl> {
+            self.warten(ms);
+            self.takt(verknuepfungen)
         }
     }
 
@@ -278,11 +543,14 @@ mod tests {
     }
 
     fn eine(eingang: &str, ausgang: &str, art: Eingangsart) -> Verknuepfungen {
-        Verknuepfungen::neu(vec![Verknuepfung {
-            eingang: DatenpunktId::neu(eingang),
-            ausgang: DatenpunktId::neu(ausgang),
-            art,
-        }])
+        Verknuepfungen::neu(
+            vec![Verknuepfung {
+                eingang: DatenpunktId::neu(eingang),
+                ausgang: DatenpunktId::neu(ausgang),
+                art,
+            }],
+            Vec::new(),
+        )
     }
 
     /// Der Taster: druecken schaltet um, loslassen nicht.
@@ -424,7 +692,7 @@ mod tests {
                 ausgang: DatenpunktId::neu(ZWEITES_LICHT),
                 art: Eingangsart::Taster,
             },
-        ]);
+        ], Vec::new());
 
         anlage.melden(SCHALTER, false);
         assert_eq!(anlage.takt(&mut verknuepfungen), vec![]);
@@ -452,7 +720,7 @@ mod tests {
                 ausgang: DatenpunktId::neu(LICHT),
                 art: Eingangsart::Taster,
             },
-        ]);
+        ], Vec::new());
 
         anlage.melden(SCHALTER, false);
         anlage.melden(ZWEITER_SCHALTER, false);
@@ -482,7 +750,7 @@ mod tests {
                 ausgang: DatenpunktId::neu(ZWEITES_LICHT),
                 art: Eingangsart::Schalter,
             },
-        ]);
+        ], Vec::new());
 
         anlage.melden(SCHALTER, false);
         assert_eq!(anlage.takt(&mut verknuepfungen), vec![]);
@@ -519,6 +787,253 @@ mod tests {
         let mut leer = Verknuepfungen::leer();
 
         assert_eq!(leer.anzahl(), 0);
+        assert_eq!(leer.antriebe_anzahl(), 0);
         assert_eq!(anlage.takt(&mut leer), vec![]);
+    }
+
+    // ----- Wandtaster auf Antrieben ----------------------------------------
+
+    const TASTE_AB: &str = "taster.wz.ab";
+    const TASTE_AUF: &str = "taster.wz.auf";
+    const ROLLLADEN: &str = "rollladen.wz.auf";
+
+    fn ein_taster(eingang: &str, richtung: Fahrtrichtung) -> Verknuepfungen {
+        Verknuepfungen::neu(
+            Vec::new(),
+            vec![Antriebsverknuepfung {
+                eingang: DatenpunktId::neu(eingang),
+                antrieb: DatenpunktId::neu(ROLLLADEN),
+                richtung,
+            }],
+        )
+    }
+
+    fn fahren(fahrt: Fahrt, dauer: Hoechstdauer) -> Befehl {
+        Befehl::Fahren {
+            datenpunkt: DatenpunktId::neu(ROLLLADEN),
+            fahrt,
+            dauer,
+        }
+    }
+
+    /// Der Alltagsfall: kurz antippen faehrt bis in die Endlage.
+    ///
+    /// Beim Druecken geht der **getastete** Befehl — was gemeint war, weiss zu
+    /// diesem Zeitpunkt niemand. Erst das Loslassen entscheidet, und weil es
+    /// schnell kam, loest der durchfahrende Befehl den getasteten ab.
+    #[test]
+    fn ein_tipper_faehrt_bis_zur_endlage() {
+        let mut anlage = Anlage::neu();
+        let mut taster = ein_taster(TASTE_AB, Fahrtrichtung::Ab);
+
+        anlage.melden(TASTE_AB, false);
+        assert_eq!(anlage.takt(&mut taster), vec![]);
+
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Ab, Hoechstdauer::Getastet)],
+            "beim Druecken darf nur getastet gefahren werden"
+        );
+
+        anlage.warten(120);
+        anlage.melden(TASTE_AB, false);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Ab, Hoechstdauer::Voll)]
+        );
+
+        // Die Geste ist zu Ende: kein Nachschub mehr.
+        assert_eq!(anlage.takt_nach(200, &mut taster), vec![]);
+    }
+
+    /// Gedrueckthalten faehrt, solange gehalten wird — das Totmannprinzip.
+    ///
+    /// Der Nachschub ist dabei die Sicherheitsfunktion: er haelt die Fahrt am
+    /// Leben, und sein **Ausbleiben** beendet sie.
+    #[test]
+    fn gedrueckthalten_schickt_nach_und_endet_mit_einem_halt() {
+        let mut anlage = Anlage::neu();
+        let mut taster = ein_taster(TASTE_AUF, Fahrtrichtung::Auf);
+
+        anlage.melden(TASTE_AUF, false);
+        assert_eq!(anlage.takt(&mut taster), vec![]);
+
+        anlage.melden(TASTE_AUF, true);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Auf, Hoechstdauer::Getastet)]
+        );
+
+        // Vor dem Nachschubtakt kostet ein Takt nichts.
+        assert_eq!(anlage.takt_nach(50, &mut taster), vec![]);
+        assert_eq!(
+            anlage.takt_nach(60, &mut taster),
+            vec![fahren(Fahrt::Auf, Hoechstdauer::Getastet)],
+            "nach 110 ms war ein Nachschub faellig"
+        );
+
+        // Ueber der Antippgrenze losgelassen: ein Halt, keine volle Fahrt.
+        anlage.warten(400);
+        anlage.melden(TASTE_AUF, false);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Halt, Hoechstdauer::Voll)]
+        );
+    }
+
+    /// Zweigeteilte Taster haben keine Stop-Taste: waehrend der Fahrt haelt
+    /// jede der beiden Tasten an.
+    #[test]
+    fn antippen_waehrend_der_fahrt_stoppt() {
+        for taste in [TASTE_AB, TASTE_AUF] {
+            let mut anlage = Anlage::neu();
+            let mut taster = ein_taster(taste, Fahrtrichtung::Ab);
+
+            anlage.melden(taste, false);
+            assert_eq!(anlage.takt(&mut taster), vec![]);
+
+            // Der Antrieb faehrt — gleich, wer ihn gestartet hat.
+            anlage.faehrt = true;
+            anlage.melden(taste, true);
+            assert_eq!(
+                anlage.takt(&mut taster),
+                vec![fahren(Fahrt::Halt, Hoechstdauer::Voll)],
+                "{taste}: der Druck haette anhalten muessen"
+            );
+
+            // Der Druck ist damit erledigt: weiter halten faehrt nicht an.
+            anlage.faehrt = false;
+            assert_eq!(anlage.takt_nach(150, &mut taster), vec![]);
+            assert_eq!(anlage.takt_nach(150, &mut taster), vec![]);
+
+            // Auch das Loslassen erzeugt nichts mehr — sonst faehre der eben
+            // angehaltene Antrieb bis zur Endlage weiter.
+            anlage.melden(taste, false);
+            assert_eq!(anlage.takt(&mut taster), vec![]);
+
+            // Der naechste Druck faehrt wieder.
+            anlage.melden(taste, true);
+            assert_eq!(
+                anlage.takt(&mut taster),
+                vec![fahren(Fahrt::Ab, Hoechstdauer::Getastet)]
+            );
+        }
+    }
+
+    /// Ein Eingang, dessen Wert verschwindet, ist **kein** Loslassen: die
+    /// Klemme ist ausgebaut, der Bus gestoert. Es darf nichts gesendet werden —
+    /// weder ein Halt noch eine volle Fahrt. Der ausbleibende Nachschub haelt
+    /// den Antrieb an, so wie ein zugeklapptes Panel es tut.
+    #[test]
+    fn ein_verschwundener_eingang_ist_kein_loslassen() {
+        let mut anlage = Anlage::neu();
+        let mut taster = ein_taster(TASTE_AB, Fahrtrichtung::Ab);
+
+        anlage.melden(TASTE_AB, false);
+        anlage.takt(&mut taster);
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Ab, Hoechstdauer::Getastet)]
+        );
+
+        anlage.warten(50);
+        anlage.bus_verloren();
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![],
+            "ein verschwundener Eingang wurde als Antippen gewertet"
+        );
+
+        // Der Bus ist zurueck, die Taste liegt noch immer — das ist keine
+        // beobachtete Flanke, sondern ein Anfangsstand. Es faehrt nichts an.
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(anlage.takt(&mut taster), vec![]);
+        assert_eq!(anlage.takt_nach(200, &mut taster), vec![]);
+
+        // Erst Loslassen und neu Druecken faehrt wieder.
+        anlage.melden(TASTE_AB, false);
+        assert_eq!(anlage.takt(&mut taster), vec![]);
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Ab, Hoechstdauer::Getastet)]
+        );
+    }
+
+    /// Sicherheitsregel 4 fuer die Wandtaster: der erste gelesene Wert ist eine
+    /// Feststellung. Sonst faehre jeder Neustart jeden Rollladen an, dessen
+    /// Taster gerade klemmt.
+    #[test]
+    fn der_erste_gelesene_wert_faehrt_nichts() {
+        let mut anlage = Anlage::neu();
+        let mut taster = ein_taster(TASTE_AB, Fahrtrichtung::Ab);
+
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(anlage.takt(&mut taster), vec![]);
+        assert_eq!(anlage.takt_nach(200, &mut taster), vec![]);
+    }
+
+    /// Konfigurieren faehrt nie einen Rollladen — dieselbe Zusage wie
+    /// „Konfigurieren schaltet nie ein Licht".
+    #[test]
+    fn eine_neue_konfiguration_faehrt_nichts() {
+        let mut anlage = Anlage::neu();
+        let mut taster = ein_taster(TASTE_AB, Fahrtrichtung::Ab);
+
+        anlage.melden(TASTE_AB, false);
+        anlage.takt(&mut taster);
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(
+            anlage.takt(&mut taster),
+            vec![fahren(Fahrt::Ab, Hoechstdauer::Getastet)]
+        );
+
+        // So kommt ein neuer Stand aus der Bedien-Welt, waehrend die Taste
+        // liegt. Die Geste faengt bei „ruht" an.
+        let mut neue = ein_taster(TASTE_AB, Fahrtrichtung::Ab);
+        assert_eq!(anlage.takt(&mut neue), vec![]);
+        assert_eq!(anlage.takt_nach(200, &mut neue), vec![]);
+    }
+
+    /// Derselbe Eingang darf ein Licht schalten und einen Rollladen fahren. Das
+    /// Gedaechtnis gehoert dem Eingang, nicht der Zeile — sonst braeuchte die
+    /// erste Verknuepfung die Flanke auf.
+    #[test]
+    fn ein_eingang_traegt_beide_arten() {
+        let mut anlage = Anlage::neu();
+        let mut beides = Verknuepfungen::neu(
+            vec![Verknuepfung {
+                eingang: DatenpunktId::neu(TASTE_AB),
+                ausgang: DatenpunktId::neu(LICHT),
+                art: Eingangsart::Taster,
+            }],
+            vec![Antriebsverknuepfung {
+                eingang: DatenpunktId::neu(TASTE_AB),
+                antrieb: DatenpunktId::neu(ROLLLADEN),
+                richtung: Fahrtrichtung::Ab,
+            }],
+        );
+
+        anlage.melden(TASTE_AB, false);
+        assert_eq!(anlage.takt(&mut beides), vec![]);
+
+        anlage.melden(TASTE_AB, true);
+        assert_eq!(
+            anlage.takt(&mut beides),
+            vec![
+                umschalten(LICHT),
+                fahren(Fahrt::Ab, Hoechstdauer::Getastet)
+            ]
+        );
+    }
+
+    #[test]
+    fn richtungen_ueberstehen_die_datenbank() {
+        for richtung in [Fahrtrichtung::Auf, Fahrtrichtung::Ab] {
+            assert_eq!(Fahrtrichtung::aus_text(richtung.als_text()), Some(richtung));
+        }
+        assert_eq!(Fahrtrichtung::aus_text("halt"), None);
     }
 }
