@@ -487,12 +487,38 @@ Folgen, die man kennen muss:
 - **Jedes Update legt kurz das Licht im ganzen Haus um.** Ein Neustart um
   20 Uhr an einem Winterabend ist eine schlechte Idee.
 - **Positionen von Rollladen und Markisen gelten als unbekannt**, bis eine
-  Referenzfahrt stattgefunden hat.
+  Referenzfahrt stattgefunden hat — außer bei Antrieben, die als *nicht von
+  Hand verstellbar* eingetragen sind. Siehe „Antriebe ohne Handkurbel" unten.
 - **Das Notlicht geht während des Neustarts an**, weil das Ruhestrom-Relais
   abfällt. Erwartetes Verhalten, aber es sieht nach Störung aus.
 
 Konsequenz: Updates gehören in eine ruhige Tageszeit, nicht zwischen Tür und
 Angel.
+
+### Antriebe ohne Handkurbel
+
+Hat ein Rollladen keine Handkurbel, lässt er sich nur über diese Anlage
+bewegen — wer ihn von Hand verstellen wollte, müsste ihn abklemmen. Dann kann
+sich zwischen zwei Läufen nichts an seiner Lage geändert haben, und die
+Position beim Neustart zu vergessen wäre eine unnötige Referenzfahrt.
+
+Dafür gibt es in der Gerätezeile der Konfiguration den Haken **„von Hand
+verstellbar"**. Er ist **vorgewählt** — die Steuerung nimmt an, dass jemand
+kurbeln kann, bis Sie das Gegenteil sagen. Nehmen Sie ihn weg, merkt sich die
+Anlage die Position des Antriebs über einen Neustart hinweg.
+
+Zwei Dinge, die dabei gelten:
+
+- **Fuhr der Antrieb, als der Prozess endete, gilt die Position nicht.** Bei
+  einem Stromausfall mitten in der Fahrt weiß niemand, wie weit der Behang noch
+  gekommen ist; die Anlage sagt dann „unbekannt" wie bisher. Eine Fahrt in eine
+  Endlage stellt sie wieder her.
+- **Ohne gemessene Fahrzeit gibt es nichts zu merken.** Es gibt dann überhaupt
+  keine Position — siehe „Die Fahrzeit eines Antriebs eintragen".
+
+Setzen Sie den Haken später wieder, wird die gespeicherte Position verworfen.
+Das ist Absicht: ab dann kann jemand gekurbelt haben, und ein alter Wert wäre
+geraten.
 
 ---
 

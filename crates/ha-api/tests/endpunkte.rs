@@ -1177,6 +1177,84 @@ mod ein_fahrausgang {
         .await;
         assert_eq!(kode, StatusCode::NO_CONTENT);
     }
+
+    /// Die Angabe „von Hand verstellbar" steht in der Liste und lässt sich
+    /// umstellen — die Vorgabe ist „ja", die sichere Seite.
+    #[tokio::test]
+    async fn von_hand_verstellbar_steht_in_der_liste_und_laesst_sich_umstellen() {
+        let aufbau = mit_rollladen().await;
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
+        assert_eq!(
+            inhalt["geraete"][0]["von_hand_verstellbar"],
+            json!(true),
+            "die Vorgabe muss die sichere Seite sein"
+        );
+
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PATCH",
+            &format!("/api/geraete/{id}"),
+            Some(json!({ "von_hand_verstellbar": false })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::NO_CONTENT);
+
+        let (_, danach) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        assert_eq!(danach["geraete"][0]["von_hand_verstellbar"], json!(false));
+
+        // Und eine Änderung, die die Angabe nicht nennt, lässt sie stehen —
+        // sonst setzte jedes Umbenennen sie auf die Vorgabe zurück.
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PATCH",
+            &format!("/api/geraete/{id}"),
+            Some(json!({ "name": "Südfenster oben" })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::NO_CONTENT);
+
+        let (_, zuletzt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        assert_eq!(
+            zuletzt["geraete"][0]["von_hand_verstellbar"],
+            json!(false),
+            "das Umbenennen hat die Angabe zurückgesetzt"
+        );
+    }
+
+    /// **Der Fehler aus dem Praxislauf.** Wer „von Hand verstellbar" umstellt,
+    /// ändert weder Zuordnung noch Fahrpaare — der Stand, den der Zyklus
+    /// zurückmeldet, sieht danach genauso aus wie vorher.
+    ///
+    /// Der Beobachter der Antriebspositionen richtete sich allein daran aus
+    /// und nahm den frisch umgestellten Antrieb deshalb erst nach einem
+    /// Neustart auf. Bis dahin überlebte dessen Position keinen — also
+    /// ausgerechnet die Funktion nicht, die gerade eingeschaltet worden war.
+    ///
+    /// Der Zähler ist die Gegenmaßnahme: jede Konfigurationsänderung hebt ihn,
+    /// auch die im Zyklus unsichtbare.
+    #[tokio::test]
+    async fn eine_im_zyklus_unsichtbare_aenderung_hebt_den_konfigurationszaehler() {
+        let aufbau = mit_rollladen().await;
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
+        let vorher = aufbau.bedienwelt.konfigurationszaehler_fuer_test();
+
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PATCH",
+            &format!("/api/geraete/{id}"),
+            Some(json!({ "von_hand_verstellbar": false })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::NO_CONTENT);
+
+        assert_ne!(
+            aufbau.bedienwelt.konfigurationszaehler_fuer_test(),
+            vorher,
+            "die Änderung ist an keiner Stelle sichtbar geworden"
+        );
+    }
 }
 
 /// Dieselbe Kaskade, dieselbe Zusage — auch ohne Antrieb.

@@ -626,6 +626,28 @@ body[data-verbindung="getrennt"] .kanalschalter {
   color: var(--stoerung);
 }
 
+/*
+ * „Von Hand verstellbar" — die Angabe, ob dieser Antrieb sich auch ohne die
+ * Steuerung bewegen laesst. Ist er es nicht, ueberlebt seine Position einen
+ * Neustart.
+ *
+ * Ein Haken und keine zwei Tasten: die Vorgabe ist „ja", und abgewaehlt wird
+ * bewusst bei der Einrichtung.
+ */
+.handbetrieb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.handbetrieb input {
+  /* Die Mindesttrefferflaeche gilt auch hier — das ist ein Touch-Panel. */
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
 /* ----- Klemmen und Kanaele ------------------------------------------------- */
 
 .klemme {

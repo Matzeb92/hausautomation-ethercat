@@ -462,6 +462,43 @@ ein gewöhnliches `Befehl::Fahren`. In `anwenden` steht trotzdem ein
 ablehnender Zweig — kommt der Befehl doch dort an, ist etwas falsch verdrahtet,
 und das soll auffallen statt stillzustehen.
 
+#### Die Position über einen Neustart hinweg
+
+Sicherheitsregel 4 sagt: nach dem Start ist jede Position unbekannt. Für einen
+Rollladen **ohne Handkurbel** wirft das ein Wissen weg, das noch stimmt — wer
+ihn von Hand verstellen wollte, müsste ihn abklemmen. Deshalb die begründete
+Ausnahme, und zwar nur dort, wo der Nutzer sie einträgt: `von_hand_verstellbar`
+je Gerät, Vorgabe `1`.
+
+Die Handkurbel ist aber nicht der einzige Grund für Ungültigkeit. Stirbt der
+Prozess während einer Fahrt, weiß niemand, wie weit der Behang noch gekommen
+ist. Gespeichert wird deshalb die Position **samt der Fahrtmarke**, und
+`ha_api::startpositionen_lesen` gibt einen Satz nur weiter, wenn vier Dinge
+halten: nicht von Hand verstellbar, zuletzt stillstehend, Position vorhanden,
+Fahrzeit gemessen. Was durchkommt, reist einmal beim Anlauf über die
+`Ausstattung` in `Fahrstrecken::beim_start`. `Fahrstrecken::neu` bleibt
+positionslos, und damit auch jeder andere Weg — Umkonfiguration wie Busstörung.
+
+**Geschrieben wird an den Flanken einer Fahrt, nicht im Takt** (`ha_api::position`).
+Das ist keine Sparmaßnahme, sondern folgt aus der Fahrtmarke: ein Satz mitten
+in der Fahrt trüge sie und würde beim nächsten Start ohnehin verworfen. Es
+bleiben zwei Augenblicke — die Marke sofort beim Anfahren, Position und
+„steht" nach zwei Sekunden Ruhe. Die Beruhigung fängt getastete Bedienung ab,
+damit eine Tippserie zwei Schreibvorgänge kostet und nicht zwanzig; sie kostet
+im Gegenzug ein kurzes Fenster nach jedem Halt, in dem noch „fuhr" gespeichert
+ist. Das ist die sichere Seite.
+
+**Der Zyklus fasst die Datenbank nicht an.** Der Beobachter lebt in der
+Bedien-Welt, liest den Stand über den Verteiler und schreibt in seiner eigenen
+Welt. Beobachtet wird im Abholtakt, weil es allein um das Restfenster an der
+Startflanke geht: bei 20 ms ist es ein Zehntel Prozent der Strecke, unter der
+Drift der Schätzung selbst.
+
+Die Position steht in einer **eigenen Tabelle** `antriebsposition` und nicht in
+`geraet`: sie ist keine Konfiguration, sondern eine Beobachtung, und gehört
+damit nicht in die Sicherung. Ein Import von gestern brächte sonst die
+Rollladenstellung von gestern zurück.
+
 Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand
 fortschreiben müsste. Die Gegenwart kommt dabei als **Argument** herein: der
@@ -686,7 +723,10 @@ Störung**, nicht erst bei der Rückkehr: was schon fort ist, kann auch kein
 Weg zurück versehentlich wieder anwenden.
 
 Das alles gilt **im laufenden Prozess**. Nach einem Neustart des Rechners ist
-der Sollzustand fort und alles startet aus — Sicherheitsregel 4.
+der Sollzustand fort und alles startet aus — Sicherheitsregel 4. Was einen
+Neustart überdauert, ist allein die *Positionsangabe* eines Antriebs, den
+niemand von Hand verstellen kann; kein Ausgang und kein Sollwert. Siehe
+„Die Position über einen Neustart hinweg".
 
 **Nur der Busausfall wird überlebt.** Endet eine der beiden Welten aus einem
 anderen Grund, gilt weiter: beide gehen gemeinsam.

@@ -114,12 +114,26 @@ pub async fn sichern(welt: Arc<Bedienwelt>) {
     // den Fahrpaaren, also bei einer Umkonfiguration; der Vergleich je
     // Durchgang laeuft ueber eine Handvoll Namen und kostet nichts.
     let mut namen: Option<Vec<DatenpunktId>> = None;
+    // **Und der Zaehler dazu.** Die Namen allein genuegen nicht: wer „von Hand
+    // verstellbar" umstellt, aendert an den Fahrpaaren nichts, und dieser
+    // Beobachter naehme den Antrieb sonst erst nach einem Neustart auf — also
+    // ausgerechnet die Funktion nicht, die gerade eingeschaltet wurde. Genau
+    // so ist es im Betrieb aufgefallen.
+    let mut zaehler = welt.konfigurationszaehler();
 
     loop {
         takt.tick().await;
 
         let stand = welt.verteiler.lesen();
-        if namen.as_deref() != Some(stand.antriebsnamen()) {
+        let jetziger_zaehler = welt.konfigurationszaehler();
+        // Beides, nicht eines von beiden: der Zaehler steigt womoeglich, bevor
+        // der Zyklus die neuen Namen veroeffentlicht hat. Dann faellt ein
+        // frisches Geraet beim ersten Neubau noch durch, und der
+        // Namensvergleich holt es nach.
+        if namen.as_deref() != Some(stand.antriebsnamen())
+            || zaehler != jetziger_zaehler
+            || namen.is_none()
+        {
             match zuordnung_bauen(&welt, &stand) {
                 Ok(neu) => beobachtet = neu,
                 // Die Datenbank antwortet nicht. Ein Rollladen, dessen
@@ -131,6 +145,7 @@ pub async fn sichern(welt: Arc<Bedienwelt>) {
                 }
             }
             namen = Some(stand.antriebsnamen().to_vec());
+            zaehler = jetziger_zaehler;
         }
 
         durchgang(&stand, &mut beobachtet, ABHOLTAKT, |geraet_id, satz| {

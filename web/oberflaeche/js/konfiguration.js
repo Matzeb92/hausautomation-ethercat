@@ -501,6 +501,7 @@ function geraeteZeichnen() {
     // Feld, das es nur im Anlegen-Formular gäbe, wäre deshalb keins — man
     // müsste das Gerät löschen und neu anlegen, um eine Messung nachzutragen.
     const zusatz = geraet.fahrbar ? fahrzeitfeld(geraet) : null;
+    const handbetrieb = geraet.fahrbar ? handfeld(geraet) : null;
 
     const loeschen = document.createElement("button");
     loeschen.type = "button";
@@ -519,6 +520,7 @@ function geraeteZeichnen() {
 
     zeile.append(name, raumwahl, angabe);
     if (zusatz) zeile.append(zusatz);
+    if (handbetrieb) zeile.append(handbetrieb);
     zeile.append(loeschen);
     liste.append(zeile);
   }
@@ -595,6 +597,52 @@ function fahrzeitfeld(geraet) {
     kasten.append(hinweis);
   }
 
+  return kasten;
+}
+
+/**
+ * Der Schalter „von Hand verstellbar" eines Antriebs.
+ *
+ * # Warum das der Nutzer sagen muss
+ *
+ * Weil es an der Installation hängt und nicht am Gerätetyp. Ein Rollladen mit
+ * Handkurbel und einer ohne sind dieselbe Art; nur beim zweiten weiß die
+ * Steuerung nach einem Neustart noch, wo der Behang steht — niemand kann ihn
+ * zwischendurch bewegt haben, ohne ihn abzuklemmen.
+ *
+ * # Warum die Vorgabe „ja" ist
+ *
+ * Sie ist die sichere Seite. Wer von Hand verstellen kann, hat nach einem
+ * Neustart eine unbekannte Position, und das ist die Aussage, die stimmt,
+ * solange niemand das Gegenteil versichert hat. Der Haken wird deshalb
+ * **abgewählt** — bewusst, bei der Einrichtung.
+ */
+function handfeld(geraet) {
+  const kasten = document.createElement("label");
+  kasten.className = "handbetrieb";
+  kasten.title =
+    "Lässt sich dieser Antrieb auch ohne die Steuerung bewegen — mit einer " +
+    "Handkurbel etwa? Wenn nicht, merkt sich die Anlage seine Position über " +
+    "einen Neustart hinweg.";
+
+  const feld = document.createElement("input");
+  feld.type = "checkbox";
+  feld.checked = geraet.von_hand_verstellbar !== false;
+  feld.setAttribute("aria-label", `${geraet.name}: von Hand verstellbar`);
+
+  const titel = document.createElement("span");
+  titel.className = "leise";
+  titel.textContent = "von Hand verstellbar";
+
+  feld.addEventListener("change", async () => {
+    const gewaehlt = feld.checked;
+    const { ok } = await vorgang(geraet.name, () =>
+      api.geraetAendern(geraet.id, { von_hand_verstellbar: gewaehlt })
+    );
+    if (!ok) feld.checked = !gewaehlt;
+  });
+
+  kasten.append(feld, titel);
   return kasten;
 }
 

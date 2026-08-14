@@ -55,8 +55,14 @@ Diagnose, Szene, Zeitplan, API.
    aus (Motor auslaufen lassen).
 3. **Laufzeitbegrenzung.** Jede Fahrbewegung hat eine konfigurierte
    Maximaldauer, danach Abschaltung.
-4. **Definierter Zustand nach Neustart.** Ausgänge starten aus, Positionen von
-   Fahrgeräten gelten bis zur Referenzfahrt als unbekannt.
+4. **Definierter Zustand nach Neustart.** Ausgänge starten aus. Positionen von
+   Fahrgeräten gelten bis zur Referenzfahrt als unbekannt — **Ausnahme:** ein
+   Gerät, das der Nutzer als nicht von Hand verstellbar eingerichtet hat, lädt
+   seine gespeicherte Position, sofern der Antrieb beim Speichern stillstand.
+   Fuhr er, bleibt sie unbekannt: niemand weiß dann, wie weit er noch gekommen
+   ist. Die Vorgabe ist „von Hand verstellbar"; die Ausnahme trägt der Nutzer
+   bewusst bei der Einrichtung ein, denn nur er weiß, ob sein Behang eine
+   Handkurbel hat.
 5. **Grenzwerte bei Analogausgängen** werden hart begrenzt.
 
 **Wetter-/Windautomatik:** pro Gerät konfigurierbar, standardmäßig aktiv,

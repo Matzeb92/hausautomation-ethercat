@@ -42,7 +42,7 @@ pub use rest::scanergebnis_aufnehmen;
 use std::collections::BTreeMap;
 use std::future::IntoFuture;
 use std::net::{SocketAddr, TcpListener};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -141,6 +141,20 @@ pub struct Bedienwelt {
     /// Konfigurations- und die Diagnoseansicht.
     letzter_scan: Mutex<Vec<Kanalfund>>,
     letzter_abgleich: Mutex<Abgleich>,
+    /// Steigt mit jeder Aenderung an der Konfiguration.
+    ///
+    /// # Wofuer ein Zaehler neben dem Konfigurationsstand
+    ///
+    /// Weil nicht jede Aenderung im Zyklus sichtbar wird. Wer „von Hand
+    /// verstellbar" umstellt, aendert weder Zuordnung noch Fahrpaare — der
+    /// Stand, den der Zyklus zurueckmeldet, sieht danach genauso aus wie
+    /// vorher. Wer sich allein daran ausrichtet, merkt die Aenderung nie.
+    ///
+    /// Das ist im Betrieb aufgefallen: der Beobachter der Antriebspositionen
+    /// nahm einen frisch umgestellten Antrieb erst nach einem Neustart auf,
+    /// und bis dahin ueberlebte dessen Position keinen — genau die Funktion,
+    /// die gerade eingeschaltet worden war.
+    konfigurationszaehler: AtomicU64,
     live: broadcast::Sender<String>,
 }
 
@@ -183,6 +197,7 @@ impl Bedienwelt {
             fahrpaare: Mutex::new(Arc::new(fahrpaare)),
             letzter_scan: Mutex::new(funde),
             letzter_abgleich: Mutex::new(abgleich),
+            konfigurationszaehler: AtomicU64::new(0),
             live,
         })
     }
@@ -220,7 +235,25 @@ impl Bedienwelt {
             verknuepfungen,
             fahrpaare,
         });
+        // Auch fuer die Aenderungen, die im Zyklus gar nicht ankommen — siehe
+        // `konfigurationszaehler`.
+        self.konfigurationszaehler.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Steht auf einer anderen Zahl, sobald sich an der Konfiguration etwas
+    /// geaendert hat. Fuer Aufgaben, die daraufhin nachlesen muessen.
+    fn konfigurationszaehler(&self) -> u64 {
+        self.konfigurationszaehler.load(Ordering::Relaxed)
+    }
+
+    /// Derselbe Zaehler, von aussen lesbar.
+    ///
+    /// Nur fuer Tests: eine Aenderung, die im Zyklus **nicht** sichtbar wird,
+    /// laesst sich sonst an keiner Stelle nachweisen — und genau die ist im
+    /// Betrieb durchgerutscht.
+    pub fn konfigurationszaehler_fuer_test(&self) -> u64 {
+        self.konfigurationszaehler()
     }
 
     fn zuordnung(&self) -> Arc<Zuordnung> {

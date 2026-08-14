@@ -620,6 +620,10 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // Position — die Oberflaeche macht daran ihren Hinweis fest
                 // und muss die Bedingung nicht selbst kennen.
                 "fahrzeit_ms": zeile.fahrzeit_ms,
+                // Steht sie auf `false`, ueberlebt die Position einen
+                // Neustart. Die Konfigurationsansicht zeigt den geltenden Wert
+                // an, statt die Vorgabe zu raten.
+                "von_hand_verstellbar": zeile.von_hand_verstellbar,
                 "verfuegbar": verfuegbar,
                 "werte": werte,
             })
