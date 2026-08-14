@@ -125,6 +125,8 @@ pub struct StandGeraet {
     pub laufzeit_ms: i64,
     /// Gemessene Fahrzeit in Millisekunden; `None` heisst „nie gemessen".
     pub fahrzeit_ms: Option<i64>,
+    /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
+    pub von_hand_verstellbar: bool,
     /// Rolle auf Datenpunkt.
     pub rollen: BTreeMap<String, StandPunkt>,
 }
@@ -250,8 +252,30 @@ pub struct GeraetZeile {
     /// eine geratene Fahrzeit erzeugt eine Position, die echt aussieht und
     /// falsch ist. Siehe die Spalte in `schema.rs`.
     pub fahrzeit_ms: Option<i64>,
+    /// Ob sich dieses Geraet auch ohne die Steuerung bewegen laesst.
+    ///
+    /// Vorgabe `true` — die sichere Seite. Nur bei `false` ueberlebt die
+    /// Position einen Neustart; siehe [`Konfiguration::antriebspositionen`].
+    pub von_hand_verstellbar: bool,
     /// Rolle auf Datenpunktnamen.
     pub rollen: BTreeMap<String, String>,
+}
+
+/// Wo ein Antrieb zuletzt stand, wie es die Bedien-Welt festgehalten hat.
+///
+/// **Keine Konfiguration, sondern eine Beobachtung.** Sie geht deshalb nicht in
+/// die Sicherung; die Gruende stehen an der Tabelle in `schema.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AntriebspositionZeile {
+    pub geraet_id: i64,
+    /// Promille von der oberen Endlage. `None` heisst unbekannt — nicht null.
+    pub position: Option<i64>,
+    /// Ob der Antrieb fuhr, als dieser Stand geschrieben wurde.
+    ///
+    /// Ist er gesetzt, gilt die Position beim Start **nicht**: stirbt der
+    /// Prozess waehrend einer Fahrt, weiss niemand, wie weit der Behang noch
+    /// gekommen ist.
+    pub fuhr: bool,
 }
 
 impl Konfiguration {
@@ -299,7 +323,10 @@ impl Konfiguration {
     pub fn stand(&self) -> Result<Stand, KonfigFehler> {
         let mut geraete: Vec<StandGeraet> = self
             .verbindung
-            .prepare("SELECT id, name, art, laufzeit_ms, fahrzeit_ms FROM geraet ORDER BY id")?
+            .prepare(
+                "SELECT id, name, art, laufzeit_ms, fahrzeit_ms, von_hand_verstellbar
+                 FROM geraet ORDER BY id",
+            )?
             .query_map([], |zeile| {
                 Ok(StandGeraet {
                     id: zeile.get(0)?,
@@ -307,6 +334,7 @@ impl Konfiguration {
                     art: zeile.get(2)?,
                     laufzeit_ms: zeile.get(3)?,
                     fahrzeit_ms: zeile.get(4)?,
+                    von_hand_verstellbar: zeile.get(5)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -1446,7 +1474,8 @@ impl Konfiguration {
 
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
-            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.laufzeit_ms, g.fahrzeit_ms
+            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.laufzeit_ms, g.fahrzeit_ms,
+                    g.von_hand_verstellbar
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
              ORDER BY r.reihenfolge, g.reihenfolge, g.id",
@@ -1461,6 +1490,7 @@ impl Konfiguration {
                     reihenfolge: zeile.get(4)?,
                     laufzeit_ms: zeile.get(5)?,
                     fahrzeit_ms: zeile.get(6)?,
+                    von_hand_verstellbar: zeile.get(7)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -1553,8 +1583,9 @@ impl Konfiguration {
         Ok(geraet_id)
     }
 
-    /// Aendert Name, Raum, Reihenfolge, Laufzeit oder Fahrzeit eines Geraets.
-    /// `None` laesst das jeweilige Feld unveraendert.
+    /// Aendert Name, Raum, Reihenfolge, Laufzeit, Fahrzeit oder die Angabe
+    /// „von Hand verstellbar" eines Geraets. `None` laesst das jeweilige Feld
+    /// unveraendert.
     ///
     /// Eine Laufzeit von null oder weniger wird abgewiesen: sie waere ein
     /// Antrieb, der sich nicht mehr bewegen laesst, und dass eine
@@ -1562,6 +1593,7 @@ impl Konfiguration {
     /// einstellen koennen. Fuer die Fahrzeit gilt dasselbe — mit dem
     /// Unterschied, dass sie **fehlen** darf: `Some(None)` traegt sie
     /// ausdruecklich aus, und der Antrieb hat danach wieder keine Position.
+    #[allow(clippy::too_many_arguments)]
     pub fn geraet_aendern(
         &mut self,
         id: i64,
@@ -1570,12 +1602,22 @@ impl Konfiguration {
         reihenfolge: Option<i64>,
         laufzeit_ms: Option<i64>,
         fahrzeit_ms: Option<Option<i64>>,
+        von_hand_verstellbar: Option<bool>,
     ) -> Result<bool, KonfigFehler> {
         self.schreiben(|k| {
-            k.geraet_aendern_ungeprueft(id, name, raum, reihenfolge, laufzeit_ms, fahrzeit_ms)
+            k.geraet_aendern_ungeprueft(
+                id,
+                name,
+                raum,
+                reihenfolge,
+                laufzeit_ms,
+                fahrzeit_ms,
+                von_hand_verstellbar,
+            )
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn geraet_aendern_ungeprueft(
         &mut self,
         id: i64,
@@ -1584,6 +1626,7 @@ impl Konfiguration {
         reihenfolge: Option<i64>,
         laufzeit_ms: Option<i64>,
         fahrzeit_ms: Option<Option<i64>>,
+        von_hand_verstellbar: Option<bool>,
     ) -> Result<bool, KonfigFehler> {
         let Some(vorhanden) = self.geraet(id)? else {
             return Ok(false);
@@ -1608,18 +1651,87 @@ impl Konfiguration {
             Some(neu) => neu,
             None => vorhanden.fahrzeit_ms,
         };
+        let von_hand_verstellbar =
+            von_hand_verstellbar.unwrap_or(vorhanden.von_hand_verstellbar);
 
         self.verbindung
             .execute(
                 "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, laufzeit_ms = ?5,
-                                   fahrzeit_ms = ?6
+                                   fahrzeit_ms = ?6, von_hand_verstellbar = ?7
                  WHERE id = ?1",
-                params![id, name, raum, reihenfolge, laufzeit_ms, fahrzeit_ms],
+                params![
+                    id,
+                    name,
+                    raum,
+                    reihenfolge,
+                    laufzeit_ms,
+                    fahrzeit_ms,
+                    von_hand_verstellbar
+                ],
             )
             .map_err(|fehler| {
                 eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.clone()))
             })?;
+
+        // **Wer wieder von Hand verstellen kann, hat keine gueltige Position
+        // mehr.** Der gespeicherte Stand bliebe sonst liegen und kaeme bei
+        // einem spaeteren Zurueckstellen steinalt zurueck — mit einem Behang,
+        // den jemand zwischendurch von Hand bewegt haben kann.
+        if von_hand_verstellbar {
+            self.verbindung.execute(
+                "DELETE FROM antriebsposition WHERE geraet_id = ?1",
+                params![id],
+            )?;
+        }
         Ok(true)
+    }
+
+    // ----- Antriebspositionen ----------------------------------------------
+
+    /// Wo die Antriebe zuletzt standen, je Geraetenummer.
+    ///
+    /// Gibt zurueck, was gespeichert ist — **ungeprueft**. Ob ein Satz beim
+    /// Start gilt, entscheidet nicht dieses Crate: dazu gehoeren die Geraeteart
+    /// und die Fahrzeit, und gedeutet wird beides in `ha-api`.
+    pub fn antriebspositionen(&self) -> Result<Vec<AntriebspositionZeile>, KonfigFehler> {
+        let mut abfrage = self
+            .verbindung
+            .prepare("SELECT geraet_id, position, fuhr FROM antriebsposition ORDER BY geraet_id")?;
+        let zeilen = abfrage
+            .query_map([], |zeile| {
+                Ok(AntriebspositionZeile {
+                    geraet_id: zeile.get(0)?,
+                    position: zeile.get(1)?,
+                    fuhr: zeile.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(zeilen)
+    }
+
+    /// Haelt fest, wo ein Antrieb steht — und ob er dabei fuhr.
+    ///
+    /// Wird von der Bedien-Welt an den **Flanken** einer Fahrt gerufen, nicht
+    /// im Takt: waehrend der Fahrt trueg jeder Satz `fuhr = true` und wuerde
+    /// beim naechsten Start ohnehin verworfen. Die Begruendung steht bei
+    /// `ha_api::position_sichern`.
+    ///
+    /// Laeuft **ohne** den Stimmigkeitstrichter: hier aendert sich keine
+    /// Konfiguration, sondern eine Beobachtung. Sie durch die Regeln zu
+    /// schicken hiesse, bei jedem Rollladenhalt den ganzen Stand zu laden und
+    /// zu pruefen.
+    pub fn antriebsposition_sichern(
+        &mut self,
+        geraet_id: i64,
+        position: Option<i64>,
+        fuhr: bool,
+    ) -> Result<(), KonfigFehler> {
+        self.verbindung.execute(
+            "INSERT INTO antriebsposition (geraet_id, position, fuhr) VALUES (?1, ?2, ?3)
+             ON CONFLICT (geraet_id) DO UPDATE SET position = ?2, fuhr = ?3",
+            params![geraet_id, position, fuhr],
+        )?;
+        Ok(())
     }
 
     pub fn geraet_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
@@ -1683,6 +1795,7 @@ impl Konfiguration {
                 reihenfolge: geraet.reihenfolge,
                 laufzeit_ms: geraet.laufzeit_ms,
                 fahrzeit_ms: geraet.fahrzeit_ms,
+                von_hand_verstellbar: geraet.von_hand_verstellbar,
                 rollen: geraet.rollen,
             })
             .collect();
@@ -1868,16 +1981,23 @@ impl Konfiguration {
                 None => None,
             };
 
+            // Die zuletzt beobachtete Position kommt hier **nicht** mit: sie
+            // steht in `antriebsposition`, geht nicht in die Sicherung, und das
+            // `DELETE FROM geraet` weiter oben hat sie ueber den
+            // Fremdschluessel geraeumt. Eine Sicherung von gestern brachte
+            // sonst die Rollladenstellung von gestern zurueck.
             transaktion.execute(
-                "INSERT INTO geraet (name, art, raum_id, reihenfolge, laufzeit_ms, fahrzeit_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO geraet (name, art, raum_id, reihenfolge, laufzeit_ms, fahrzeit_ms,
+                                     von_hand_verstellbar)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     geraet.name,
                     geraet.art,
                     raum_id,
                     geraet.reihenfolge,
                     geraet.laufzeit_ms,
-                    geraet.fahrzeit_ms
+                    geraet.fahrzeit_ms,
+                    geraet.von_hand_verstellbar
                 ],
             )?;
             let geraet_id = transaktion.last_insert_rowid();

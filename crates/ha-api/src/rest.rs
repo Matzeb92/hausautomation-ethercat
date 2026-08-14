@@ -735,6 +735,13 @@ struct GeraetAenderung {
     /// einmal eingetragene Fahrzeit nie wieder austragen.
     #[serde(default, deserialize_with = "doppelt_optional")]
     fahrzeit_ms: Option<Option<i64>>,
+    /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
+    ///
+    /// Steht sie auf `false`, ueberlebt die Position einen Neustart. Ein
+    /// schlichtes `Option`: hier gibt es kein „ausdruecklich unbekannt", die
+    /// Angabe ist entweder ja oder nein.
+    #[serde(default)]
+    von_hand_verstellbar: Option<bool>,
 }
 
 fn doppelt_optional<'de, D>(geber: D) -> Result<Option<Option<i64>>, D::Error>
@@ -756,6 +763,7 @@ async fn geraet_aendern(
         aenderung.reihenfolge,
         aenderung.laufzeit_ms,
         aenderung.fahrzeit_ms,
+        aenderung.von_hand_verstellbar,
     )?;
     if geaendert {
         // Die Laufzeitbegrenzung steht im Fahrpaar, und das faehrt der Zyklus

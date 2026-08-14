@@ -722,7 +722,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -762,6 +762,135 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         None,
         "die Migration hat eine Fahrzeit erfunden"
     );
+
+    // Und die Spalte aus Schemaversion 6 traegt „ja" — die sichere Seite. Eine
+    // bestehende Anlage darf durch ein Update nicht anfangen, Positionen zu
+    // laden, die ihr niemand zugesagt hat.
+    assert_eq!(
+        konfiguration
+            .geraet(id)
+            .expect("lesen")
+            .map(|zeile| zeile.von_hand_verstellbar),
+        Some(true),
+        "die Migration hat die unsichere Vorgabe gesetzt"
+    );
+}
+
+/// Die Angabe „von Hand verstellbar" ist Konfiguration: sie laesst sich
+/// aendern und ueberlebt eine Sicherung.
+#[test]
+fn von_hand_verstellbar_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = rollladen_anlegen(&mut konfiguration);
+
+    assert!(
+        konfiguration
+            .geraet(id)
+            .expect("lesen")
+            .expect("da")
+            .von_hand_verstellbar,
+        "von Hand verstellbar muss die Vorgabe sein"
+    );
+
+    assert!(konfiguration
+        .geraet_aendern(id, None, None, None, None, None, Some(false))
+        .expect("ändern"));
+
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("importieren");
+
+    assert_eq!(
+        andere
+            .geraete()
+            .expect("lesen")
+            .iter()
+            .find(|zeile| zeile.name == "Südfenster")
+            .map(|zeile| zeile.von_hand_verstellbar),
+        Some(false),
+        "die Angabe hat die Sicherung nicht überlebt"
+    );
+}
+
+/// Die Position dagegen ist **keine** Konfiguration: sie wird gespeichert,
+/// gelesen — und geht nicht in die Sicherung.
+#[test]
+fn die_position_wird_gespeichert_aber_nicht_gesichert() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = rollladen_anlegen(&mut konfiguration);
+
+    konfiguration
+        .antriebsposition_sichern(id, Some(500), false)
+        .expect("sichern");
+    let zeilen = konfiguration.antriebspositionen().expect("lesen");
+    assert_eq!(zeilen.len(), 1);
+    assert_eq!(zeilen[0].geraet_id, id);
+    assert_eq!(zeilen[0].position, Some(500));
+    assert!(!zeilen[0].fuhr);
+
+    // Zweimal sichern legt keine zweite Zeile an, sondern schreibt fort.
+    konfiguration
+        .antriebsposition_sichern(id, Some(500), true)
+        .expect("sichern");
+    let zeilen = konfiguration.antriebspositionen().expect("lesen");
+    assert_eq!(zeilen.len(), 1);
+    assert!(zeilen[0].fuhr);
+
+    // Eine Sicherung von gestern brächte sonst die Rollladenstellung von
+    // gestern zurück.
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("importieren");
+    assert!(
+        andere.antriebspositionen().expect("lesen").is_empty(),
+        "die Sicherung hat eine Position mitgebracht"
+    );
+}
+
+/// Wer wieder von Hand verstellen kann, hat keine gültige Position mehr. Der
+/// gespeicherte Stand bliebe sonst liegen und käme bei einem späteren
+/// Zurückstellen steinalt zurück.
+#[test]
+fn von_hand_verstellbar_wirft_die_gespeicherte_position_weg() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = rollladen_anlegen(&mut konfiguration);
+
+    konfiguration
+        .geraet_aendern(id, None, None, None, None, None, Some(false))
+        .expect("ändern");
+    konfiguration
+        .antriebsposition_sichern(id, Some(500), false)
+        .expect("sichern");
+
+    // Eine Änderung, die die Angabe nicht anfasst, lässt die Position stehen.
+    konfiguration
+        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
+        .expect("ändern");
+    assert_eq!(konfiguration.antriebspositionen().expect("lesen").len(), 1);
+
+    konfiguration
+        .geraet_aendern(id, None, None, None, None, None, Some(true))
+        .expect("ändern");
+    assert!(
+        konfiguration.antriebspositionen().expect("lesen").is_empty(),
+        "die Position hat das Zurückstellen überlebt"
+    );
+}
+
+fn rollladen_anlegen(konfiguration: &mut Konfiguration) -> i64 {
+    konfiguration
+        .geraet_anlegen(
+            "Südfenster",
+            "rollladen",
+            None,
+            &BTreeMap::from([
+                (String::from("auf"), String::from("licht.flur")),
+                (String::from("ab"), String::from("licht.treppe")),
+            ]),
+        )
+        .expect("anlegen")
 }
 
 /// Die Laufzeitbegrenzung ist eine Konfiguration wie jede andere: sie laesst
@@ -783,7 +912,7 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .expect("anlegen");
 
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, Some(28_000), None)
+        .geraet_aendern(id, None, None, None, Some(28_000), None, None)
         .expect("ändern"));
     assert_eq!(
         konfiguration
@@ -795,13 +924,13 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
 
     // Null hiesse: dieser Antrieb faehrt nie wieder.
     assert!(matches!(
-        konfiguration.geraet_aendern(id, None, None, None, Some(0), None),
+        konfiguration.geraet_aendern(id, None, None, None, Some(0), None, None),
         Err(KonfigFehler::LaufzeitUngueltig(0))
     ));
 
     // Ein Name ohne Laufzeit laesst die Laufzeit stehen.
     assert!(konfiguration
-        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None)
+        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
         .expect("ändern"));
 
     let sicherung = konfiguration.exportieren().expect("exportieren");
@@ -847,19 +976,19 @@ fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
     assert_eq!(fahrzeit(&konfiguration), None);
 
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, None, Some(Some(20_000)))
+        .geraet_aendern(id, None, None, None, None, Some(Some(20_000)), None)
         .expect("ändern"));
     assert_eq!(fahrzeit(&konfiguration), Some(20_000));
 
     // Aussen `None` laesst sie stehen — sonst loeschte jede Umbenennung sie.
     assert!(konfiguration
-        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None)
+        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
         .expect("ändern"));
     assert_eq!(fahrzeit(&konfiguration), Some(20_000));
 
     // Null waere ein Nenner von null.
     assert!(matches!(
-        konfiguration.geraet_aendern(id, None, None, None, None, Some(Some(0))),
+        konfiguration.geraet_aendern(id, None, None, None, None, Some(Some(0)), None),
         Err(KonfigFehler::FahrzeitUngueltig(0))
     ));
     assert_eq!(fahrzeit(&konfiguration), Some(20_000));
@@ -868,7 +997,7 @@ fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
 
     // Und sie laesst sich wieder austragen: doch nicht gemessen.
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, None, Some(None))
+        .geraet_aendern(id, None, None, None, None, Some(None), None)
         .expect("ändern"));
     assert_eq!(fahrzeit(&konfiguration), None);
 

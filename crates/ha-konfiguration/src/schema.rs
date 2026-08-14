@@ -41,6 +41,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_3,
     MIGRATION_4,
     MIGRATION_5,
+    MIGRATION_6,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -281,6 +282,59 @@ CREATE TABLE antriebsverknuepfung (
 
 CREATE INDEX antriebsverknuepfung_nach_eingang ON antriebsverknuepfung (eingang_id);
 CREATE INDEX antriebsverknuepfung_nach_geraet ON antriebsverknuepfung (geraet_id);
+"#;
+
+/// Die Position ueberlebt einen Neustart — bei Antrieben, die sich nicht von
+/// Hand verstellen lassen.
+const MIGRATION_6: &str = r#"
+-- Ob sich dieses Geraet auch ohne die Steuerung bewegen laesst.
+--
+-- # Warum das der Nutzer sagen muss und nicht die Geraeteart
+--
+-- Weil es an der Installation haengt und nicht am Geraetetyp. Ein Rollladen mit
+-- Handkurbel und einer ohne sind dieselbe Art; nur beim zweiten weiss die
+-- Steuerung nach einem Neustart noch, wo der Behang steht, denn niemand kann
+-- ihn zwischendurch bewegt haben, ohne ihn abzuklemmen.
+--
+-- # Warum die Vorgabe „ja" ist
+--
+-- Sie ist die sichere Seite: wer von Hand verstellen kann, hat nach einem
+-- Neustart eine unbekannte Position — und das ist die Aussage, die stimmt,
+-- solange niemand das Gegenteil versichert hat. Eine Vorgabe „nein" liesse jede
+-- bestehende Anlage nach dem Update Positionen laden, die niemand zugesagt hat.
+ALTER TABLE geraet ADD COLUMN von_hand_verstellbar INTEGER NOT NULL DEFAULT 1;
+
+-- Wo ein Antrieb zuletzt stand — und ob er dabei fuhr.
+--
+-- # Warum eine eigene Tabelle und keine Spalten in `geraet`
+--
+-- Weil das hier **keine Konfiguration** ist, sondern eine Beobachtung des
+-- laufenden Betriebs. In `geraet` naehme `exportieren` sie mit, und ein Import
+-- von gestern braechte die Rollladenstellung von gestern zurueck. Eine eigene
+-- Tabelle, die der Export nicht anfasst, hat diesen Fall nicht; beim Import
+-- raeumt sie das `DELETE FROM geraet` ueber den Fremdschluessel mit.
+--
+-- # Warum Promille und nicht Millisekunden
+--
+-- Weil die Zahl von der gemessenen Fahrzeit unabhaengig bleiben muss. Intern
+-- rechnet die Schaetzung in Dauern — ein Takt sind 5 ms und wuerde in Promille
+-- auf null runden. Gespeichert wird trotzdem Promille: wer nachmisst und
+-- `fahrzeit_ms` korrigiert, hat danach immer noch einen Behang auf halber
+-- Hoehe, und 500 bleibt 500. Eine gespeicherte Dauer waere nach der Korrektur
+-- eine Zahl aus der alten Rechnung.
+--
+-- # Warum `fuhr` danebensteht
+--
+-- Die Handkurbel ist nicht der einzige Grund fuer Ungueltigkeit. Stirbt der
+-- Prozess waehrend einer Fahrt, weiss niemand, wie weit der Behang noch gekommen
+-- ist. Beim Start gilt die Position deshalb nur, wenn der Antrieb zuletzt
+-- **stillstand**; fuhr er, bleibt sie unbekannt wie bisher.
+CREATE TABLE antriebsposition (
+    geraet_id INTEGER PRIMARY KEY REFERENCES geraet(id) ON DELETE CASCADE,
+    -- Promille von der oberen Endlage. NULL heisst unbekannt — nicht null.
+    position  INTEGER,
+    fuhr      INTEGER NOT NULL CHECK (fuhr IN (0, 1))
+);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

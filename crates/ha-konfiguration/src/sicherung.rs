@@ -121,6 +121,14 @@ pub struct GeraetSicherung {
     /// Vorgabe, die eingesetzt werden koennte, und das ist der Punkt.
     #[serde(default)]
     pub fahrzeit_ms: Option<i64>,
+    /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
+    ///
+    /// Wie bei `laufzeit_ms` mit ausdruecklicher Vorgabe statt mit
+    /// `Default::default()`: `bool` faellt sonst auf `false` zurueck, und das
+    /// waere ausgerechnet die unsichere Seite — eine alte Sicherung liesse
+    /// jeden Antrieb seine Position laden, ohne dass jemand das zugesagt hat.
+    #[serde(default = "von_hand_verstellbar_vorgabe")]
+    pub von_hand_verstellbar: bool,
     /// Rolle auf Datenpunktnamen, etwa `{"schalten": "licht.kueche"}`.
     pub rollen: BTreeMap<String, String>,
 }
@@ -129,4 +137,10 @@ pub struct GeraetSicherung {
 /// derselben Anlage wie eine Datenbank, die die Spalte gerade erst bekommen hat.
 fn laufzeit_vorgabe() -> i64 {
     120_000
+}
+
+/// Ebenso, und hier ist die Vorgabe zugleich die sichere Seite. Siehe die
+/// Spalte in `schema.rs`.
+fn von_hand_verstellbar_vorgabe() -> bool {
+    true
 }
