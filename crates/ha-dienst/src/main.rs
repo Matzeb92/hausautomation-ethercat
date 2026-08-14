@@ -213,6 +213,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         zuordnung,
         verknuepfungen,
         fahrpaare,
+        startpositionen,
         fehler: _,
     } = anlauf;
 
@@ -227,6 +228,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         zuordnung: zuordnung.clone(),
         verknuepfungen,
         fahrpaare: fahrpaare.clone(),
+        startpositionen,
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),

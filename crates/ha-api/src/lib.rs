@@ -21,6 +21,7 @@
 //! ins Binary eingebettet; die Gruende stehen in [`oberflaeche`].
 
 mod oberflaeche;
+mod position;
 mod rest;
 pub mod stimmigkeit;
 mod ws;
@@ -38,6 +39,7 @@ pub use rest::wege;
 /// damit der Weg ohne laufenden Server pruefbar bleibt.
 pub use rest::scanergebnis_aufnehmen;
 
+use std::collections::BTreeMap;
 use std::future::IntoFuture;
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +52,7 @@ use ha_geraete::{Geraeteart, Rolle};
 use ha_kern::befehl::Absender;
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
+use ha_kern::fahrstrecke::Promille;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
@@ -263,6 +266,75 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
     Ok(Fahrpaare::neu(paare))
 }
 
+/// Wo die Antriebe beim letzten Lauf standen — nur die, deren Position **noch
+/// gilt**.
+///
+/// # Die vier Bedingungen
+///
+/// Ein gespeicherter Stand geht nur dann in den Zyklus, wenn alle vier halten:
+///
+/// 1. **Das Geraet laesst sich nicht von Hand verstellen.** Sonst kann jemand
+///    zwischen zwei Laeufen gekurbelt haben, und die Zahl waere geraten.
+/// 2. **Der Antrieb stand still, als der Stand geschrieben wurde.** Starb der
+///    Prozess waehrend einer Fahrt, weiss niemand, wie weit der Behang noch
+///    gekommen ist.
+/// 3. **Es gibt eine gespeicherte Position.** `NULL` heisst unbekannt, und
+///    unbekannt bleibt unbekannt.
+/// 4. **Der Antrieb hat eine gemessene Fahrzeit.** Ohne sie gibt es ueberhaupt
+///    keine Position, in die sich eine Promillezahl uebersetzen liesse.
+///
+/// Faellt eine davon, bleibt die Position beim Start unbekannt — wie vor dieser
+/// Funktion, und wie es Sicherheitsregel 4 im Grundsatz verlangt.
+///
+/// # Warum das hier steht und nicht in `ha-konfiguration`
+///
+/// Aus demselben Grund wie [`fahrpaare_aufbauen`]: Bedingung 4 haengt an der
+/// Geraeteart, und die steht dort als Text, den jenes Crate nicht deutet.
+/// Hinunter geht danach wieder nur, was `ha-kern` kennt — ein Datenpunktname
+/// und eine Zahl.
+pub fn startpositionen_lesen(
+    konfiguration: &Konfiguration,
+) -> Result<BTreeMap<DatenpunktId, Promille>, KonfigFehler> {
+    let gespeichert: BTreeMap<i64, ha_konfiguration::AntriebspositionZeile> = konfiguration
+        .antriebspositionen()?
+        .into_iter()
+        .map(|zeile| (zeile.geraet_id, zeile))
+        .collect();
+
+    let mut positionen = BTreeMap::new();
+    for geraet in konfiguration.geraete()? {
+        let gemessen = matches!(geraet.fahrzeit_ms, Some(wert) if wert > 0);
+        if geraet.von_hand_verstellbar || !gemessen {
+            continue;
+        }
+        // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
+        // statt geraten — wie beim Fahrpaar.
+        if !Geraeteart::aus_text(&geraet.art).is_ok_and(Geraeteart::fahrbar) {
+            continue;
+        }
+        let Some(auf) = geraet.rollen.get(Rolle::Auf.als_text()) else {
+            continue;
+        };
+        let Some(zeile) = gespeichert.get(&geraet.id) else {
+            continue;
+        };
+        if zeile.fuhr {
+            continue;
+        }
+        let Some(position) = zeile.position else {
+            continue;
+        };
+        // Geklemmt statt abgewiesen: eine Zahl ausserhalb des Wegs kann diese
+        // Anwendung nicht herstellen, und faende sich doch eine, ist die
+        // naechstgelegene Endlage die vernuenftigste Deutung.
+        positionen.insert(
+            DatenpunktId::neu(auf),
+            position.clamp(0, i64::from(ha_kern::fahrstrecke::UNTEN)) as Promille,
+        );
+    }
+    Ok(positionen)
+}
+
 /// Das Fahrpaar, das ein einzelnes Geraet beschreibt — oder `None`, wenn es
 /// keinen Antrieb beschreibt.
 ///
@@ -382,6 +454,10 @@ pub fn bedienen(
         // Ebenso der Wachposten fuer Scans, die der Zyklus von sich aus
         // gemacht hat — nach einer Busstoerung.
         tokio::spawn(rest::scans_beobachten(Arc::clone(&bedienwelt)));
+        // Und der Beobachter, der die Position der Antriebe ueber einen
+        // Neustart rettet. Er schreibt an den Flanken einer Fahrt, nicht im
+        // Takt; die Gruende stehen in `position`.
+        tokio::spawn(position::sichern(Arc::clone(&bedienwelt)));
 
         // Der Horcher ist schon belegt; hier bekommt er nur den Reaktor der
         // Laufzeit. Das muss innerhalb von `block_on` geschehen, weil es

@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Wert};
 
-use gemeinsam::aufbauen_mit_kalibrierten_wandtastern;
+use gemeinsam::{aufbauen_mit_kalibrierten_wandtastern, aufbauen_nach_neustart};
 use gemeinsam::{
     aufbauen_mit_wandtastern, Anlage, ANTRIEB_AB, ANTRIEB_AUF, EINGANG, TAKT, ZWEITER_EINGANG,
 };
@@ -333,4 +333,67 @@ fn eine_busstoerung_beendet_die_geste_ohne_sie_zu_deuten() {
     takte(&mut anlage, jetzt, in_takten(Duration::from_secs(2)));
     assert_eq!(ausgaenge(&anlage), (false, false));
     assert_eq!(beobachter.verstoesse(), 0);
+}
+
+// ----- Die Position ueberlebt einen Neustart -------------------------------
+
+/// **Die Ausnahme von Sicherheitsregel 4 im Durchstich.**
+///
+/// Ein Rollladen ohne Handkurbel, der beim letzten Lauf im Stillstand bei 500
+/// Promille festgehalten wurde: die Anlage kommt mit genau dieser Position
+/// hoch, ohne dass jemand eine Referenzfahrt machen müsste.
+///
+/// Geprüft wird die **ganze Kette** — Datenbank, `startpositionen_lesen`,
+/// `Ausstattung`, `Fahrstrecken::beim_start` —, so wie `main.rs` sie beim
+/// Anlauf durchläuft.
+#[test]
+fn eine_gespeicherte_position_steht_nach_dem_start_bereit() {
+    let (mut anlage, _) = aufbauen_nach_neustart(FAHRZEIT, LAUFZEIT, (500, false));
+    let jetzt = takte(&mut anlage, Instant::now(), 2);
+
+    assert_eq!(
+        position(&anlage),
+        Some(500),
+        "die gespeicherte Position kam nicht im Zyklus an"
+    );
+
+    // Und sie ist eine echte Position, keine Zierde: von hier aus lässt sich
+    // ein Ziel anfahren, was bei unbekannter Lage abgewiesen würde.
+    taste(&anlage, EINGANG, true);
+    let jetzt = takte(&mut anlage, jetzt, in_takten(Duration::from_millis(300)));
+    taste(&anlage, EINGANG, false);
+    takte(&mut anlage, jetzt, 2);
+
+    let gefahren = position(&anlage).expect("die Position bleibt bekannt");
+    assert!(
+        gefahren < 500,
+        "nach der Aufwärtsfahrt steht er bei {gefahren} statt weiter oben"
+    );
+}
+
+/// **Fuhr der Antrieb, gilt die Position nicht.** Stirbt der Prozess mitten in
+/// der Fahrt, weiß niemand, wie weit der Behang noch gekommen ist — dann ist
+/// „unbekannt" die einzige ehrliche Auskunft.
+///
+/// Derselbe Aufbau wie oben, nur mit gesetzter Fahrtmarke.
+#[test]
+fn eine_position_aus_einer_abgebrochenen_fahrt_gilt_nicht() {
+    let (mut anlage, _) = aufbauen_nach_neustart(FAHRZEIT, LAUFZEIT, (500, true));
+    takte(&mut anlage, Instant::now(), 2);
+
+    assert_eq!(
+        position(&anlage),
+        None,
+        "die Position einer abgebrochenen Fahrt wurde übernommen"
+    );
+}
+
+/// Und der Grundsatz bleibt, wo die Ausnahme nicht greift: derselbe Rollladen
+/// ohne gespeicherten Satz startet ohne Position.
+#[test]
+fn ohne_gespeicherten_satz_bleibt_die_position_unbekannt() {
+    let (mut anlage, _) = aufbauen_mit_kalibrierten_wandtastern(FAHRZEIT, LAUFZEIT);
+    takte(&mut anlage, Instant::now(), 2);
+
+    assert_eq!(position(&anlage), None);
 }

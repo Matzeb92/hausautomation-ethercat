@@ -49,9 +49,11 @@
 //! gibt, ist ihm gleich; im Betrieb ist es die Sicherheitsschicht, die dabei
 //! nur wiederholt, was sie ohnehin gerade ins Prozessabbild schreibt.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::befehl::Fahrtrichtung;
+use crate::datenpunkt::DatenpunktId;
 use crate::fahrpaar::Fahrpaare;
 
 /// Position eines Antriebs in Promille.
@@ -243,6 +245,25 @@ impl Strecke {
         self.richtung = None;
     }
 
+    /// Setzt beide Schranken auf eine gespeicherte Position.
+    ///
+    /// Danach ist die Position **bekannt** — derselbe Zustand, den sonst erst
+    /// eine Endlagenfahrt herstellt. Ob er zugesagt werden durfte, entscheidet
+    /// nicht diese Ebene; siehe [`Fahrstrecken::beim_start`].
+    ///
+    /// **Ohne gemessene Fahrzeit geschieht nichts.** Dann gibt es gar keine
+    /// Position, in die sich eine Promillezahl umrechnen liesse, und eine
+    /// erfundene waere schlimmer als keine.
+    fn gespeicherte_position_uebernehmen(&mut self, position: Promille) {
+        let Some(fahrzeit) = self.fahrzeit else {
+            return;
+        };
+        let anteil = f64::from(position.min(UNTEN)) / f64::from(UNTEN);
+        let gefahren = fahrzeit.mul_f64(anteil);
+        self.frueheste = gefahren;
+        self.spaeteste = gefahren;
+    }
+
     /// Uebernimmt, was von einem gleich gebliebenen Antrieb weitergilt.
     ///
     /// Nur bei **unveraenderter** Fahrzeit: eine neue Fahrzeit heisst, dass
@@ -286,6 +307,10 @@ impl Fahrstrecken {
     /// Beobachtung, und eine Beobachtung aus einem Prozess, den es nicht mehr
     /// gibt, ist keine. Das ist Sicherheitsregel 4, und sie kostet hier keine
     /// Zeile — sie ergibt sich daraus, dass gar nichts geladen wird.
+    ///
+    /// Die begruendete Ausnahme davon steht in [`Fahrstrecken::beim_start`] und
+    /// **nur** dort: jeder andere Weg in dieses Modul beginnt weiterhin ohne
+    /// Position.
     pub fn neu(paare: &Fahrpaare) -> Self {
         Self {
             strecken: paare
@@ -294,6 +319,41 @@ impl Fahrstrecken {
                 .collect(),
             zuletzt: None,
         }
+    }
+
+    /// Wie [`Fahrstrecken::neu`], uebernimmt aber gespeicherte Positionen.
+    ///
+    /// # Die Ausnahme von Sicherheitsregel 4
+    ///
+    /// Ein Rollladen ohne Handkurbel laesst sich nur ueber diese Anlage
+    /// bewegen. Wer ihn von Hand verstellen wollte, muesste ihn abklemmen —
+    /// also kann sich zwischen zwei Laeufen nichts an seiner Lage geaendert
+    /// haben, und die Position beim Start zu vergessen hiesse, ein Wissen
+    /// wegzuwerfen, das noch stimmt.
+    ///
+    /// Das gilt **nicht allgemein**, und deshalb entscheidet diese Ebene es
+    /// nicht: was hier ankommt, hat die Bedien-Welt bereits geprueft — das
+    /// Geraet ist als nicht von Hand verstellbar eingerichtet, und der
+    /// gespeicherte Stand sagt, dass der Antrieb dabei stillstand. Fuhr er,
+    /// weiss niemand, wie weit er noch gekommen ist, und dann steht der
+    /// Antrieb hier gar nicht erst drin.
+    ///
+    /// Zugeordnet wird ueber den **Auf-Datenpunkt** und nicht ueber den
+    /// Listenplatz: die Nummer eines Antriebs ergibt sich aus der Reihenfolge
+    /// der Geraeteliste, und [`Fahrpaare::neu`] verwirft dabei
+    /// widerspruechliche Paare. Ein Platz waere nach jeder Umkonfiguration ein
+    /// anderer Antrieb.
+    pub fn beim_start(paare: &Fahrpaare, gespeichert: &BTreeMap<DatenpunktId, Promille>) -> Self {
+        let mut strecken = Self::neu(paare);
+        for (nummer, paar) in paare.alle().enumerate() {
+            let Some(position) = gespeichert.get(&paar.auf) else {
+                continue;
+            };
+            if let Some(strecke) = strecken.strecken.get_mut(nummer) {
+                strecke.gespeicherte_position_uebernehmen(*position);
+            }
+        }
+        strecken
     }
 
     /// Uebernimmt neue Fahrpaare und rettet dabei, was weitergilt.
@@ -334,6 +394,18 @@ impl Fahrstrecken {
     /// Das laufende Fahrziel, solange eine Fahrt darauf zulaeuft.
     pub fn ziel(&self, nummer: usize) -> Option<Promille> {
         Some(self.strecken.get(nummer)?.ziel?.position)
+    }
+
+    /// Ob dieser Antrieb im letzten Takt wirklich Strom gefuehrt hat.
+    ///
+    /// **Bestromt, nicht befohlen** — dieselbe Waehrung wie die Schaetzung
+    /// selbst. Waehrend der Umschaltpause ist befohlen und nichts bewegt sich;
+    /// wer das als Fahrt festhielte, verwuerfe beim naechsten Start eine
+    /// Position, die noch stimmt.
+    pub fn faehrt(&self, nummer: usize) -> bool {
+        self.strecken
+            .get(nummer)
+            .is_some_and(|strecke| strecke.richtung.is_some())
     }
 
     /// Was dieser Antrieb je in eine Richtung bestromt wurde — eine Zahl, die
@@ -922,6 +994,73 @@ mod tests {
         strecken.bus_gestoert();
         assert_eq!(strecken.position(0), None);
         assert_eq!(strecken.ziel(0), None);
+    }
+
+    /// **Die Ausnahme von Sicherheitsregel 4.** Ein Antrieb, den niemand von
+    /// Hand verstellen kann, steht beim Start noch dort, wo er zuletzt stand.
+    #[test]
+    fn eine_gespeicherte_position_gilt_beim_start() {
+        let paare = paare(Some(FAHRZEIT));
+        let mut strecken =
+            Fahrstrecken::beim_start(&paare, &BTreeMap::from([(DatenpunktId::neu("r.auf"), 500)]));
+
+        assert_eq!(strecken.position(0), Some(500));
+
+        // Und ab da wird gerechnet wie nach einer Referenzfahrt: eine
+        // Viertelfahrt abwaerts landet bei drei Vierteln.
+        let start = Instant::now();
+        strecken.fortschreiben(start, |_| None, |_| ());
+        fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), FAHRZEIT / 4);
+        let position = strecken.position(0).expect("bekannt");
+        assert!(
+            (730..=770).contains(&position),
+            "nach der Viertelfahrt steht er bei {position} Promille"
+        );
+    }
+
+    /// Ohne gemessene Fahrzeit gibt es keine Position, in die sich eine
+    /// Promillezahl uebersetzen liesse. Eine erfundene waere schlimmer als
+    /// keine.
+    #[test]
+    fn eine_gespeicherte_position_ohne_fahrzeit_gilt_nicht() {
+        let strecken = Fahrstrecken::beim_start(
+            &paare(None),
+            &BTreeMap::from([(DatenpunktId::neu("r.auf"), 500)]),
+        );
+
+        assert_eq!(strecken.position(0), None);
+    }
+
+    /// Und ohne gespeicherten Satz bleibt es beim Grundsatz: unbekannt.
+    #[test]
+    fn ohne_gespeicherte_position_bleibt_es_bei_regel_4() {
+        let strecken = Fahrstrecken::beim_start(&paare(Some(FAHRZEIT)), &BTreeMap::new());
+        assert_eq!(strecken.position(0), None);
+
+        // Ein Name, den es nicht gibt, faellt durch — er darf nicht auf dem
+        // Listenplatz eines anderen Antriebs landen.
+        let fremd = Fahrstrecken::beim_start(
+            &paare(Some(FAHRZEIT)),
+            &BTreeMap::from([(DatenpunktId::neu("r.west.auf"), 500)]),
+        );
+        assert_eq!(fremd.position(0), None);
+    }
+
+    /// **Bestromt, nicht befohlen.** Waehrend der Umschaltpause ist befohlen
+    /// und nichts bewegt sich; wer das als Fahrt festhielte, verwuerfe beim
+    /// naechsten Start eine Position, die noch stimmt.
+    #[test]
+    fn faehrt_meldet_den_strom_und_nicht_den_befehl() {
+        let (mut strecken, start) = anlage(Some(FAHRZEIT));
+        assert!(!strecken.faehrt(0), "vor der ersten Fahrt faehrt nichts");
+
+        let (jetzt, _) = fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), TAKT * 4);
+        assert!(strecken.faehrt(0));
+
+        // Der Finger geht, der Antrieb steht — auch wenn ein Sollzustand noch
+        // eine Richtung truege.
+        fahren(&mut strecken, jetzt, None, TAKT * 4);
+        assert!(!strecken.faehrt(0));
     }
 
     /// Eine Umkonfiguration ist kein Neustart: wer einen Raum umbenennt, soll

@@ -109,6 +109,17 @@ pub struct Antriebsstand {
     pub bestromt_auf: Duration,
     /// Dasselbe abwaerts. Siehe [`Antriebsstand::bestromt_auf`].
     pub bestromt_ab: Duration,
+    /// Ob dieser Antrieb gerade wirklich Strom fuehrt.
+    ///
+    /// Ebenfalls keine Schaetzung: bestromt, nicht befohlen. Die Bedien-Welt
+    /// haelt daran fest, ob eine gespeicherte Position spaeter noch gilt —
+    /// stirbt der Prozess waehrend einer Fahrt, weiss niemand, wie weit der
+    /// Behang noch gekommen ist.
+    ///
+    /// Aus den beiden Bestromungszaehlern liesse sich das zwar ableiten, aber
+    /// nur ueber die Differenz zweier Ablesungen. Ein Stand, der fuer sich
+    /// gelesen werden kann, ist das ehrlichere Stueck Auskunft.
+    pub faehrt: bool,
 }
 
 impl Zustandsschnappschuss {

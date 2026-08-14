@@ -9,6 +9,7 @@
 //! Datenbank, keine Datei, kein Logging im Takt. Faellt er laenger als etwa
 //! 100 ms aus, schalten die Klemmen per Watchdog im ganzen Haus ab.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -155,6 +156,18 @@ pub struct Ausstattung {
     /// Verriegelung, bis der Nutzer zufaellig etwas an der Konfiguration
     /// aendert. Wer einen Zyklus baut, muss sie hinstellen.
     pub fahrpaare: Fahrpaare,
+    /// Wo die Antriebe beim letzten Lauf standen, je Auf-Datenpunkt.
+    ///
+    /// **Nur die, deren Position noch gilt.** Geprueft hat das die Bedien-Welt:
+    /// das Geraet laesst sich nicht von Hand verstellen, und der Antrieb stand
+    /// still, als der Stand geschrieben wurde. Alles andere kommt hier nicht
+    /// an, und ein leerer Satz ist der Normalfall — siehe
+    /// [`Fahrstrecken::beim_start`].
+    ///
+    /// Gilt **einmal beim Start**. Eine Umkonfiguration im Betrieb geht
+    /// weiterhin durch `Fahrstrecken::gewechselt`, eine Busstoerung durch
+    /// `bus_gestoert`; beide laden nichts nach.
+    pub startpositionen: BTreeMap<DatenpunktId, Promille>,
     pub konfigurationspost: Standposteingang,
     pub veroeffentlicher: Veroeffentlicher,
     pub zaehler: Arc<Betriebszaehler>,
@@ -171,7 +184,7 @@ impl Zyklus {
         // Ausgaenge aus starten — das Anhalten in `fahrpaare_gewechselt` ist
         // hier also folgenlos und trotzdem derselbe Weg.
         let fahrpaare = ausstattung.fahrpaare;
-        let fahrstrecken = Fahrstrecken::neu(&fahrpaare);
+        let fahrstrecken = Fahrstrecken::beim_start(&fahrpaare, &ausstattung.startpositionen);
         let antriebsnamen = antriebsnamen_bauen(&fahrpaare);
         sicherheit.fahrpaare_gewechselt(fahrpaare.clone(), Instant::now());
 
@@ -472,6 +485,7 @@ impl Zyklus {
                 ziel: self.fahrstrecken.ziel(nummer),
                 bestromt_auf: self.fahrstrecken.bestromt(nummer, Fahrtrichtung::Auf),
                 bestromt_ab: self.fahrstrecken.bestromt(nummer, Fahrtrichtung::Ab),
+                faehrt: self.fahrstrecken.faehrt(nummer),
             });
         }
     }
@@ -1060,6 +1074,7 @@ mod tests {
             zuordnung,
             verknuepfungen,
             fahrpaare: Fahrpaare::leer(),
+            startpositionen: BTreeMap::new(),
             konfigurationspost: posteingang,
             veroeffentlicher,
             zaehler: Arc::new(Betriebszaehler::default()),

@@ -37,8 +37,11 @@
 //! auf diesem Weg bekommt der Bediener den Grund noch ins Busband, bevor der
 //! Neustart kommt.
 
-use ha_kern::datenpunkt::QuellenId;
+use std::collections::BTreeMap;
+
+use ha_kern::datenpunkt::{DatenpunktId, QuellenId};
 use ha_kern::fahrpaar::Fahrpaare;
+use ha_kern::fahrstrecke::Promille;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::zuordnung::Zuordnung;
@@ -64,6 +67,17 @@ pub struct Anlauf {
     /// frisch gestartetes System genau so lange unverriegelt, bis jemand
     /// zufaellig etwas speichert.
     pub fahrpaare: Fahrpaare,
+    /// Wo die Antriebe beim letzten Lauf standen — nur die, deren Position
+    /// noch gilt.
+    ///
+    /// Die begruendete Ausnahme von Sicherheitsregel 4: ein Antrieb, den
+    /// niemand von Hand verstellen kann, steht beim Start noch dort, wo er
+    /// zuletzt stand. Welche Bedingungen dafuer alle halten muessen, sagt
+    /// `ha_api::startpositionen_lesen` — hier kommt nur das Ergebnis an.
+    ///
+    /// Ebenfalls unabhaengig vom Scan, aus demselben Grund wie die Fahrpaare:
+    /// die Position gehoert dem Geraet und nicht der Klemme.
+    pub startpositionen: BTreeMap<DatenpunktId, Promille>,
     /// Gesetzt, wenn der Bus beim Start nicht erreichbar war. Dann sind `funde`
     /// eine Erinnerung aus der Datenbank und kein Messergebnis.
     pub fehler: Option<QuellenFehler>,
@@ -117,6 +131,7 @@ pub fn anlaufen(
                 zuordnung,
                 verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
                 fahrpaare: ha_api::fahrpaare_aufbauen(konfiguration)?,
+                startpositionen: ha_api::startpositionen_lesen(konfiguration)?,
                 fehler: None,
             });
         }
@@ -140,6 +155,7 @@ pub fn anlaufen(
         zuordnung,
         verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
         fahrpaare: ha_api::fahrpaare_aufbauen(konfiguration)?,
+        startpositionen: ha_api::startpositionen_lesen(konfiguration)?,
         fehler: Some(fehler),
     })
 }

@@ -161,6 +161,7 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
             ziel: None,
             bestromt_auf: Duration::ZERO,
             bestromt_ab: Duration::from_millis(8_000),
+            faehrt: true,
         }],
         &["rollladen.sued.auf"],
     );

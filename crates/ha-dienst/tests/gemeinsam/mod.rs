@@ -120,7 +120,7 @@ pub fn aufbauen() -> Anlage {
 /// rechnet in Takten von [`TAKT`] — er befragt keine Uhr, und der Test tut es
 /// auch nicht.
 pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, false, false, None)
+    antrieb_aufbauen(fahrzeit, false, false, None, None)
 }
 
 /// Wie `aufbauen_mit_antrieb`, aber der Rollladen steht schon **als Geraet** in
@@ -130,7 +130,7 @@ pub fn aufbauen_mit_antrieb(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
 /// aus der Konfiguration, vor dem ersten Takt. Kein Test schickt sie hier von
 /// Hand hinunter.
 pub fn aufbauen_mit_antrieb_aus_der_datenbank(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, true, false, None)
+    antrieb_aufbauen(fahrzeit, true, false, None, None)
 }
 
 /// Wie `aufbauen_mit_antrieb_aus_der_datenbank`, dazu zwei Wandtaster auf dem
@@ -139,7 +139,7 @@ pub fn aufbauen_mit_antrieb_aus_der_datenbank(fahrzeit: Duration) -> (Anlage, Fa
 /// Auch sie kommen den Weg des Betriebs: in die Datenbank, von dort in die
 /// Verknuepfungen, die der Zyklus vor dem ersten Takt bekommt.
 pub fn aufbauen_mit_wandtastern(fahrzeit: Duration) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, true, true, None)
+    antrieb_aufbauen(fahrzeit, true, true, None, None)
 }
 
 /// Wie `aufbauen_mit_wandtastern`, aber mit **eingetragener Fahrzeit und
@@ -156,7 +156,21 @@ pub fn aufbauen_mit_kalibrierten_wandtastern(
     fahrzeit: Duration,
     laufzeit: Duration,
 ) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrzeit, true, true, Some(laufzeit))
+    antrieb_aufbauen(fahrzeit, true, true, Some(laufzeit), None)
+}
+
+/// Der Rechner nach einem Neustart: in der Datenbank steht, wo der Antrieb
+/// zuletzt stand und ob er dabei fuhr.
+///
+/// Der Rollladen ist dabei als **nicht von Hand verstellbar** eingerichtet —
+/// sonst gaebe es nichts zu laden. Das ist die Ausnahme von Sicherheitsregel 4,
+/// und dieser Aufbau ist der einzige Weg, sie im Durchstich zu pruefen.
+pub fn aufbauen_nach_neustart(
+    fahrzeit: Duration,
+    laufzeit: Duration,
+    gespeichert: (u16, bool),
+) -> (Anlage, Fahrbeobachter) {
+    antrieb_aufbauen(fahrzeit, true, true, Some(laufzeit), Some(gespeichert))
 }
 
 fn antrieb_aufbauen(
@@ -164,6 +178,7 @@ fn antrieb_aufbauen(
     als_geraet: bool,
     mit_wandtastern: bool,
     kalibriert: Option<Duration>,
+    gespeichert: Option<(u16, bool)>,
 ) -> (Anlage, Fahrbeobachter) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
@@ -226,6 +241,19 @@ fn antrieb_aufbauen(
                     None,
                 )
                 .expect("Zeiten eintragen");
+        }
+
+        // Was ein frueherer Lauf hinterlassen hat. Ohne „nicht von Hand
+        // verstellbar" wuerde davon nichts geladen — die Angabe gehoert zum
+        // Vorlauf dazu.
+        if let Some((position, fuhr)) = gespeichert {
+            let id = konfiguration.geraete().expect("Geraete lesen")[0].id;
+            konfiguration
+                .geraet_aendern(id, None, None, None, None, None, Some(false))
+                .expect("nicht von Hand verstellbar");
+            konfiguration
+                .antriebsposition_sichern(id, Some(i64::from(position)), fuhr)
+                .expect("Position aus dem frueheren Lauf");
         }
     }
 
@@ -371,6 +399,10 @@ fn verdrahten(
         .expect("Verknuepfungen aufbauen");
     // Wie im Betrieb: die Verriegelung steht vor dem ersten Takt.
     let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare aufbauen");
+    // Und ebenso die gespeicherten Positionen: was hier ankommt, hat dieselbe
+    // Pruefung durchlaufen wie im Betrieb.
+    let startpositionen =
+        ha_api::startpositionen_lesen(&konfiguration).expect("Startpositionen lesen");
 
     let (abbild, schreibrecht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
@@ -395,6 +427,7 @@ fn verdrahten(
         zuordnung: zuordnung.clone(),
         verknuepfungen,
         fahrpaare,
+        startpositionen,
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
