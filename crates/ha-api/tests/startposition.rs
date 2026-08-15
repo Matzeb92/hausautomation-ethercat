@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
-use ha_konfiguration::Konfiguration;
+use ha_konfiguration::{Herkunft, Konfiguration};
 
 const AUF: &str = "rollladen.sued.auf";
 const AB: &str = "rollladen.sued.ab";
@@ -65,7 +65,7 @@ fn anlage() -> (Konfiguration, i64) {
         .expect("Rollladen anlegen");
 
     konfiguration
-        .geraet_aendern(id, None, None, None, None, Some(Some(20_000)), Some(false))
+        .geraet_aendern(id, None, None, None, None, Some(Some(20_000)), Herkunft::Gemessen, Some(false))
         .expect("Fahrdauer eintragen, nicht von Hand verstellbar");
 
     (konfiguration, id)
@@ -114,7 +114,7 @@ fn ein_von_hand_verstellbarer_antrieb_laedt_nichts() {
         .antriebsposition_sichern(id, Some(500), false)
         .expect("sichern");
     konfiguration
-        .geraet_aendern(id, None, None, None, None, None, Some(true))
+        .geraet_aendern(id, None, None, None, None, None, Herkunft::Hand, Some(true))
         .expect("umstellen");
 
     assert!(gelesen(&konfiguration).is_empty());
@@ -129,7 +129,7 @@ fn ohne_fahrdauer_gibt_es_nichts_zu_laden() {
         .antriebsposition_sichern(id, Some(500), false)
         .expect("sichern");
     konfiguration
-        .geraet_aendern(id, None, None, None, None, Some(None), None)
+        .geraet_aendern(id, None, None, None, None, Some(None), Herkunft::Hand, None)
         .expect("Fahrdauer austragen");
 
     assert!(gelesen(&konfiguration).is_empty());

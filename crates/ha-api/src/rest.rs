@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 use ha_kern::quelle::Scanergebnis;
-use ha_konfiguration::{richtung_als_text, Abgleich, Befund, KonfigFehler, Sicherung};
+use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
 
 use crate::{jetzt, sperren, ws, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
 
@@ -620,6 +620,11 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // Position — die Oberflaeche macht daran ihren Hinweis fest
                 // und muss die Bedingung nicht selbst kennen.
                 "fahrdauer_ms": zeile.fahrdauer_ms,
+                // Woher die Zahl stammt und seit wann. `null` heisst „weiss
+                // niemand" — bei einer Anlage, die aelter ist als diese
+                // Spalten. Die Oberflaeche sagt das so und raet nicht.
+                "fahrdauer_herkunft": zeile.fahrdauer_herkunft,
+                "fahrdauer_seit": zeile.fahrdauer_seit,
                 // Steht sie auf `false`, ueberlebt die Position einen
                 // Neustart. Die Konfigurationsansicht zeigt den geltenden Wert
                 // an, statt die Vorgabe zu raten.
@@ -739,6 +744,13 @@ struct GeraetAenderung {
     /// einmal eingetragene Fahrdauer nie wieder austragen.
     #[serde(default, deserialize_with = "doppelt_optional")]
     fahrdauer_ms: Option<Option<i64>>,
+    /// Auf welchem Weg die Fahrdauer hereinkam: `"gemessen"` oder `"hand"`.
+    ///
+    /// Nur zusammen mit `fahrdauer_ms` von Bedeutung. Fehlt die Angabe, gilt
+    /// `"hand"` — eine unbeschriftete Eintragung **ist** eine Handeingabe, und
+    /// „gemessen" darf nur sagen, wer wirklich gemessen hat.
+    #[serde(default)]
+    fahrdauer_herkunft: Option<String>,
     /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
     ///
     /// Steht sie auf `false`, ueberlebt die Position einen Neustart. Ein
@@ -760,6 +772,10 @@ async fn geraet_aendern(
     Path(id): Path<i64>,
     Json(aenderung): Json<GeraetAenderung>,
 ) -> Result<StatusCode, Fehler> {
+    let herkunft = match aenderung.fahrdauer_herkunft.as_deref() {
+        Some(text) => Herkunft::aus_text(text)?,
+        None => Herkunft::Hand,
+    };
     let geaendert = sperren(&welt.konfiguration).geraet_aendern(
         id,
         aenderung.name.as_deref(),
@@ -767,6 +783,7 @@ async fn geraet_aendern(
         aenderung.reihenfolge,
         aenderung.abschaltgrenze_ms,
         aenderung.fahrdauer_ms,
+        herkunft,
         aenderung.von_hand_verstellbar,
     )?;
     if geaendert {
@@ -1429,6 +1446,7 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         KonfigFehler::NameLeer
         | KonfigFehler::AbschaltgrenzeUngueltig(_)
         | KonfigFehler::FahrdauerUngueltig(_)
+        | KonfigFehler::HerkunftUnbekannt(_)
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::SicherungVersion { .. }
         | KonfigFehler::SicherungUnschluessig(_)

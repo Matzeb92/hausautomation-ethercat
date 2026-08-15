@@ -43,6 +43,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_5,
     MIGRATION_6,
     MIGRATION_7,
+    MIGRATION_8,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -368,6 +369,39 @@ const MIGRATION_7: &str = r#"
 -- COLUMN gibt es in SQLite seit 3.25; die Werte werden dabei nicht angefasst.
 ALTER TABLE geraet RENAME COLUMN laufzeit_ms TO abschaltgrenze_ms;
 ALTER TABLE geraet RENAME COLUMN fahrzeit_ms TO fahrdauer_ms;
+"#;
+
+/// Woher die Fahrdauer stammt und seit wann.
+const MIGRATION_8: &str = r#"
+-- # Wozu das gut ist
+--
+-- Eine Fahrdauer ist eine Zahl, der man nicht ansieht, wie sie zustande kam.
+-- Gemessen mit dem gefuehrten Ablauf ist sie auf eine halbe Sekunde genau; von
+-- Hand eingetragen ist sie oft geschaetzt. Beide sehen in der Liste gleich aus,
+-- und in einem Jahr weiss niemand mehr, welche von beiden dastand. Wer dann
+-- einer schlechten Position nachgeht, faengt bei der Frage an, ob die Zahl
+-- ueberhaupt je gemessen wurde.
+--
+-- # Warum NULL erlaubt bleibt
+--
+-- Zwei Faelle tragen sie. Erstens: es gibt keine Fahrdauer, dann gibt es auch
+-- keine Herkunft. Zweitens: die Anlage stand schon, bevor es diese Spalten gab
+-- — die Fahrdauer ist da, aber wie sie hineinkam, weiss niemand mehr. Eine
+-- geratene Herkunft waere schlimmer als gar keine, denn sie beantwortete genau
+-- die Frage falsch, fuer die die Spalte da ist. Die Oberflaeche sagt in dem
+-- Fall „Herkunft unbekannt", und beim naechsten Messen oder Eintragen steht es
+-- richtig da.
+--
+-- # Warum ein Datum als Text
+--
+-- `date('now','localtime')` liefert `JJJJ-MM-TT`, sortierbar und ohne
+-- Zeitzonenfrage. Der Tag genuegt: es geht darum, ob ein Wert von neulich oder
+-- von vor Jahren ist, nicht um die Uhrzeit. Und er wird beim Schreiben
+-- gestempelt, nicht vom Browser mitgeschickt — die Uhr des Servers ist die
+-- eine, auf die sich alle Bedienwege verlassen koennen.
+ALTER TABLE geraet ADD COLUMN fahrdauer_herkunft TEXT
+    CHECK (fahrdauer_herkunft IS NULL OR fahrdauer_herkunft IN ('gemessen', 'hand'));
+ALTER TABLE geraet ADD COLUMN fahrdauer_seit TEXT;
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

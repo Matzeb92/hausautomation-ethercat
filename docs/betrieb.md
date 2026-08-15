@@ -633,6 +633,33 @@ Falls die **Abschaltgrenze** zuschlägt, bevor Sie eine Endlage melden
 konnten, sagt der Ablauf das und nennt den geltenden Wert. Dann erst die
 Begrenzung erhöhen, dann erneut messen.
 
+### Woher der Wert kam, steht daneben
+
+In der Geräteliste steht hinter der Fahrdauer, wie sie zustande kam:
+
+| Was dasteht | Was es heißt |
+|---|---|
+| `12,5 s · gemessen am 14.08.` | mit dem geführten Ablauf gemessen, auf etwa eine halbe Sekunde genau |
+| `12,5 s · von Hand eingetragen am 14.08.` | jemand hat sie getippt — oft geschätzt |
+| `12,5 s · Herkunft unbekannt` | die Anlage ist älter als diese Angabe; wie der Wert hineinkam, weiß niemand mehr |
+
+Ohne Jahreszahl heißt „dieses Jahr". Was älter ist, trägt es mit:
+`gemessen am 14.08.2025`.
+
+Der Grund für die Angabe ist der Abstand: eine Fahrdauer sieht in einem Jahr
+genauso aus wie am ersten Tag, und wer dann einer schlechten Position
+nachgeht, fängt bei der Frage an, ob je gemessen wurde. Nach einer
+Kalibrierung wechselt es auf **gemessen**, nach einer Handeingabe zurück auf
+**von Hand eingetragen** — auch dann, wenn vorher „gemessen" dastand. Wer die
+Zahl anfasst, verantwortet sie.
+
+Änderungen, die die Fahrdauer nicht berühren — ein neuer Name, ein anderer
+Raum —, lassen Herkunft und Datum stehen. Sonst machte jedes Umbenennen aus
+einer alten Messung eine frische.
+
+Das Datum stempelt der Server, nicht der Browser. Eine eingespielte Sicherung
+bringt ihr eigenes Datum mit: sie zurückzuspielen misst nichts nach.
+
 ### Was ohne sie passiert
 
 Der Antrieb fährt vollständig normal — auf, ab, Stop, Gedrückthalten. Nur

@@ -126,6 +126,20 @@ pub struct GeraetSicherung {
     /// Vorgabe, die eingesetzt werden koennte, und das ist der Punkt.
     #[serde(default, alias = "fahrzeit_ms")]
     pub fahrdauer_ms: Option<i64>,
+    /// Woher die Fahrdauer stammt: `"gemessen"` oder `"hand"`.
+    ///
+    /// Fehlt sie, bleibt sie unbekannt — und das ist die richtige Antwort fuer
+    /// eine Sicherung aus der Zeit davor. Eine eingesetzte Vorgabe waere eine
+    /// erfundene Auskunft ueber etwas, das niemand mehr weiss.
+    #[serde(default)]
+    pub fahrdauer_herkunft: Option<String>,
+    /// Der Tag, an dem die Fahrdauer gesetzt wurde, als `JJJJ-MM-TT`.
+    ///
+    /// Er wird mitgenommen und nicht beim Einspielen neu gestempelt: eine
+    /// Sicherung zurueckzuspielen misst nichts nach. Stuende danach das Datum
+    /// von heute da, waere aus einer alten Messung eine frische geworden.
+    #[serde(default)]
+    pub fahrdauer_seit: Option<String>,
     /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
     ///
     /// Wie bei `abschaltgrenze_ms` mit ausdruecklicher Vorgabe statt mit

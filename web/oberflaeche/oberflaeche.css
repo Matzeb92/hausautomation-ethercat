@@ -636,6 +636,18 @@ body[data-verbindung="getrennt"] .kanalschalter {
 }
 
 /*
+ * Woher die Fahrdauer stammt und seit wann. Leise, weil es eine Fussnote zur
+ * Zahl daneben ist und nicht selbst eine Angabe, die man einstellt — aber
+ * sichtbar, denn in einem Jahr ist sie die einzige Auskunft darueber, ob der
+ * Wert gemessen oder geraten war.
+ */
+.fahrdauer-herkunft {
+  margin-left: 6px;
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+/*
  * Fehlt die Fahrdauer, gibt es keine Position — und niemand saehe der Kachel
  * an, warum sie dauerhaft „unbekannt" zeigt. Der Grund steht deshalb hier, wo
  * er sich beheben laesst.

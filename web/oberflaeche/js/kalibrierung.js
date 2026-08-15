@@ -354,7 +354,13 @@ async function uebernehmen() {
   if (!geraet || fahrdauer <= 0) return;
 
   try {
-    await api.geraetAendern(geraet.id, { fahrdauer_ms: fahrdauer });
+    // „gemessen" darf nur sagen, wer wirklich gemessen hat — und das ist
+    // genau dieser Ablauf. Jeder andere Weg in die Fahrdauer ist eine
+    // Handeingabe und wird auch so festgehalten.
+    await api.geraetAendern(geraet.id, {
+      fahrdauer_ms: fahrdauer,
+      fahrdauer_herkunft: "gemessen",
+    });
   } catch (fehler) {
     // Der haeufige Fall: die Abschaltgrenze liegt unter Fahrdauer samt
     // Zuschlag, und der Stimmigkeitstrichter weist ab. Seine Meldung sagt das

@@ -593,6 +593,65 @@ function abschaltgrenzefeld(geraet) {
 }
 
 /**
+ * Woher die Fahrdauer stammt und seit wann — „gemessen am 14.08."
+ *
+ * # Wozu das dasteht
+ *
+ * Eine Fahrdauer ist eine Zahl, der man nicht ansieht, wie sie zustande kam.
+ * Mit dem geführten Ablauf gemessen ist sie auf eine halbe Sekunde genau; von
+ * Hand eingetragen ist sie oft geschätzt. In einem Jahr weiß sonst niemand
+ * mehr, welche von beiden dastand, und wer dann einer schlechten Position
+ * nachgeht, fängt bei der Frage an, ob je gemessen wurde.
+ *
+ * # Warum „von Hand eingetragen" und nicht „von Hand"
+ *
+ * Weil in derselben Zeile der Haken „von Hand verstellbar" steht. Der meint
+ * die Handkurbel am Behang, nicht die Tastatur. Zwei „von Hand" nebeneinander
+ * liest niemand richtig.
+ */
+function herkunftsangabe(geraet) {
+  const angabe = document.createElement("span");
+  angabe.className = "fahrdauer-herkunft";
+
+  const wortlaut = {
+    gemessen: "gemessen",
+    hand: "von Hand eingetragen",
+  }[geraet.fahrdauer_herkunft];
+
+  if (!wortlaut) {
+    // Eine Anlage, die älter ist als diese Angabe. Geraten wird nichts: eine
+    // erfundene Herkunft beantwortete genau die Frage falsch, für die sie da
+    // ist. Beim nächsten Messen oder Eintragen steht es richtig da.
+    angabe.textContent = "· Herkunft unbekannt";
+    angabe.title =
+      "Diese Fahrdauer stammt aus einer Zeit, in der die Anlage noch nicht " +
+      "festhielt, woher ein Wert kommt. Messen oder neu eintragen klärt es.";
+    return angabe;
+  }
+
+  const tag = datumKurz(geraet.fahrdauer_seit);
+  angabe.textContent = tag ? `· ${wortlaut} am ${tag}` : `· ${wortlaut}`;
+  return angabe;
+}
+
+/**
+ * `2026-08-14` wird zu `14.08.` — und zu `14.08.2025`, wenn es ein anderes
+ * Jahr war.
+ *
+ * Die Jahreszahl nur dann, weil sie sonst jede Zeile länger macht, ohne etwas
+ * zu sagen. Sie wegzulassen, wenn sie zählt, wäre allerdings der schlimmere
+ * Fehler: „gemessen am 14.08." an einem fünf Jahre alten Wert liest sich wie
+ * neulich, und genau davor soll die Angabe schützen.
+ */
+function datumKurz(iso) {
+  const treffer = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  if (!treffer) return null;
+  const [, jahr, monat, tag] = treffer;
+  const dieses = String(new Date().getFullYear());
+  return jahr === dieses ? `${tag}.${monat}.` : `${tag}.${monat}.${jahr}`;
+}
+
+/**
  * Das Eingabefeld für die gemessene Fahrdauer eines Antriebs.
  *
  * Leer heißt **nicht gemessen**, und das ist etwas anderes als null: ohne
@@ -618,9 +677,12 @@ function fahrdauerfeld(geraet) {
 
   const feld = document.createElement("input");
   feld.type = "number";
-  feld.min = "1";
-  feld.step = "1";
-  feld.inputMode = "numeric";
+  feld.min = "0.1";
+  // Eine Nachkommastelle, weil die Messung eine liefert: 12,5 s auf ganze
+  // Sekunden gerundet wäre eine halbe Sekunde erfunden, und die Fahrdauer ist
+  // der Nenner der Positionsschätzung.
+  feld.step = "0.1";
+  feld.inputMode = "decimal";
   feld.autocomplete = "off";
   feld.placeholder = "—";
   feld.setAttribute("aria-label", `${geraet.name}: Fahrdauer in Sekunden`);
@@ -629,7 +691,8 @@ function fahrdauerfeld(geraet) {
   einheit.className = "leise";
   einheit.textContent = "s";
   const gemessen = Number.isFinite(geraet.fahrdauer_ms);
-  feld.value = gemessen ? String(Math.round(geraet.fahrdauer_ms / 1000)) : "";
+  const gesetzt = () => (gemessen ? String(geraet.fahrdauer_ms / 1000) : "");
+  feld.value = gesetzt();
 
   feld.addEventListener("change", async () => {
     const roh = feld.value.trim();
@@ -638,19 +701,22 @@ function fahrdauerfeld(geraet) {
     const fahrdauer_ms = roh === "" ? null : Math.round(Number(roh) * 1000);
     if (fahrdauer_ms !== null && (!Number.isFinite(fahrdauer_ms) || fahrdauer_ms <= 0)) {
       melden(`${geraet.name}: die Fahrdauer muss größer als null sein.`, "fehler");
-      feld.value = gemessen ? String(Math.round(geraet.fahrdauer_ms / 1000)) : "";
+      feld.value = gesetzt();
       return;
     }
 
+    // Hier wird getippt, nicht gemessen — und das wird auch so festgehalten.
+    // Ohne die Angabe stünde nach einer Korrektur von Hand weiter „gemessen"
+    // da, und das wäre die eine Auskunft, für die es die Herkunft gibt.
     const { ok } = await vorgang(geraet.name, () =>
-      api.geraetAendern(geraet.id, { fahrdauer_ms })
+      api.geraetAendern(geraet.id, { fahrdauer_ms, fahrdauer_herkunft: "hand" })
     );
-    if (!ok) {
-      feld.value = gemessen ? String(Math.round(geraet.fahrdauer_ms / 1000)) : "";
-    }
+    if (!ok) feld.value = gesetzt();
   });
 
   kasten.append(titel, feld, einheit);
+
+  if (gemessen) kasten.append(herkunftsangabe(geraet));
 
   if (!gemessen) {
     // Kurz, damit die Zeile nicht umbricht; das Ganze steht im `title`.
@@ -1326,6 +1392,9 @@ export function aufsetzen(beiAenderung) {
     // der Geräteliste.
     if (Number.isFinite(fahrsekunden) && fahrsekunden > 0) {
       aenderung.fahrdauer_ms = Math.round(fahrsekunden * 1000);
+      // Was hier steht, hat jemand getippt. Gemessen wird später mit dem
+      // geführten Ablauf, und der sagt dann selbst „gemessen".
+      aenderung.fahrdauer_herkunft = "hand";
     }
     geraetformular.elements.fahrdauer.value = "";
     if (Object.keys(aenderung).length === 0) return;

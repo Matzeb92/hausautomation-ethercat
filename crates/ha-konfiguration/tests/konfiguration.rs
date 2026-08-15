@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
-use ha_konfiguration::{Befund, KonfigFehler, Konfiguration, SCHEMA_VERSION};
+use ha_konfiguration::{Befund, Herkunft, KonfigFehler, Konfiguration, SCHEMA_VERSION};
 
 const JETZT: i64 = 1_800_000_000;
 
@@ -722,7 +722,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 7);
+    assert_eq!(SCHEMA_VERSION, 8);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -793,7 +793,16 @@ fn von_hand_verstellbar_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
     );
 
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, None, None, Some(false))
+        .geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            Some(false)
+        )
         .expect("ändern"));
 
     let sicherung = konfiguration.exportieren().expect("exportieren");
@@ -858,7 +867,16 @@ fn von_hand_verstellbar_wirft_die_gespeicherte_position_weg() {
     let id = rollladen_anlegen(&mut konfiguration);
 
     konfiguration
-        .geraet_aendern(id, None, None, None, None, None, Some(false))
+        .geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            Some(false),
+        )
         .expect("ändern");
     konfiguration
         .antriebsposition_sichern(id, Some(500), false)
@@ -866,15 +884,27 @@ fn von_hand_verstellbar_wirft_die_gespeicherte_position_weg() {
 
     // Eine Änderung, die die Angabe nicht anfasst, lässt die Position stehen.
     konfiguration
-        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
+        .geraet_aendern(
+            id,
+            Some("Südfenster oben"),
+            None,
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            None,
+        )
         .expect("ändern");
     assert_eq!(konfiguration.antriebspositionen().expect("lesen").len(), 1);
 
     konfiguration
-        .geraet_aendern(id, None, None, None, None, None, Some(true))
+        .geraet_aendern(id, None, None, None, None, None, Herkunft::Hand, Some(true))
         .expect("ändern");
     assert!(
-        konfiguration.antriebspositionen().expect("lesen").is_empty(),
+        konfiguration
+            .antriebspositionen()
+            .expect("lesen")
+            .is_empty(),
         "die Position hat das Zurückstellen überlebt"
     );
 }
@@ -912,7 +942,16 @@ fn die_abschaltgrenze_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .expect("anlegen");
 
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, Some(28_000), None, None)
+        .geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            Some(28_000),
+            None,
+            Herkunft::Hand,
+            None
+        )
         .expect("ändern"));
     assert_eq!(
         konfiguration
@@ -924,13 +963,22 @@ fn die_abschaltgrenze_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
 
     // Null hiesse: dieser Antrieb faehrt nie wieder.
     assert!(matches!(
-        konfiguration.geraet_aendern(id, None, None, None, Some(0), None, None),
+        konfiguration.geraet_aendern(id, None, None, None, Some(0), None, Herkunft::Hand, None),
         Err(KonfigFehler::AbschaltgrenzeUngueltig(0))
     ));
 
     // Ein Name ohne Abschaltgrenze laesst die Abschaltgrenze stehen.
     assert!(konfiguration
-        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
+        .geraet_aendern(
+            id,
+            Some("Südfenster oben"),
+            None,
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            None
+        )
         .expect("ändern"));
 
     let sicherung = konfiguration.exportieren().expect("exportieren");
@@ -976,19 +1024,46 @@ fn die_fahrdauer_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
     assert_eq!(fahrdauer(&konfiguration), None);
 
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, None, Some(Some(20_000)), None)
+        .geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(20_000)),
+            Herkunft::Gemessen,
+            None
+        )
         .expect("ändern"));
     assert_eq!(fahrdauer(&konfiguration), Some(20_000));
 
     // Aussen `None` laesst sie stehen — sonst loeschte jede Umbenennung sie.
     assert!(konfiguration
-        .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
+        .geraet_aendern(
+            id,
+            Some("Südfenster oben"),
+            None,
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            None
+        )
         .expect("ändern"));
     assert_eq!(fahrdauer(&konfiguration), Some(20_000));
 
     // Null waere ein Nenner von null.
     assert!(matches!(
-        konfiguration.geraet_aendern(id, None, None, None, None, Some(Some(0)), None),
+        konfiguration.geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(0)),
+            Herkunft::Hand,
+            None
+        ),
         Err(KonfigFehler::FahrdauerUngueltig(0))
     ));
     assert_eq!(fahrdauer(&konfiguration), Some(20_000));
@@ -997,7 +1072,7 @@ fn die_fahrdauer_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
 
     // Und sie laesst sich wieder austragen: doch nicht gemessen.
     assert!(konfiguration
-        .geraet_aendern(id, None, None, None, None, Some(None), None)
+        .geraet_aendern(id, None, None, None, None, Some(None), Herkunft::Hand, None)
         .expect("ändern"));
     assert_eq!(fahrdauer(&konfiguration), None);
 
@@ -1015,6 +1090,100 @@ fn die_fahrdauer_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
         Some(20_000),
         "die Fahrdauer hat die Sicherung nicht überlebt"
     );
+    assert_eq!(
+        geraet.fahrdauer_herkunft.as_deref(),
+        Some("gemessen"),
+        "die Herkunft hat die Sicherung nicht überlebt"
+    );
+}
+
+/// Zu jeder Fahrdauer gehört, woher sie kommt — sonst weiß in einem Jahr
+/// niemand mehr, ob der Wert gemessen oder geraten war.
+#[test]
+fn die_herkunft_der_fahrdauer_wird_mit_ihr_fortgeschrieben() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let id = konfiguration
+        .geraet_anlegen(
+            "Südfenster",
+            "rollladen",
+            None,
+            &BTreeMap::from([
+                (String::from("auf"), String::from("licht.flur")),
+                (String::from("ab"), String::from("licht.treppe")),
+            ]),
+        )
+        .expect("anlegen");
+
+    let herkunft = |k: &Konfiguration| {
+        let zeile = k.geraet(id).expect("lesen").expect("da");
+        (zeile.fahrdauer_herkunft, zeile.fahrdauer_seit)
+    };
+
+    // Ohne Fahrdauer gibt es auch keine Herkunft.
+    assert_eq!(herkunft(&konfiguration), (None, None));
+
+    // Eine Handeingabe traegt sich als solche ein, mit dem heutigen Datum.
+    konfiguration
+        .geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(19_000)),
+            Herkunft::Hand,
+            None,
+        )
+        .expect("ändern");
+    let (art, seit) = herkunft(&konfiguration);
+    assert_eq!(art.as_deref(), Some("hand"));
+    let heute = seit.clone().expect("ein Datum");
+    assert!(
+        heute.len() == 10 && heute.as_bytes()[4] == b'-',
+        "kein Datum der Form JJJJ-MM-TT: {heute}"
+    );
+
+    // Nach einer Kalibrierung steht „gemessen" da.
+    konfiguration
+        .geraet_aendern(
+            id,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(20_000)),
+            Herkunft::Gemessen,
+            None,
+        )
+        .expect("ändern");
+    assert_eq!(herkunft(&konfiguration).0.as_deref(), Some("gemessen"));
+
+    // Eine Änderung, die die Fahrdauer nicht anfasst, datiert die Messung
+    // **nicht** um. Sonst machte jedes Umbenennen aus einer alten Messung eine
+    // frische, und die Angabe wäre wertlos.
+    konfiguration
+        .geraet_aendern(
+            id,
+            Some("Südfenster oben"),
+            None,
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            None,
+        )
+        .expect("ändern");
+    assert_eq!(
+        herkunft(&konfiguration),
+        (Some(String::from("gemessen")), Some(heute))
+    );
+
+    // Wird die Fahrdauer ausgetragen, geht die Herkunft mit: „gemessen" an
+    // einem Antrieb ohne Fahrdauer wäre eine Auskunft über nichts.
+    konfiguration
+        .geraet_aendern(id, None, None, None, None, Some(None), Herkunft::Hand, None)
+        .expect("ändern");
+    assert_eq!(herkunft(&konfiguration), (None, None));
 }
 
 // ----- Der Stimmigkeitstrichter --------------------------------------------

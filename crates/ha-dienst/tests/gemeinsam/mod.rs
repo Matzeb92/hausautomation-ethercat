@@ -18,7 +18,7 @@ use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{konfigurationspost, Konfigurationsstand, Standgeber, Zuordnung};
 use ha_kern::zustandsabbild::kern_starten;
-use ha_konfiguration::Konfiguration;
+use ha_konfiguration::{Herkunft, Konfiguration};
 use ha_laufzeit::{Ausstattung, Busregeln, Zyklus};
 use ha_quellen::mock::{
     Bestueckung, Busschalter, Eingangsgeber, Fahrbeobachter, Fahrmodell, MockQuelle,
@@ -170,7 +170,13 @@ pub fn aufbauen_nach_neustart(
     abschaltgrenze: Duration,
     gespeichert: (u16, bool),
 ) -> (Anlage, Fahrbeobachter) {
-    antrieb_aufbauen(fahrdauer, true, true, Some(abschaltgrenze), Some(gespeichert))
+    antrieb_aufbauen(
+        fahrdauer,
+        true,
+        true,
+        Some(abschaltgrenze),
+        Some(gespeichert),
+    )
 }
 
 fn antrieb_aufbauen(
@@ -238,6 +244,7 @@ fn antrieb_aufbauen(
                     None,
                     Some(abschaltgrenze.as_millis() as i64),
                     Some(Some(fahrdauer.as_millis() as i64)),
+                    Herkunft::Gemessen,
                     None,
                 )
                 .expect("Zeiten eintragen");
@@ -249,7 +256,16 @@ fn antrieb_aufbauen(
         if let Some((position, fuhr)) = gespeichert {
             let id = konfiguration.geraete().expect("Geraete lesen")[0].id;
             konfiguration
-                .geraet_aendern(id, None, None, None, None, None, Some(false))
+                .geraet_aendern(
+                    id,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Herkunft::Hand,
+                    Some(false),
+                )
                 .expect("nicht von Hand verstellbar");
             konfiguration
                 .antriebsposition_sichern(id, Some(i64::from(position)), fuhr)

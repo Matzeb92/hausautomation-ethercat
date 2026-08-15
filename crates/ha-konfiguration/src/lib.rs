@@ -226,6 +226,43 @@ pub struct RaumZeile {
     pub reihenfolge: i64,
 }
 
+/// Auf welchem Weg eine Fahrdauer hereinkam.
+///
+/// Bewusst ein Typ und kein `&str`: der Wert steht in einer CHECK-Liste, und
+/// ein Tippfehler soll beim Uebersetzen auffallen und nicht erst, wenn die
+/// Datenbank die Zeile abweist. **Kein `#[non_exhaustive]`** — kaeme je eine
+/// dritte Herkunft dazu, muss jede Stelle, die sie anzeigt, einen Fehler
+/// werfen statt sie stillschweigend als „von Hand" auszugeben.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Herkunft {
+    /// Mit dem gefuehrten Ablauf gemessen, auf eine halbe Sekunde genau.
+    Gemessen,
+    /// Von Hand eingetragen. Die Vorgabe: wer nichts anderes sagt, hat
+    /// getippt — und eine getippte Zahl ist oft geschaetzt.
+    #[default]
+    Hand,
+}
+
+impl Herkunft {
+    /// Der Wert, wie er in der Spalte steht. Siehe die CHECK-Liste in
+    /// `schema.rs`.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Gemessen => "gemessen",
+            Self::Hand => "hand",
+        }
+    }
+
+    /// Deutet, was aus der Datenbank oder von aussen kommt.
+    pub fn aus_text(text: &str) -> Result<Self, KonfigFehler> {
+        match text {
+            "gemessen" => Ok(Self::Gemessen),
+            "hand" => Ok(Self::Hand),
+            _ => Err(KonfigFehler::HerkunftUnbekannt(text.to_owned())),
+        }
+    }
+}
+
 /// Ein Geraet, wie es gespeichert ist.
 ///
 /// `art` und die Rollen stehen als Text — dieses Crate deutet sie nicht.
@@ -252,6 +289,19 @@ pub struct GeraetZeile {
     /// eine geratene Fahrdauer erzeugt eine Position, die echt aussieht und
     /// falsch ist. Siehe die Spalte in `schema.rs`.
     pub fahrdauer_ms: Option<i64>,
+    /// Woher die Fahrdauer stammt: `"gemessen"` oder `"hand"`.
+    ///
+    /// `None` heisst „nicht bekannt" und hat zwei Ursachen: es gibt keine
+    /// Fahrdauer, oder sie stammt aus der Zeit vor MIGRATION_8. Geraten wird
+    /// nichts — eine falsche Herkunft beantwortete genau die Frage falsch,
+    /// fuer die sie da ist.
+    pub fahrdauer_herkunft: Option<String>,
+    /// Der Tag, an dem die Fahrdauer zuletzt gesetzt wurde, als `JJJJ-MM-TT`.
+    ///
+    /// Steht und faellt mit [`GeraetZeile::fahrdauer_herkunft`]: eine Herkunft
+    /// ohne Datum sagte nur halb so viel, denn „gemessen" von vor fuenf Jahren
+    /// ist eine andere Auskunft als „gemessen" von gestern.
+    pub fahrdauer_seit: Option<String>,
     /// Ob sich dieses Geraet auch ohne die Steuerung bewegen laesst.
     ///
     /// Vorgabe `true` — die sichere Seite. Nur bei `false` ueberlebt die
@@ -1475,7 +1525,7 @@ impl Konfiguration {
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
             "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.abschaltgrenze_ms, g.fahrdauer_ms,
-                    g.von_hand_verstellbar
+                    g.von_hand_verstellbar, g.fahrdauer_herkunft, g.fahrdauer_seit
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
              ORDER BY r.reihenfolge, g.reihenfolge, g.id",
@@ -1491,6 +1541,8 @@ impl Konfiguration {
                     abschaltgrenze_ms: zeile.get(5)?,
                     fahrdauer_ms: zeile.get(6)?,
                     von_hand_verstellbar: zeile.get(7)?,
+                    fahrdauer_herkunft: zeile.get(8)?,
+                    fahrdauer_seit: zeile.get(9)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -1593,6 +1645,11 @@ impl Konfiguration {
     /// einstellen koennen. Fuer die Fahrdauer gilt dasselbe — mit dem
     /// Unterschied, dass sie **fehlen** darf: `Some(None)` traegt sie
     /// ausdruecklich aus, und der Antrieb hat danach wieder keine Position.
+    ///
+    /// `herkunft` gilt nur zusammen mit einer neuen Fahrdauer und sagt, auf
+    /// welchem Weg sie hereinkam. Sie wird nicht erraten: wer sie nicht angibt,
+    /// bekommt [`Herkunft::Hand`] — eine unbeschriftete Eintragung **ist** eine
+    /// Handeingabe, und nur der gefuehrte Messablauf darf „gemessen" sagen.
     #[allow(clippy::too_many_arguments)]
     pub fn geraet_aendern(
         &mut self,
@@ -1602,6 +1659,7 @@ impl Konfiguration {
         reihenfolge: Option<i64>,
         abschaltgrenze_ms: Option<i64>,
         fahrdauer_ms: Option<Option<i64>>,
+        herkunft: Herkunft,
         von_hand_verstellbar: Option<bool>,
     ) -> Result<bool, KonfigFehler> {
         self.schreiben(|k| {
@@ -1612,6 +1670,7 @@ impl Konfiguration {
                 reihenfolge,
                 abschaltgrenze_ms,
                 fahrdauer_ms,
+                herkunft,
                 von_hand_verstellbar,
             )
         })
@@ -1626,6 +1685,7 @@ impl Konfiguration {
         reihenfolge: Option<i64>,
         abschaltgrenze_ms: Option<i64>,
         fahrdauer_ms: Option<Option<i64>>,
+        herkunft: Herkunft,
         von_hand_verstellbar: Option<bool>,
     ) -> Result<bool, KonfigFehler> {
         let Some(vorhanden) = self.geraet(id)? else {
@@ -1651,13 +1711,36 @@ impl Konfiguration {
             Some(neu) => neu,
             None => vorhanden.fahrdauer_ms,
         };
-        let von_hand_verstellbar =
-            von_hand_verstellbar.unwrap_or(vorhanden.von_hand_verstellbar);
+        let von_hand_verstellbar = von_hand_verstellbar.unwrap_or(vorhanden.von_hand_verstellbar);
+
+        // Die Herkunft haengt an der Fahrdauer und wird mit ihr fortgeschrieben:
+        // eine neue Zahl bekommt Herkunft und Datum von heute, eine ausgetragene
+        // verliert beides. Bleibt die Fahrdauer, wie sie war — etwa weil nur der
+        // Name geaendert wurde —, bleibt auch ihre Herkunft stehen. Sonst
+        // datierte jedes Umbenennen die Messung auf heute um.
+        let (herkunft, seit) = if fahrdauer_ms == vorhanden.fahrdauer_ms {
+            (
+                vorhanden.fahrdauer_herkunft.clone(),
+                vorhanden.fahrdauer_seit.clone(),
+            )
+        } else if fahrdauer_ms.is_some() {
+            // Das Datum kommt aus der Datenbank und nicht aus dem Browser: die
+            // Uhr des Servers ist die eine, auf die sich alle Bedienwege
+            // verlassen koennen, und eine Datumsbibliothek nur hierfuer waere
+            // nicht zu rechtfertigen.
+            let heute: String =
+                self.verbindung
+                    .query_row("SELECT date('now', 'localtime')", [], |zeile| zeile.get(0))?;
+            (Some(herkunft.text().to_owned()), Some(heute))
+        } else {
+            (None, None)
+        };
 
         self.verbindung
             .execute(
                 "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, abschaltgrenze_ms = ?5,
-                                   fahrdauer_ms = ?6, von_hand_verstellbar = ?7
+                                   fahrdauer_ms = ?6, von_hand_verstellbar = ?7,
+                                   fahrdauer_herkunft = ?8, fahrdauer_seit = ?9
                  WHERE id = ?1",
                 params![
                     id,
@@ -1666,7 +1749,9 @@ impl Konfiguration {
                     reihenfolge,
                     abschaltgrenze_ms,
                     fahrdauer_ms,
-                    von_hand_verstellbar
+                    von_hand_verstellbar,
+                    herkunft,
+                    seit
                 ],
             )
             .map_err(|fehler| {
@@ -1795,6 +1880,8 @@ impl Konfiguration {
                 reihenfolge: geraet.reihenfolge,
                 abschaltgrenze_ms: geraet.abschaltgrenze_ms,
                 fahrdauer_ms: geraet.fahrdauer_ms,
+                fahrdauer_herkunft: geraet.fahrdauer_herkunft,
+                fahrdauer_seit: geraet.fahrdauer_seit,
                 von_hand_verstellbar: geraet.von_hand_verstellbar,
                 rollen: geraet.rollen,
             })
@@ -1986,10 +2073,23 @@ impl Konfiguration {
             // `DELETE FROM geraet` weiter oben hat sie ueber den
             // Fremdschluessel geraeumt. Eine Sicherung von gestern brachte
             // sonst die Rollladenstellung von gestern zurueck.
+            // Die Herkunft wird gedeutet und nicht durchgereicht: eine fremde
+            // Sicherung soll hier abgewiesen werden und nicht erst an der
+            // CHECK-Liste, deren Meldung niemandem sagt, was gemeint war. Ohne
+            // Fahrdauer gibt es auch keine Herkunft — sonst stuende in der
+            // Liste „gemessen" an einem Antrieb, der nie gemessen wurde.
+            let herkunft = match (&geraet.fahrdauer_ms, &geraet.fahrdauer_herkunft) {
+                (Some(_), Some(text)) => Some(Herkunft::aus_text(text)?),
+                _ => None,
+            };
+            // Das Datum haengt an der Herkunft: ein Tag ohne Aussage darueber,
+            // was an ihm geschah, ist keine Auskunft.
+            let seit = herkunft.and(geraet.fahrdauer_seit.clone());
+
             transaktion.execute(
                 "INSERT INTO geraet (name, art, raum_id, reihenfolge, abschaltgrenze_ms, fahrdauer_ms,
-                                     von_hand_verstellbar)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                                     von_hand_verstellbar, fahrdauer_herkunft, fahrdauer_seit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     geraet.name,
                     geraet.art,
@@ -1997,7 +2097,9 @@ impl Konfiguration {
                     geraet.reihenfolge,
                     geraet.abschaltgrenze_ms,
                     geraet.fahrdauer_ms,
-                    geraet.von_hand_verstellbar
+                    geraet.von_hand_verstellbar,
+                    herkunft.map(|wert| wert.text()),
+                    seit
                 ],
             )?;
             let geraet_id = transaktion.last_insert_rowid();
@@ -2152,6 +2254,12 @@ pub enum KonfigFehler {
     /// Verschiedenes bedeuten und der Nutzer beide Felder vor sich hat: eine
     /// Meldung ueber „die Abschaltgrenze" waere im falschen Feld gesucht.
     FahrdauerUngueltig(i64),
+    /// Die Herkunft einer Fahrdauer ist weder `"gemessen"` noch `"hand"`.
+    ///
+    /// Trifft eine Sicherungsdatei aus fremder Hand oder eine von Hand
+    /// geaenderte Zeile. Lieber eine klare Ablehnung als eine Herkunft, die die
+    /// Oberflaeche nicht deuten kann.
+    HerkunftUnbekannt(String),
     /// Ein Raum- oder Geraetename ist schon vergeben.
     NameVergeben(String),
     /// Der gewuenschte Datenpunktname gehoert schon einem anderen Kanal.
@@ -2245,6 +2353,11 @@ impl fmt::Display for KonfigFehler {
                 f,
                 "die Fahrdauer muss größer als null sein, nicht {wert} ms — \
                  sie darf leer bleiben, dann bleibt die Position unbekannt"
+            ),
+            Self::HerkunftUnbekannt(text) => write!(
+                f,
+                "„{text}“ ist keine Herkunft einer Fahrdauer — erlaubt sind \
+                 „gemessen“ und „hand“"
             ),
             Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),
             Self::NameAnKanalVergeben { name, adresse } => write!(
