@@ -500,6 +500,7 @@ function geraeteZeichnen() {
     // indem man den Antrieb einmal von Endlage zu Endlage laufen lässt. Ein
     // Feld, das es nur im Anlegen-Formular gäbe, wäre deshalb keins — man
     // müsste das Gerät löschen und neu anlegen, um eine Messung nachzutragen.
+    const grenze = geraet.fahrbar ? abschaltgrenzefeld(geraet) : null;
     const zusatz = geraet.fahrbar ? fahrdauerfeld(geraet) : null;
     const handbetrieb = geraet.fahrbar ? handfeld(geraet) : null;
 
@@ -519,11 +520,76 @@ function geraeteZeichnen() {
     });
 
     zeile.append(name, raumwahl, angabe);
+    if (grenze) zeile.append(grenze);
     if (zusatz) zeile.append(zusatz);
     if (handbetrieb) zeile.append(handbetrieb);
     zeile.append(loeschen);
     liste.append(zeile);
   }
+}
+
+/**
+ * Das Eingabefeld für die Abschaltgrenze eines Antriebs.
+ *
+ * # Warum sie sich nachträglich ändern lassen muss
+ *
+ * Weil der richtige Wert erst feststeht, wenn die Fahrdauer gemessen ist: die
+ * Grenze gehört über sie, mit Zuschlag. Beim Anlegen weiß das noch niemand,
+ * und die Vorgabe von zwei Minuten ist absichtlich großzügig. Wäre das Feld
+ * nur im Anlegen-Formular, müsste man das Gerät löschen und neu anlegen, um
+ * eine zu knappe Grenze zu weiten — und verlöre dabei Raum und Verknüpfungen.
+ *
+ * Ganze Sekunden genügen: die Abschaltgrenze ist eine grobe Grenze gegen den
+ * Dauerlauf, keine Einstellung, an der etwas hängt. Zu klein weist der
+ * Stimmigkeitstrichter ab.
+ */
+function abschaltgrenzefeld(geraet) {
+  const kasten = document.createElement("label");
+  kasten.className = "abschaltgrenze";
+  kasten.title =
+    "Höchstdauer einer Fahrt, in Sekunden. Eine Grenze gegen den hängenden " +
+    "Fahrbefehl — sie gehört über die Fahrdauer und darf im Alltag nie greifen.";
+
+  const titel = document.createElement("span");
+  titel.className = "leise";
+  titel.textContent = "Abschaltgrenze";
+
+  const feld = document.createElement("input");
+  feld.type = "number";
+  feld.min = "1";
+  feld.step = "1";
+  feld.inputMode = "numeric";
+  feld.autocomplete = "off";
+  feld.setAttribute("aria-label", `${geraet.name}: Abschaltgrenze in Sekunden`);
+
+  const einheit = document.createElement("span");
+  einheit.className = "leise";
+  einheit.textContent = "s";
+
+  const gesetzt = () =>
+    Number.isFinite(geraet.abschaltgrenze_ms)
+      ? String(Math.round(geraet.abschaltgrenze_ms / 1000))
+      : "";
+  feld.value = gesetzt();
+
+  feld.addEventListener("change", async () => {
+    const sekunden = Number(feld.value.trim());
+    // Anders als bei der Fahrdauer gibt es hier kein „nicht gesetzt": eine
+    // Fahrt ohne Grenze wäre eine Sicherheitsregel weniger.
+    if (!Number.isFinite(sekunden) || sekunden <= 0) {
+      melden(`${geraet.name}: die Abschaltgrenze muss größer als null sein.`, "fehler");
+      feld.value = gesetzt();
+      return;
+    }
+
+    const { ok } = await vorgang(geraet.name, () =>
+      api.geraetAendern(geraet.id, { abschaltgrenze_ms: Math.round(sekunden * 1000) })
+    );
+    if (!ok) feld.value = gesetzt();
+  });
+
+  kasten.append(titel, feld, einheit);
+  return kasten;
 }
 
 /**
@@ -663,10 +729,10 @@ function geraeteangabe(geraet) {
         .join(" · ")
     : Object.values(rollen).join(", ");
 
+  // Die Abschaltgrenze stand hier einmal als Text. Sie steht jetzt in ihrem
+  // eigenen Feld daneben — zweimal dieselbe Zahl in einer Zeile, einmal
+  // änderbar und einmal nicht, wäre ein Rätsel statt einer Auskunft.
   const teile = [geraet.art, punkte];
-  if (geraet.fahrbar && Number.isFinite(geraet.abschaltgrenze_ms)) {
-    teile.push(`Abschaltgrenze ${Math.round(geraet.abschaltgrenze_ms / 1000)} s`);
-  }
   if (!geraet.verfuegbar) teile.push("nicht am Bus");
   return teile.filter(Boolean).join(" · ");
 }

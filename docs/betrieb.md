@@ -549,7 +549,13 @@ verwechselt die beiden.
 3. Einen Zuschlag aufschlagen: rund die Hälfte, mindestens zehn Sekunden. Ein
    Rohrmotor wird im Winter langsamer, ein Behang mit den Jahren schwergängig,
    und die Grenze darf im Alltag **nie** greifen.
-4. Den Wert in Millisekunden eintragen — 25 s gemessen, also etwa `40000`.
+4. Den Wert eintragen — 25 s gemessen, also etwa 40 s.
+
+Eingetragen wird er in der Konfiguration unter **Lichter, Schalter, Geräte**,
+im Feld „Abschaltgrenze" neben dem Gerätenamen, in Sekunden. Das geht
+jederzeit und nicht nur beim Anlegen: welcher Wert richtig ist, weiß man erst,
+wenn die Fahrdauer gemessen ist. Die neue Grenze gilt sofort — sie steht im
+Fahrpaar, und das lädt die Sicherheitsschicht mit der Änderung neu.
 
 Der Wert gehört also **über** die echte Fahrdauer, nicht darunter. Eine
 Grenze, die mitten in der Fahrt greift, macht das Gerät unbenutzbar, und die

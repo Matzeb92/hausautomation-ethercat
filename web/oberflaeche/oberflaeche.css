@@ -597,6 +597,26 @@ body[data-verbindung="getrennt"] .kanalschalter {
 }
 
 /*
+ * Die Abschaltgrenze eines Antriebs, in der Geraeteliste aenderbar.
+ *
+ * Sie steht neben der Fahrdauer und sieht aus wie sie, weil beides Zeiten in
+ * Sekunden sind. Was sie unterscheidet, sagt die Beschriftung und nicht die
+ * Gestalt: zwei verschieden aussehende Zahlenfelder nebeneinander liessen den
+ * Nutzer raten, worin der Unterschied besteht.
+ */
+.abschaltgrenze {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.abschaltgrenze input {
+  width: 7.5ch;
+  text-align: right;
+}
+
+/*
  * Die gemessene Fahrdauer eines Antriebs, in der Geraeteliste nachtragbar.
  *
  * Sie steht hier und nicht nur im Anlegen-Formular, weil man sie beim Anlegen
