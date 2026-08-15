@@ -1192,6 +1192,9 @@ dialog h2 {
 }
 
 .gliederungseintrag {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand-klein);
   flex: 1;
   min-height: var(--treffer);
   padding: var(--abstand-klein) var(--abstand);
@@ -1202,6 +1205,11 @@ dialog h2 {
   border: var(--rand) solid transparent;
   border-radius: var(--rundung);
   cursor: pointer;
+}
+
+/* Das Sinnbild schrumpft nicht mit, wenn die Beschriftung umbricht. */
+.gliederungseintrag .sinnbild {
+  flex: none;
 }
 
 /*
@@ -1250,51 +1258,80 @@ dialog h2 {
 }
 
 /*
- * Im Hochformat faltet sich die Leiste zu einer schmalen Zeile ueber dem
- * Abschnitt. Sie verschwindet nicht: eine Gliederung hinter einem Menueknopf
- * ist am Panel ein Griff mehr fuer jeden Wechsel.
+ * Im Hochformat wird die Leiste schmal und zeigt nur noch Sinnbilder. Sie
+ * bleibt eine **Spalte** und wird keine Zeile ueber dem Abschnitt: eine Reihe,
+ * durch die man wischen muss, versteckt gerade die Eintraege, die am Rand
+ * liegen, und am Panel ist ein Wisch teurer als ein Griff. Fuenf Sinnbilder
+ * untereinander passen auch hochkant nebeneinander mit dem Abschnitt.
+ *
+ * Sie verschwindet nicht hinter einem Menueknopf: das waere ein Griff mehr
+ * fuer jeden Wechsel.
  */
 @media (orientation: portrait), (max-width: 55rem) {
   .konfigurationsflaeche {
-    grid-template-columns: minmax(0, 1fr);
+    /* So breit wie eine Trefferflaeche plus Rahmen — mehr braucht ein
+       Sinnbild nicht, und jede weitere Spalte fehlt dem Abschnitt. */
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--abstand-klein);
   }
 
   .gliederung {
-    position: static;
     padding: var(--abstand-klein);
   }
 
-  .gliederungsliste {
-    display: flex;
-    gap: var(--abstand-klein);
-    overflow-x: auto;
-    /* Damit die gewaehlte Kachel beim Wischen einrastet statt halb zu stehen. */
-    scroll-snap-type: x proximity;
-  }
-
-  .gliederungsliste > li {
-    scroll-snap-align: start;
-  }
-
-  .gliederungseintrag {
+  /*
+   * Die Beschriftung tritt zurueck, bleibt aber im Dokument: der Schirmleser
+   * liest sie, und unter dem Finger steht sie im `title`. Weggeschaltet mit
+   * `display: none` waere die Leiste eine Reihe namenloser Tasten.
+   */
+  .gliederungsname {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
 
+  .gliederungseintrag {
+    justify-content: center;
+    padding: var(--abstand-klein);
+  }
+
   /*
-   * Aufgeklappt legen sich die Positionen unter die Zeile und nicht in sie
-   * hinein — nebeneinander waeren sie in einer Reihe mit zwanzig Klemmen
-   * nicht mehr zu treffen.
+   * Die Falte sitzt unter ihrem Sinnbild statt daneben — nebeneinander waere
+   * die Spalte doppelt so breit, und dafuer ist sie nicht da.
+   */
+  .gliederungszeile {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .gliederungsfalte {
+    min-height: 1.5rem;
+  }
+
+  /*
+   * Aufgeklappt legen sich die Positionen ueber den Abschnitt und nicht in die
+   * Spalte hinein — dort waeren sie in einer Anlage mit zwanzig Klemmen nicht
+   * mehr zu treffen.
    */
   .gliederungszweig {
     position: relative;
   }
 
+
   .gliederungspositionen {
     position: absolute;
     z-index: 1;
+    /* Neben der Spalte, nicht darunter: unter einer schmalen Spalte haette die
+       Liste keine Breite, in der ein Klemmenname stehen koennte. */
+    left: 100%;
+    top: 0;
     min-width: 14rem;
     max-height: 60vh;
     overflow-y: auto;
+    margin-top: 0;
     padding: var(--abstand-klein);
     background: var(--flaeche);
     border: 1px solid var(--flaeche-rand);

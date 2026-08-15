@@ -110,12 +110,25 @@
            einem Klick sähe, wäre am Panel keine Meldung mehr. -->
       <div class="konfigurationsflaeche">
 
+        <!--
+          Jeder Eintrag trägt Sinnbild und Beschriftung. Im Querformat steht
+          beides nebeneinander; im Hochformat schrumpft die Leiste zu einer
+          schmalen Spalte, und die Beschriftung tritt zurück — sichtbar bleibt
+          sie für Schirmleser und als `title` unter dem Finger. Deshalb steht
+          sie im Dokument und wird nicht weggeschaltet: eine Leiste, deren
+          Einträge im Hochformat keinen Namen haben, wäre für einen
+          Schirmleser eine Reihe namenloser Tasten.
+        -->
         <nav id="gliederung" class="gliederung" aria-label="Bereiche der Konfiguration">
           <ul class="gliederungsliste">
             <li class="gliederungszweig">
               <div class="gliederungszeile">
-                <button class="gliederungseintrag" type="button" data-abschnitt="klemmen">
-                  Klemmen und Kanäle
+                <button class="gliederungseintrag" type="button" data-abschnitt="klemmen"
+                        title="Klemmen und Kanäle">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-klemme"></use>
+                  </svg>
+                  <span class="gliederungsname">Klemmen und Kanäle</span>
                 </button>
                 <!-- Vorgabe zu: die Positionen sind ein Sprungziel für den,
                      der eine bestimmte Klemme sucht, kein Dauerinhalt. -->
@@ -127,26 +140,46 @@
             </li>
             <li>
               <div class="gliederungszeile">
-                <button class="gliederungseintrag" type="button" data-abschnitt="raeume">Räume</button>
-              </div>
-            </li>
-            <li>
-              <div class="gliederungszeile">
-                <button class="gliederungseintrag" type="button" data-abschnitt="geraete">
-                  Lichter, Schalter, Geräte
+                <button class="gliederungseintrag" type="button" data-abschnitt="raeume"
+                        title="Räume">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-raum"></use>
+                  </svg>
+                  <span class="gliederungsname">Räume</span>
                 </button>
               </div>
             </li>
             <li>
               <div class="gliederungszeile">
-                <button class="gliederungseintrag" type="button" data-abschnitt="verknuepfungen">
-                  Verknüpfungen
+                <button class="gliederungseintrag" type="button" data-abschnitt="geraete"
+                        title="Lichter, Schalter, Geräte">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-geraet"></use>
+                  </svg>
+                  <span class="gliederungsname">Lichter, Schalter, Geräte</span>
                 </button>
               </div>
             </li>
             <li>
               <div class="gliederungszeile">
-                <button class="gliederungseintrag" type="button" data-abschnitt="sicherung">Sicherung</button>
+                <button class="gliederungseintrag" type="button" data-abschnitt="verknuepfungen"
+                        title="Verknüpfungen">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-verknuepfung"></use>
+                  </svg>
+                  <span class="gliederungsname">Verknüpfungen</span>
+                </button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="sicherung"
+                        title="Sicherung">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-sicherung"></use>
+                  </svg>
+                  <span class="gliederungsname">Sicherung</span>
+                </button>
               </div>
             </li>
           </ul>
@@ -346,6 +379,39 @@
            seine Stellung — eine Positionsanzeige kommt mit Phase 2b. -->
       <path id="sinnbild-rollladen" fill="currentColor"
         d="M3 3h18v2H3Zm0 4h18v2H3Zm0 4h18v2H3Zm0 4h18v2H3Zm2 4h14v2H5Z" />
+
+      <!--
+        Die fünf Bereiche der Konfiguration, für die schmale Leiste im
+        Hochformat. Jedes zeigt den Gegenstand des Bereichs und nicht eine
+        Handlung: die Leiste sagt, wo man ist, nicht was man tut.
+
+        Gezeichnet im selben Maß wie die übrigen — 24×24, gefüllte Flächen,
+        keine Striche. Ein Sinnbild, das aus der Reihe fällt, liest sich am
+        Panel als Fehler.
+      -->
+      <!-- Klemmenreihe auf der Hutschiene, von vorn: drei Klemmen nebeneinander. -->
+      <g id="sinnbild-klemme">
+        <path fill="currentColor" d="M2 7h20v2H2Z" />
+        <path fill="currentColor"
+          d="M4 10h4v10H4Zm6 0h4v10h-4Zm6 0h4v10h-4Z" />
+      </g>
+      <!-- Raum: Grundriss mit Tür. -->
+      <path id="sinnbild-raum" fill="currentColor"
+        d="M3 3h18v18H3Zm2 2v14h8v-4h2v4h4V5Z" />
+      <!-- Gerät: Schalter in seinem Rahmen — der Gegenstand an der Wand. -->
+      <g id="sinnbild-geraet">
+        <path fill="currentColor"
+          d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h14V5Z" />
+        <path fill="currentColor" d="M8 7h8v5H8Zm0 7h8v3H8Z" />
+      </g>
+      <!-- Verknüpfung: zwei Glieder einer Kette, ineinandergehängt. -->
+      <path id="sinnbild-verknuepfung" fill="currentColor"
+        d="M9.5 7h-2a5 5 0 0 0 0 10h2v-2h-2a3 3 0 0 1 0-6h2Zm5 0h2a5 5 0 0 1 0 10h-2v-2h2a3 3 0 0 0 0-6h-2ZM8 11h8v2H8Z" />
+      <!-- Sicherung: Datenträger mit Pfeil nach unten — eine Datei, die herauskommt. -->
+      <g id="sinnbild-sicherung">
+        <path fill="currentColor" d="M11 3h2v8h3l-4 5-4-5h3Z" />
+        <path fill="currentColor" d="M4 17h2v2h12v-2h2v4H4Z" />
+      </g>
     </defs>
   </svg>
 </body>

@@ -60,6 +60,46 @@ Der Ort, an dem der Nutzer seine Installation einpflegt:
 Beim Zuordnen hilfreich: einzelne Ausgänge direkt schalten können, um beim
 Einmessen zu sehen, welche Lampe an welchem Kanal hängt.
 
+### Die Seitenleiste
+
+Die Konfiguration ist lang, und am Touch-Panel ist ein langer Rollweg die
+teuerste Bedienung, die es gibt: er braucht beide Hände oder mehrere Wische,
+und unterwegs weiß niemand mehr, wo er ist. Deshalb steht links eine Leiste
+mit fünf Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
+Abschnitt zur Zeit, der auf einen Blick passt.
+
+| Eintrag | Inhalt |
+|---|---|
+| Klemmen und Kanäle | die Bestückung; einklappbar, darunter die Positionen als Sprungziel |
+| Räume | anlegen, umbenennen, sortieren |
+| Lichter, Schalter, Geräte | Geräte samt Abschaltgrenze, Fahrdauer und „von Hand verstellbar" |
+| Verknüpfungen | Eingang auf Ausgang, und Wandtaster auf Antriebe |
+| Sicherung | Konfiguration als Datei sichern und einspielen |
+
+Die Klemmenpositionen sind **zugeklappt** vorgegeben: sie sind ein Sprungziel
+für den, der eine bestimmte Klemme sucht — die, an der er gerade im
+Schaltschrank steht —, kein Dauerinhalt. Eine Anlage kann zwanzig davon haben.
+
+Welcher Bereich offen ist, steht in der Adresse: `#konfiguration/raeume`. Nach
+einem Neuladen oder einem Druck auf „Zurück" liegt der Nutzer damit wieder da,
+wo er stand. Beim ersten Start ist **Klemmen und Kanäle** offen — der Anfang
+jeder Einrichtung. Eine unbekannte oder veraltete Adresse fällt still darauf
+zurück.
+
+Der **Bus-Zustand steht darüber und nicht darin**. Eine Störung im
+Schaltschrank, die man erst nach einem Klick sähe, wäre am Panel keine Meldung
+mehr.
+
+Im **Hochformat** schrumpft die Leiste zu einer schmalen Spalte mit
+Sinnbildern. Sie bleibt eine Spalte und wird keine Reihe über dem Abschnitt:
+durch eine Reihe müsste man wischen, und das versteckt gerade die Einträge am
+Rand. Sie verschwindet auch nicht hinter einem Menüknopf — das wäre ein Griff
+mehr für jeden Wechsel. Die Beschriftungen bleiben dabei im Dokument, für
+Schirmleser und als Text unter dem Finger.
+
+**Die Bedienseite bleibt flach.** Sie hat keine Leiste: dort sind Räume und
+Kacheln der Inhalt, und wer das Licht anmachen will, soll nicht erst navigieren.
+
 ### Verknüpfungen
 
 Der Lichtschalter an der Wand. Je Verknüpfung wählbar:

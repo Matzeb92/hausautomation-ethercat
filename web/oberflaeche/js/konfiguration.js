@@ -643,7 +643,7 @@ function herkunftsangabe(geraet) {
  * Fehler: „gemessen am 14.08." an einem fünf Jahre alten Wert liest sich wie
  * neulich, und genau davor soll die Angabe schützen.
  */
-function datumKurz(iso) {
+export function datumKurz(iso) {
   const treffer = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
   if (!treffer) return null;
   const [, jahr, monat, tag] = treffer;

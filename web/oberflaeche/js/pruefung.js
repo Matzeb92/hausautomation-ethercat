@@ -34,6 +34,7 @@ import {
 import { befehlskette } from "./halten.js";
 import { wechsel } from "./kalibrierung.js";
 import { umschalten } from "./thema.js";
+import { datumKurz } from "./konfiguration.js";
 
 const T = 100000;
 const faelle = [];
@@ -500,6 +501,31 @@ pruefen("Mit Fahrdauer und Position ist er ziehbar", () => {
   const lage = ziehbarkeit({ fahrdauer_ms: 20000, position_prozent: 0 });
   gleich(lage.ziehbar, true, "ziehbar");
   gleich(lage.grund, null, "Grund");
+});
+
+// ----- Herkunft der Fahrdauer ------------------------------------------------
+
+/*
+ * Die Jahreszahl steht nur da, wenn sie etwas sagt. Sie wegzulassen, wenn sie
+ * zaehlt, waere der schlimmere Fehler: „gemessen am 14.08." an einem fuenf
+ * Jahre alten Wert liest sich wie neulich, und genau davor soll die Angabe
+ * schuetzen.
+ */
+pruefen("Ein Datum aus diesem Jahr steht ohne Jahreszahl", () => {
+  const jahr = new Date().getFullYear();
+  gleich(datumKurz(`${jahr}-08-14`), "14.08.", "Datum");
+});
+
+pruefen("Ein Datum aus einem anderen Jahr trägt die Jahreszahl", () => {
+  const vorjahr = new Date().getFullYear() - 1;
+  gleich(datumKurz(`${vorjahr}-08-14`), `14.08.${vorjahr}`, "Datum");
+});
+
+pruefen("Ohne Datum gibt es keine Angabe", () => {
+  gleich(datumKurz(null), null, "null");
+  gleich(datumKurz(""), null, "leer");
+  // Kein halb geratenes Datum aus etwas, das keines ist.
+  gleich(datumKurz("neulich"), null, "Unfug");
 });
 
 // ----- Die Reihenfolge der Befehle einer Geste -------------------------------
