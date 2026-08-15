@@ -831,7 +831,7 @@ mod ein_fahrausgang {
                 "art": "licht",
                 "raum": null,
                 "reihenfolge": 1,
-                "laufzeit_ms": 120_000,
+                "abschaltgrenze_ms": 120_000,
                 "rollen": { "schalten": "rollladen.sued.ab" },
             }));
 
@@ -867,7 +867,7 @@ mod ein_fahrausgang {
                 "art": "rollladen",
                 "raum": null,
                 "reihenfolge": 1,
-                "laufzeit_ms": 120_000,
+                "abschaltgrenze_ms": 120_000,
                 "rollen": { "auf": "rollladen.sued.ab", "ab": "rollladen.sued.auf" },
             }));
 
@@ -885,6 +885,42 @@ mod ein_fahrausgang {
             .as_str()
             .unwrap_or_default()
             .contains("höchstens einem Antrieb"));
+    }
+
+    /// Eine Sicherung aus der Zeit vor MIGRATION_7 traegt die alten Feldnamen
+    /// `laufzeit_ms` und `fahrzeit_ms`. Sie muss einspielbar bleiben, **und die
+    /// Werte muessen ankommen**: fielen die Felder unter den Tisch, bekaeme der
+    /// Antrieb kommentarlos die Vorgabe von zwei Minuten statt seiner Grenze und
+    /// gar keine Fahrdauer — ein Update haette die Konfiguration beschaedigt,
+    /// ohne dass jemand etwas merkt.
+    #[tokio::test]
+    async fn eine_sicherung_mit_den_alten_feldnamen_bleibt_einspielbar() {
+        let aufbau = mit_rollladen().await;
+        let (_, mut sicherung) =
+            anfragen(&aufbau.router(), "GET", "/api/konfiguration", None).await;
+
+        for geraet in sicherung["geraete"].as_array_mut().expect("Liste") {
+            let eintrag = geraet.as_object_mut().expect("Objekt");
+            eintrag.remove("abschaltgrenze_ms");
+            eintrag.remove("fahrdauer_ms");
+            eintrag.insert(String::from("laufzeit_ms"), json!(28_000));
+            eintrag.insert(String::from("fahrzeit_ms"), json!(20_000));
+        }
+
+        let andere = aufbauen();
+        let (kode, _) = anfragen(
+            &andere.router(),
+            "PUT",
+            "/api/konfiguration",
+            Some(sicherung),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+
+        let (_, danach) = anfragen(&andere.router(), "GET", "/api/konfiguration", None).await;
+        let geraet = &danach["geraete"][0];
+        assert_eq!(geraet["abschaltgrenze_ms"], json!(28_000));
+        assert_eq!(geraet["fahrdauer_ms"], json!(20_000));
     }
 
     /// Die Gegenprobe, ohne die die Pruefung darueber jedes Backup mit Rollladen
@@ -1110,7 +1146,7 @@ mod ein_fahrausgang {
         assert!(inhalt["verstoesse"].as_array().expect("Liste").is_empty());
     }
 
-    /// Eine Laufzeitbegrenzung unter der Fahrzeit samt Zuschlag schneidet jede
+    /// Eine Abschaltgrenze unter der Fahrdauer samt Zuschlag schneidet jede
     /// Referenzfahrt ab. Der Antrieb faehrt weiter, aber seine Position wird
     /// nie wieder sicher — und das saehe aus wie ein Hardwarefehler.
     ///
@@ -1118,17 +1154,17 @@ mod ein_fahrausgang {
     /// zueinander. Genau deshalb gehoert die Regel in den Trichter und nicht
     /// an ein Feld.
     #[tokio::test]
-    async fn eine_laufzeit_unter_der_referenzfahrt_wird_abgewiesen() {
+    async fn eine_abschaltgrenze_unter_der_referenzfahrt_wird_abgewiesen() {
         let aufbau = mit_rollladen().await;
         let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
         let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
 
-        // 20 s Fahrzeit brauchen 22 s Begrenzung. 21 s sind zu wenig.
+        // 20 s Fahrdauer brauchen 22 s Begrenzung. 21 s sind zu wenig.
         let (kode, inhalt) = anfragen(
             &aufbau.router(),
             "PATCH",
             &format!("/api/geraete/{id}"),
-            Some(json!({ "fahrzeit_ms": 20_000, "laufzeit_ms": 21_000 })),
+            Some(json!({ "fahrdauer_ms": 20_000, "abschaltgrenze_ms": 21_000 })),
         )
         .await;
 
@@ -1148,31 +1184,31 @@ mod ein_fahrausgang {
             &aufbau.router(),
             "PATCH",
             &format!("/api/geraete/{id}"),
-            Some(json!({ "fahrzeit_ms": 20_000, "laufzeit_ms": 22_000 })),
+            Some(json!({ "fahrdauer_ms": 20_000, "abschaltgrenze_ms": 22_000 })),
         )
         .await;
         assert_eq!(kode, StatusCode::NO_CONTENT);
     }
 
-    /// Ohne gemessene Fahrzeit gibt es keine Referenzfahrt, die zu kurz sein
+    /// Ohne gemessene Fahrdauer gibt es keine Referenzfahrt, die zu kurz sein
     /// koennte. Das ist der Zustand jeder frisch migrierten Anlage und darf
     /// kein Verstoss sein.
     #[tokio::test]
-    async fn ohne_fahrzeit_beanstandet_der_trichter_nichts() {
+    async fn ohne_fahrdauer_beanstandet_der_trichter_nichts() {
         let aufbau = mit_rollladen().await;
         let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
         let id = inhalt["geraete"][0]["id"].as_i64().expect("Nummer");
         assert_eq!(
-            inhalt["geraete"][0]["fahrzeit_ms"],
+            inhalt["geraete"][0]["fahrdauer_ms"],
             json!(null),
-            "ein frisch angelegter Antrieb hat keine gemessene Fahrzeit"
+            "ein frisch angelegter Antrieb hat keine gemessene Fahrdauer"
         );
 
         let (kode, _) = anfragen(
             &aufbau.router(),
             "PATCH",
             &format!("/api/geraete/{id}"),
-            Some(json!({ "laufzeit_ms": 1_000 })),
+            Some(json!({ "abschaltgrenze_ms": 1_000 })),
         )
         .await;
         assert_eq!(kode, StatusCode::NO_CONTENT);
@@ -1308,10 +1344,10 @@ async fn einen_namen_zu_loesen_wird_abgewiesen_solange_ein_geraet_daran_haengt()
     assert_eq!(geraete[0]["verfuegbar"], json!(true));
 }
 
-/// Die Laufzeitbegrenzung ist konfigurierbar — und ein Wert, der einen Antrieb
+/// Die Abschaltgrenze ist konfigurierbar — und ein Wert, der einen Antrieb
 /// stillstellen wuerde, wird abgewiesen.
 #[tokio::test]
-async fn die_laufzeitbegrenzung_laesst_sich_setzen() {
+async fn die_abschaltgrenze_laesst_sich_setzen() {
     let aufbau = aufbauen();
 
     anfragen(
@@ -1338,7 +1374,7 @@ async fn die_laufzeitbegrenzung_laesst_sich_setzen() {
         &aufbau.router(),
         "PATCH",
         &format!("/api/geraete/{id}"),
-        Some(json!({ "laufzeit_ms": 28000 })),
+        Some(json!({ "abschaltgrenze_ms": 28000 })),
     )
     .await;
     assert_eq!(kode, StatusCode::NO_CONTENT);
@@ -1347,14 +1383,14 @@ async fn die_laufzeitbegrenzung_laesst_sich_setzen() {
         &aufbau.router(),
         "PATCH",
         &format!("/api/geraete/{id}"),
-        Some(json!({ "laufzeit_ms": 0 })),
+        Some(json!({ "abschaltgrenze_ms": 0 })),
     )
     .await;
     assert_eq!(kode, StatusCode::BAD_REQUEST);
     assert!(inhalt["fehler"]
         .as_str()
         .unwrap_or_default()
-        .contains("Laufzeitbegrenzung"));
+        .contains("Abschaltgrenze"));
 }
 
 // ----- Sicherung -----------------------------------------------------------
@@ -1707,7 +1743,7 @@ async fn eine_unbekannte_verknuepfung_meldet_sich() {
 ///
 /// Im Panelbetrieb ist das der Regelfall und nicht der Ausnahmefall: die
 /// Bedienseite steht im Kiosk dauerhaft offen, Konfigurationsaenderungen kommen
-/// nicht ueber den WebSocket, und niemand laedt sie neu. Der Fahrzeitmessung
+/// nicht ueber den WebSocket, und niemand laedt sie neu. Der Fahrdauermessung
 /// faellt es zuerst auf: sie faehrt das richtige Geraet und liest den Zaehler
 /// des falschen — der Ausgang ist an, der abgelesene Zaehler steht bei null,
 /// und die Oberflaeche meldet „Es ist kein Strom geflossen" an einer Anlage,

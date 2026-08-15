@@ -45,7 +45,7 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     geraete_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     wandtaster_pruefen(stand, &mut verstoesse);
-    fahrzeiten_pruefen(stand, &mut verstoesse);
+    fahrdaueren_pruefen(stand, &mut verstoesse);
 
     verstoesse
 }
@@ -90,47 +90,47 @@ fn wandtaster_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
     }
 }
 
-/// Ob die Laufzeitbegrenzung eine Referenzfahrt ueberhaupt zulaesst.
+/// Ob die Abschaltgrenze eine Referenzfahrt ueberhaupt zulaesst.
 ///
 /// # Warum das eine Stimmigkeitsregel ist und keine Feldpruefung
 ///
 /// Die beiden Zeiten sind einzeln in Ordnung und nur **zueinander** falsch.
-/// Wer die Fahrzeit hochsetzt, kann die Laufzeit dabei unterschreiten, ohne
+/// Wer die Fahrdauer hochsetzt, kann die Abschaltgrenze dabei unterschreiten, ohne
 /// sie anzufassen — eine Pruefung am geaenderten Feld faende das nie. Geprueft
 /// wird deshalb der Zustand, der danach dasteht.
 ///
 /// Was dann passierte, saehe nach einem Hardwarefehler aus: die
-/// Laufzeitbegrenzung schnitte jede Endlagenfahrt ab, bevor der Rohrmotor
+/// Abschaltgrenze schnitte jede Endlagenfahrt ab, bevor der Rohrmotor
 /// seine eigene Endabschaltung erreicht. Die Selbstreferenzierung fiele
 /// lautlos aus, die Position driftete von Fahrt zu Fahrt weiter, und niemand
 /// koennte sagen, warum der Rollladen „ungenau" wird.
 ///
 /// Geduldet wird das trotzdem wie jeder andere Verstoss — eine Altlast aus
 /// einer aelteren Konfiguration darf den Nutzer nicht aussperren.
-fn fahrzeiten_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+fn fahrdaueren_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
     for geraet in &stand.geraete {
         let Some(paar) = fahrpaar_von(geraet) else {
             continue;
         };
-        // Ohne gemessene Fahrzeit gibt es keine Referenzfahrt, die zu kurz
+        // Ohne gemessene Fahrdauer gibt es keine Referenzfahrt, die zu kurz
         // sein koennte. Das ist kein Verstoss, sondern der Normalfall vor dem
         // ersten Messen.
         let Some(noetig) = paar.endlagenfahrt() else {
             continue;
         };
-        if paar.laufzeit >= noetig {
+        if paar.abschaltgrenze >= noetig {
             continue;
         }
 
         verstoesse.push(Verstoss {
-            kennung: format!("fahrzeit-ueber-laufzeit:{}", geraet.id),
+            kennung: format!("fahrdauer-ueber-abschaltgrenze:{}", geraet.id),
             meldung: format!(
-                "„{}“: die Laufzeitbegrenzung von {} s liegt unter der Fahrzeit von {} s samt \
+                "„{}“: die Abschaltgrenze von {} s liegt unter der Fahrdauer von {} s samt \
                  {} % Zuschlag ({} s). Die Begrenzung würde jede Fahrt in die Endlage abschneiden, \
                  und die Position bliebe dauerhaft unsicher.",
                 geraet.name,
-                paar.laufzeit.as_secs_f32(),
-                paar.fahrzeit.unwrap_or_default().as_secs_f32(),
+                paar.abschaltgrenze.as_secs_f32(),
+                paar.fahrdauer.unwrap_or_default().as_secs_f32(),
                 ha_kern::fahrpaar::Fahrpaar::ENDLAGENZUSCHLAG,
                 noetig.as_secs_f32(),
             ),
@@ -304,8 +304,8 @@ fn fahrpaar_von(geraet: &StandGeraet) -> Option<ha_kern::fahrpaar::Fahrpaar> {
     fahrpaar_aus(
         &geraet.art,
         &geraet.rollen,
-        geraet.laufzeit_ms,
-        geraet.fahrzeit_ms,
+        geraet.abschaltgrenze_ms,
+        geraet.fahrdauer_ms,
         |punkt| punkt.name.as_str(),
     )
 }

@@ -131,7 +131,7 @@ async fn verbinden(
 /// **Der Vertrag, auf den die Kalibrierung baut:** die bestromte Zeit steht im
 /// Antriebsstand, den der Browser ohnehin bekommt.
 ///
-/// Die Fahrzeitmessung in `kalibrierung.js` nimmt die Differenz zweier
+/// Die Fahrdauermessung in `kalibrierung.js` nimmt die Differenz zweier
 /// Ablesungen dieser Felder. Fehlten sie — oder hiessen sie anders —, maesse
 /// sie stumm nichts und traege am Ende eine Null ein.
 #[tokio::test(flavor = "multi_thread")]
@@ -153,7 +153,7 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
     let (mut verbindung, _) = verbinden(adresse).await;
     let _vollbild = naechste_nachricht(&mut verbindung).await;
 
-    // Ein Antrieb ohne Fahrzeit — also ohne Position —, der gerade acht
+    // Ein Antrieb ohne Fahrdauer — also ohne Position —, der gerade acht
     // Sekunden abwaerts bestromt wurde. Genau die Lage waehrend einer Messung.
     aufbau.antriebe_melden(
         &[ha_kern::verteilung::Antriebsstand {

@@ -43,8 +43,8 @@ pub struct Fahrpaar {
     /// Sie schuetzt gegen einen **haengenden Fahrbefehl**, also gegen einen
     /// Fehler in dieser Software. Nicht gegen einen klemmenden Behang — dafuer
     /// hat der Rohrmotor Endabschaltung und Thermoschutz. Der Wert gehoert
-    /// deshalb ueber die echte Fahrzeit; siehe `docs/betrieb.md`.
-    pub laufzeit: Duration,
+    /// deshalb ueber die echte Fahrdauer; siehe `docs/betrieb.md`.
+    pub abschaltgrenze: Duration,
     /// Wie lange der Antrieb von einer Endlage zur anderen braucht.
     ///
     /// `None` heisst: noch nicht gemessen. Dann gibt es **keine Position** —
@@ -52,15 +52,15 @@ pub struct Fahrpaar {
     /// vollstaendig normal, nur bleibt seine Position unbekannt, und nur die
     /// Endlagen sind anfahrbar.
     ///
-    /// Anders als [`Fahrpaar::laufzeit`] ist das eine **Messung und keine
+    /// Anders als [`Fahrpaar::abschaltgrenze`] ist das eine **Messung und keine
     /// Grenze**: sie ist der Nenner der Schaetzung, und ein zu grosszuegiger
     /// Wert macht sie nicht sicherer, sondern falsch.
-    pub fahrzeit: Option<Duration>,
+    pub fahrdauer: Option<Duration>,
 }
 
 impl Fahrpaar {
     /// Um wie viel eine Fahrt in die Endlage laenger bestromt wird als die
-    /// reine Fahrzeit.
+    /// reine Fahrdauer.
     ///
     /// Das ist die **Selbstreferenzierung**: der Rohrmotor stoppt sich an
     /// seiner eigenen Endabschaltung, und weil laenger bestromt wurde als die
@@ -71,11 +71,11 @@ impl Fahrpaar {
 
     /// Wie lange eine Fahrt in eine Endlage laengstens bestromt werden soll.
     ///
-    /// `None`, solange die Fahrzeit nicht gemessen ist — dann begrenzt allein
-    /// [`Fahrpaar::laufzeit`], und der Antrieb faehrt wie vor Phase 2b.
+    /// `None`, solange die Fahrdauer nicht gemessen ist — dann begrenzt allein
+    /// [`Fahrpaar::abschaltgrenze`], und der Antrieb faehrt wie vor Phase 2b.
     pub fn endlagenfahrt(&self) -> Option<Duration> {
-        self.fahrzeit
-            .map(|fahrzeit| fahrzeit + fahrzeit * Self::ENDLAGENZUSCHLAG / 100)
+        self.fahrdauer
+            .map(|fahrdauer| fahrdauer + fahrdauer * Self::ENDLAGENZUSCHLAG / 100)
     }
 }
 
@@ -174,8 +174,8 @@ mod tests {
         Fahrpaar {
             auf: DatenpunktId::neu(auf),
             ab: DatenpunktId::neu(ab),
-            laufzeit: Duration::from_secs(30),
-            fahrzeit: Some(Duration::from_secs(20)),
+            abschaltgrenze: Duration::from_secs(30),
+            fahrdauer: Some(Duration::from_secs(20)),
         }
     }
 
@@ -187,13 +187,13 @@ mod tests {
         assert_eq!(mit.endlagenfahrt(), Some(Duration::from_secs(22)));
 
         let ohne = Fahrpaar {
-            fahrzeit: None,
+            fahrdauer: None,
             ..paar("r.auf", "r.ab")
         };
         assert_eq!(
             ohne.endlagenfahrt(),
             None,
-            "ohne gemessene Fahrzeit darf keine Dauer erfunden werden"
+            "ohne gemessene Fahrdauer darf keine Dauer erfunden werden"
         );
     }
 
@@ -206,7 +206,7 @@ mod tests {
             .expect("der Datenpunkt gehoert zum Paar");
         assert_eq!(Some(nummer), paare.nummer(&DatenpunktId::neu("r.sued.auf")));
         assert_eq!(
-            paare.paar(nummer).map(|paar| paar.laufzeit),
+            paare.paar(nummer).map(|paar| paar.abschaltgrenze),
             Some(Duration::from_secs(30))
         );
         assert!(!paare.gebunden(&DatenpunktId::neu("licht.kueche")));

@@ -6,7 +6,7 @@
 //! # Reine Bedien-Welt
 //!
 //! Der Echtzeit-Zyklus greift nie hierauf zu. Das ist keine Absprache, sondern
-//! eine Eigenschaft des Abhaengigkeitsgraphen: `ha-laufzeit` kennt dieses Crate
+//! eine Eigenschaft des Abhaengigkeitsgraphen: `ha-abschaltgrenze` kennt dieses Crate
 //! nicht und sieht den Typ [`Konfiguration`] gar nicht. Ein Datenbankzugriff im
 //! Takt liesse sich dort nicht hinschreiben.
 //!
@@ -122,9 +122,9 @@ pub struct StandGeraet {
     pub id: i64,
     pub name: String,
     pub art: String,
-    pub laufzeit_ms: i64,
-    /// Gemessene Fahrzeit in Millisekunden; `None` heisst „nie gemessen".
-    pub fahrzeit_ms: Option<i64>,
+    pub abschaltgrenze_ms: i64,
+    /// Gemessene Fahrdauer in Millisekunden; `None` heisst „nie gemessen".
+    pub fahrdauer_ms: Option<i64>,
     /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
     pub von_hand_verstellbar: bool,
     /// Rolle auf Datenpunkt.
@@ -244,14 +244,14 @@ pub struct GeraetZeile {
     /// Nur fuer Geraete mit Antrieb von Bedeutung; bei allen anderen steht der
     /// Vorgabewert und wird nie gelesen. Was er begrenzt und was nicht, steht
     /// an der Spalte in `schema.rs`.
-    pub laufzeit_ms: i64,
-    /// Gemessene Fahrzeit von Endlage zu Endlage, in Millisekunden.
+    pub abschaltgrenze_ms: i64,
+    /// Gemessene Fahrdauer von Endlage zu Endlage, in Millisekunden.
     ///
     /// `None` heisst „noch nie gemessen" — dann hat der Antrieb keine
     /// Position. Bewusst nicht mit einem gerechneten Vorgabewert gefuellt:
-    /// eine geratene Fahrzeit erzeugt eine Position, die echt aussieht und
+    /// eine geratene Fahrdauer erzeugt eine Position, die echt aussieht und
     /// falsch ist. Siehe die Spalte in `schema.rs`.
-    pub fahrzeit_ms: Option<i64>,
+    pub fahrdauer_ms: Option<i64>,
     /// Ob sich dieses Geraet auch ohne die Steuerung bewegen laesst.
     ///
     /// Vorgabe `true` — die sichere Seite. Nur bei `false` ueberlebt die
@@ -324,7 +324,7 @@ impl Konfiguration {
         let mut geraete: Vec<StandGeraet> = self
             .verbindung
             .prepare(
-                "SELECT id, name, art, laufzeit_ms, fahrzeit_ms, von_hand_verstellbar
+                "SELECT id, name, art, abschaltgrenze_ms, fahrdauer_ms, von_hand_verstellbar
                  FROM geraet ORDER BY id",
             )?
             .query_map([], |zeile| {
@@ -332,8 +332,8 @@ impl Konfiguration {
                     id: zeile.get(0)?,
                     name: zeile.get(1)?,
                     art: zeile.get(2)?,
-                    laufzeit_ms: zeile.get(3)?,
-                    fahrzeit_ms: zeile.get(4)?,
+                    abschaltgrenze_ms: zeile.get(3)?,
+                    fahrdauer_ms: zeile.get(4)?,
                     von_hand_verstellbar: zeile.get(5)?,
                     rollen: BTreeMap::new(),
                 })
@@ -1474,7 +1474,7 @@ impl Konfiguration {
 
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
-            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.laufzeit_ms, g.fahrzeit_ms,
+            "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.abschaltgrenze_ms, g.fahrdauer_ms,
                     g.von_hand_verstellbar
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
@@ -1488,8 +1488,8 @@ impl Konfiguration {
                     art: zeile.get(2)?,
                     raum: zeile.get(3)?,
                     reihenfolge: zeile.get(4)?,
-                    laufzeit_ms: zeile.get(5)?,
-                    fahrzeit_ms: zeile.get(6)?,
+                    abschaltgrenze_ms: zeile.get(5)?,
+                    fahrdauer_ms: zeile.get(6)?,
                     von_hand_verstellbar: zeile.get(7)?,
                     rollen: BTreeMap::new(),
                 })
@@ -1583,14 +1583,14 @@ impl Konfiguration {
         Ok(geraet_id)
     }
 
-    /// Aendert Name, Raum, Reihenfolge, Laufzeit, Fahrzeit oder die Angabe
+    /// Aendert Name, Raum, Reihenfolge, Abschaltgrenze, Fahrdauer oder die Angabe
     /// „von Hand verstellbar" eines Geraets. `None` laesst das jeweilige Feld
     /// unveraendert.
     ///
-    /// Eine Laufzeit von null oder weniger wird abgewiesen: sie waere ein
+    /// Eine Abschaltgrenze von null oder weniger wird abgewiesen: sie waere ein
     /// Antrieb, der sich nicht mehr bewegen laesst, und dass eine
     /// Sicherheitsregel ein Geraet lahmlegt, soll niemand aus Versehen
-    /// einstellen koennen. Fuer die Fahrzeit gilt dasselbe — mit dem
+    /// einstellen koennen. Fuer die Fahrdauer gilt dasselbe — mit dem
     /// Unterschied, dass sie **fehlen** darf: `Some(None)` traegt sie
     /// ausdruecklich aus, und der Antrieb hat danach wieder keine Position.
     #[allow(clippy::too_many_arguments)]
@@ -1600,8 +1600,8 @@ impl Konfiguration {
         name: Option<&str>,
         raum: Option<Option<i64>>,
         reihenfolge: Option<i64>,
-        laufzeit_ms: Option<i64>,
-        fahrzeit_ms: Option<Option<i64>>,
+        abschaltgrenze_ms: Option<i64>,
+        fahrdauer_ms: Option<Option<i64>>,
         von_hand_verstellbar: Option<bool>,
     ) -> Result<bool, KonfigFehler> {
         self.schreiben(|k| {
@@ -1610,8 +1610,8 @@ impl Konfiguration {
                 name,
                 raum,
                 reihenfolge,
-                laufzeit_ms,
-                fahrzeit_ms,
+                abschaltgrenze_ms,
+                fahrdauer_ms,
                 von_hand_verstellbar,
             )
         })
@@ -1624,8 +1624,8 @@ impl Konfiguration {
         name: Option<&str>,
         raum: Option<Option<i64>>,
         reihenfolge: Option<i64>,
-        laufzeit_ms: Option<i64>,
-        fahrzeit_ms: Option<Option<i64>>,
+        abschaltgrenze_ms: Option<i64>,
+        fahrdauer_ms: Option<Option<i64>>,
         von_hand_verstellbar: Option<bool>,
     ) -> Result<bool, KonfigFehler> {
         let Some(vorhanden) = self.geraet(id)? else {
@@ -1639,33 +1639,33 @@ impl Konfiguration {
         };
         let raum = raum.unwrap_or(vorhanden.raum);
         let reihenfolge = reihenfolge.unwrap_or(vorhanden.reihenfolge);
-        let laufzeit_ms = match laufzeit_ms {
-            Some(neu) if neu <= 0 => return Err(KonfigFehler::LaufzeitUngueltig(neu)),
+        let abschaltgrenze_ms = match abschaltgrenze_ms {
+            Some(neu) if neu <= 0 => return Err(KonfigFehler::AbschaltgrenzeUngueltig(neu)),
             Some(neu) => neu,
-            None => vorhanden.laufzeit_ms,
+            None => vorhanden.abschaltgrenze_ms,
         };
-        // Eine Fahrzeit von null waere ein Nenner von null. Sie zu **loeschen**
+        // Eine Fahrdauer von null waere ein Nenner von null. Sie zu **loeschen**
         // ist dagegen erlaubt und heisst: doch nicht gemessen.
-        let fahrzeit_ms = match fahrzeit_ms {
-            Some(Some(neu)) if neu <= 0 => return Err(KonfigFehler::FahrzeitUngueltig(neu)),
+        let fahrdauer_ms = match fahrdauer_ms {
+            Some(Some(neu)) if neu <= 0 => return Err(KonfigFehler::FahrdauerUngueltig(neu)),
             Some(neu) => neu,
-            None => vorhanden.fahrzeit_ms,
+            None => vorhanden.fahrdauer_ms,
         };
         let von_hand_verstellbar =
             von_hand_verstellbar.unwrap_or(vorhanden.von_hand_verstellbar);
 
         self.verbindung
             .execute(
-                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, laufzeit_ms = ?5,
-                                   fahrzeit_ms = ?6, von_hand_verstellbar = ?7
+                "UPDATE geraet SET name = ?2, raum_id = ?3, reihenfolge = ?4, abschaltgrenze_ms = ?5,
+                                   fahrdauer_ms = ?6, von_hand_verstellbar = ?7
                  WHERE id = ?1",
                 params![
                     id,
                     name,
                     raum,
                     reihenfolge,
-                    laufzeit_ms,
-                    fahrzeit_ms,
+                    abschaltgrenze_ms,
+                    fahrdauer_ms,
                     von_hand_verstellbar
                 ],
             )
@@ -1692,7 +1692,7 @@ impl Konfiguration {
     ///
     /// Gibt zurueck, was gespeichert ist — **ungeprueft**. Ob ein Satz beim
     /// Start gilt, entscheidet nicht dieses Crate: dazu gehoeren die Geraeteart
-    /// und die Fahrzeit, und gedeutet wird beides in `ha-api`.
+    /// und die Fahrdauer, und gedeutet wird beides in `ha-api`.
     pub fn antriebspositionen(&self) -> Result<Vec<AntriebspositionZeile>, KonfigFehler> {
         let mut abfrage = self
             .verbindung
@@ -1793,8 +1793,8 @@ impl Konfiguration {
                 art: geraet.art,
                 raum: geraet.raum.and_then(|id| raum_namen.get(&id).cloned()),
                 reihenfolge: geraet.reihenfolge,
-                laufzeit_ms: geraet.laufzeit_ms,
-                fahrzeit_ms: geraet.fahrzeit_ms,
+                abschaltgrenze_ms: geraet.abschaltgrenze_ms,
+                fahrdauer_ms: geraet.fahrdauer_ms,
                 von_hand_verstellbar: geraet.von_hand_verstellbar,
                 rollen: geraet.rollen,
             })
@@ -1987,7 +1987,7 @@ impl Konfiguration {
             // Fremdschluessel geraeumt. Eine Sicherung von gestern brachte
             // sonst die Rollladenstellung von gestern zurueck.
             transaktion.execute(
-                "INSERT INTO geraet (name, art, raum_id, reihenfolge, laufzeit_ms, fahrzeit_ms,
+                "INSERT INTO geraet (name, art, raum_id, reihenfolge, abschaltgrenze_ms, fahrdauer_ms,
                                      von_hand_verstellbar)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
@@ -1995,8 +1995,8 @@ impl Konfiguration {
                     geraet.art,
                     raum_id,
                     geraet.reihenfolge,
-                    geraet.laufzeit_ms,
-                    geraet.fahrzeit_ms,
+                    geraet.abschaltgrenze_ms,
+                    geraet.fahrdauer_ms,
                     geraet.von_hand_verstellbar
                 ],
             )?;
@@ -2144,14 +2144,14 @@ pub enum KonfigFehler {
     KanalUnbekannt(String),
     DatenpunktUnbekannt(String),
     NameLeer,
-    /// Die Laufzeitbegrenzung eines Antriebs ist null oder negativ.
-    LaufzeitUngueltig(i64),
-    /// Die gemessene Fahrzeit ist null oder negativ.
+    /// Die Abschaltgrenze eines Antriebs ist null oder negativ.
+    AbschaltgrenzeUngueltig(i64),
+    /// Die gemessene Fahrdauer ist null oder negativ.
     ///
-    /// Getrennt von [`KonfigFehler::LaufzeitUngueltig`], weil die beiden Werte
+    /// Getrennt von [`KonfigFehler::AbschaltgrenzeUngueltig`], weil die beiden Werte
     /// Verschiedenes bedeuten und der Nutzer beide Felder vor sich hat: eine
-    /// Meldung ueber „die Laufzeit" waere im falschen Feld gesucht.
-    FahrzeitUngueltig(i64),
+    /// Meldung ueber „die Abschaltgrenze" waere im falschen Feld gesucht.
+    FahrdauerUngueltig(i64),
     /// Ein Raum- oder Geraetename ist schon vergeben.
     NameVergeben(String),
     /// Der gewuenschte Datenpunktname gehoert schon einem anderen Kanal.
@@ -2237,13 +2237,13 @@ impl fmt::Display for KonfigFehler {
                 "der Datenpunkt {name} ist nicht vergeben — der Kanal muss erst benannt werden"
             ),
             Self::NameLeer => write!(f, "der Name darf nicht leer sein"),
-            Self::LaufzeitUngueltig(wert) => write!(
+            Self::AbschaltgrenzeUngueltig(wert) => write!(
                 f,
-                "die Laufzeitbegrenzung muss größer als null sein, nicht {wert} ms"
+                "die Abschaltgrenze muss größer als null sein, nicht {wert} ms"
             ),
-            Self::FahrzeitUngueltig(wert) => write!(
+            Self::FahrdauerUngueltig(wert) => write!(
                 f,
-                "die Fahrzeit muss größer als null sein, nicht {wert} ms — \
+                "die Fahrdauer muss größer als null sein, nicht {wert} ms — \
                  sie darf leer bleiben, dann bleibt die Position unbekannt"
             ),
             Self::NameVergeben(name) => write!(f, "der Name {name} ist schon vergeben"),

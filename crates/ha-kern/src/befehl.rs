@@ -75,17 +75,17 @@ impl Fahrt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hoechstdauer {
     /// Bis zur Endlage oder bis zum Ziel. Begrenzt allein die
-    /// Laufzeitbegrenzung des Paares.
+    /// Abschaltgrenze des Paares.
     ///
     /// Das ist der gewoehnliche Fahrbefehl: kurzes Antippen faehrt durch, und
-    /// weil dabei ueber die reine Fahrzeit hinaus bestromt wird, stoppt der
+    /// weil dabei ueber die reine Fahrdauer hinaus bestromt wird, stoppt der
     /// Rohrmotor sich an seiner eigenen Endabschaltung — die Position ist
     /// danach sicher bekannt.
     Voll,
     /// Hoechstens die Totmannfrist, danach von selbst aus.
     ///
     /// Verlaengert sich mit jedem Nachschub, aber **nie ueber die
-    /// Laufzeitbegrenzung hinaus**. Wer die Taste fuenf Minuten haelt, bekommt
+    /// Abschaltgrenze hinaus**. Wer die Taste fuenf Minuten haelt, bekommt
     /// keine fuenf Minuten Fahrt.
     Getastet,
 }

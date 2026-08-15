@@ -597,30 +597,30 @@ body[data-verbindung="getrennt"] .kanalschalter {
 }
 
 /*
- * Die gemessene Fahrzeit eines Antriebs, in der Geraeteliste nachtragbar.
+ * Die gemessene Fahrdauer eines Antriebs, in der Geraeteliste nachtragbar.
  *
  * Sie steht hier und nicht nur im Anlegen-Formular, weil man sie beim Anlegen
  * noch gar nicht kennen kann: gemessen wird sie, indem man den Antrieb einmal
  * von Endlage zu Endlage laufen laesst.
  */
-.fahrzeit {
+.fahrdauer {
   display: flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
 }
 
-.fahrzeit input {
+.fahrdauer input {
   width: 7.5ch;
   text-align: right;
 }
 
 /*
- * Fehlt die Fahrzeit, gibt es keine Position — und niemand saehe der Kachel
+ * Fehlt die Fahrdauer, gibt es keine Position — und niemand saehe der Kachel
  * an, warum sie dauerhaft „unbekannt" zeigt. Der Grund steht deshalb hier, wo
  * er sich beheben laesst.
  */
-.fahrzeit-fehlt {
+.fahrdauer-fehlt {
   margin-left: 6px;
   font-size: var(--schrift-klein);
   color: var(--stoerung);
@@ -922,7 +922,7 @@ dialog h2 {
   flex: none;
 }
 
-/* ----- Fahrzeitmessung ----------------------------------------------------- */
+/* ----- Fahrdauermessung ----------------------------------------------------- */
 
 .messung {
   min-width: min(92vw, 26rem);
@@ -1111,14 +1111,14 @@ dialog h2 {
 }
 
 /*
- * Ein Antrieb ohne eingetragene Fahrzeit.
+ * Ein Antrieb ohne eingetragene Fahrdauer.
  *
  * Seine Position ist nicht „gerade unbekannt", sondern **dauerhaft** — bis
- * jemand die Fahrzeit misst und einträgt. Der Strich allein sagt das nicht:
+ * jemand die Fahrdauer misst und einträgt. Der Strich allein sagt das nicht:
  * er sieht aus wie der nach einem Neustart, der sich von selbst erledigt.
  * Deshalb ein eigenes Zeichen, und der Grund im `title`.
  */
-.kachel-position[data-ohne-fahrzeit="ja"]::before {
+.kachel-position[data-ohne-fahrdauer="ja"]::before {
   content: "⚠ ";
   color: var(--stoerung);
 }

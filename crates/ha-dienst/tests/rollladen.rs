@@ -28,18 +28,18 @@ use gemeinsam::{
 };
 
 /// Eine volle Fahrt von Endlage zu Endlage.
-const FAHRZEIT: Duration = Duration::from_secs(20);
+const FAHRDAUER: Duration = Duration::from_secs(20);
 
-/// Die Hoechstdauer je Fahrt. Ueber der echten Fahrzeit, wie es sein muss —
+/// Die Hoechstdauer je Fahrt. Ueber der echten Fahrdauer, wie es sein muss —
 /// sie faengt einen haengenden Befehl ab, keinen langsamen Rollladen.
-const LAUFZEIT: Duration = Duration::from_secs(30);
+const ABSCHALTGRENZE: Duration = Duration::from_secs(30);
 
 fn paar() -> Fahrpaare {
     Fahrpaare::neu(vec![Fahrpaar {
         auf: DatenpunktId::neu(AUSGANG),
         ab: DatenpunktId::neu(ANDERER_AUSGANG),
-        laufzeit: LAUFZEIT,
-        fahrzeit: Some(FAHRZEIT),
+        abschaltgrenze: ABSCHALTGRENZE,
+        fahrdauer: Some(FAHRDAUER),
     }])
 }
 
@@ -91,7 +91,7 @@ fn senden(anlage: &Anlage, datenpunkt: &str, fahrt: Fahrt, dauer: Hoechstdauer) 
 /// speichert — und niemand haette es bemerkt, weil danach alles stimmt.
 #[test]
 fn die_verriegelung_steht_schon_vor_dem_ersten_takt() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb_aus_der_datenbank(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb_aus_der_datenbank(FAHRDAUER);
     let jetzt = Instant::now();
 
     // Kein `stand_senden_mit` — was gilt, kommt aus dem Anlauf.
@@ -123,7 +123,7 @@ fn die_verriegelung_steht_schon_vor_dem_ersten_takt() {
 /// zugleich bestromt.
 #[test]
 fn ein_rollladen_faehrt_und_kehrt_um_ohne_je_beide_ausgaenge_zu_bestromen() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -168,12 +168,12 @@ fn ein_rollladen_faehrt_und_kehrt_um_ohne_je_beide_ausgaenge_zu_bestromen() {
     );
 }
 
-/// Die Laufzeitbegrenzung wirkt im Prozessabbild, ohne dass jemand sie
+/// Die Abschaltgrenze wirkt im Prozessabbild, ohne dass jemand sie
 /// ausloest: der Zyklus schreibt in jedem Takt den Sollwert, und irgendwann ist
 /// das eine Null.
 #[test]
-fn die_laufzeitbegrenzung_erreicht_die_klemme() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+fn die_abschaltgrenze_erreicht_die_klemme() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -182,7 +182,7 @@ fn die_laufzeitbegrenzung_erreicht_die_klemme() {
     fahren(&anlage, Fahrt::Ab);
 
     // Bis kurz vor die Hoechstdauer: der Ausgang steht an.
-    let takte_bis_grenze = (LAUFZEIT.as_millis() / TAKT.as_millis()) as u32;
+    let takte_bis_grenze = (ABSCHALTGRENZE.as_millis() / TAKT.as_millis()) as u32;
     let jetzt = takte(&mut anlage, jetzt, takte_bis_grenze - 1);
     assert_eq!(
         anlage
@@ -211,7 +211,7 @@ fn die_laufzeitbegrenzung_erreicht_die_klemme() {
     assert_eq!(rollladen.verstoesse(), 0);
 }
 
-/// Nach der Laufzeitbegrenzung faehrt **dieselbe** Richtung wieder an.
+/// Nach der Abschaltgrenze faehrt **dieselbe** Richtung wieder an.
 ///
 /// Der Fall aus dem Betrieb: die Hoechstdauer hat abgeschaltet, der Bediener
 /// drueckt noch einmal „Ab". Faehrt dann nichts an, wartet das Panel auf eine
@@ -222,14 +222,14 @@ fn die_laufzeitbegrenzung_erreicht_die_klemme() {
 /// steht nach der ersten Fahrt unten und kann sich gar nicht mehr bewegen.
 /// Bestromt werden muss der Ausgang trotzdem.
 #[test]
-fn nach_der_laufzeitbegrenzung_faehrt_dieselbe_richtung_wieder_an() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+fn nach_der_abschaltgrenze_faehrt_dieselbe_richtung_wieder_an() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
 
     fahren(&anlage, Fahrt::Ab);
-    let takte_bis_grenze = (LAUFZEIT.as_millis() / TAKT.as_millis()) as u32;
+    let takte_bis_grenze = (ABSCHALTGRENZE.as_millis() / TAKT.as_millis()) as u32;
     let jetzt = takte(&mut anlage, jetzt, takte_bis_grenze + 1);
     assert_eq!(
         anlage
@@ -237,7 +237,7 @@ fn nach_der_laufzeitbegrenzung_faehrt_dieselbe_richtung_wieder_an() {
             .abbild()
             .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
         Some(Wert::Digital(false)),
-        "die Laufzeitbegrenzung hat nicht abgeschaltet"
+        "die Abschaltgrenze hat nicht abgeschaltet"
     );
 
     // Der Bediener drueckt noch einmal dieselbe Richtung.
@@ -261,7 +261,7 @@ fn nach_der_laufzeitbegrenzung_faehrt_dieselbe_richtung_wieder_an() {
             .abbild()
             .lesen(&DatenpunktId::neu(ANDERER_AUSGANG)),
         Some(Wert::Digital(true)),
-        "die Laufzeit hat nicht von vorn angefangen"
+        "die Abschaltgrenze hat nicht von vorn angefangen"
     );
 
     takte(&mut anlage, jetzt, 20);
@@ -284,7 +284,7 @@ fn nach_der_laufzeitbegrenzung_faehrt_dieselbe_richtung_wieder_an() {
 /// zur Klemme kommt, waere keine.
 #[test]
 fn ohne_nachschub_haelt_der_antrieb_von_selbst_an() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -333,7 +333,7 @@ fn ohne_nachschub_haelt_der_antrieb_von_selbst_an() {
 /// Anlage nicht abschalten.
 #[test]
 fn ein_abgelehnter_befehl_haelt_die_anlage_nicht_an() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -376,7 +376,7 @@ fn ein_abgelehnter_befehl_haelt_die_anlage_nicht_an() {
 /// abwartet, prueft am Ende die Geduld und nicht die Regel.
 #[test]
 fn eine_umkonfiguration_haelt_den_antrieb_an() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -410,7 +410,7 @@ fn eine_umkonfiguration_haelt_den_antrieb_an() {
 /// in sich stimmt, aber nicht zum Behang passt, waere wertlos.
 #[test]
 fn eine_endlagenfahrt_stellt_die_position_her() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -423,13 +423,13 @@ fn eine_endlagenfahrt_stellt_die_position_her() {
 
     // Eine halbe Fahrt macht daraus noch nichts: aus einer unbekannten Lage
     // heraus ist auch die halbe Strecke unbekannt.
-    let halb = (FAHRZEIT.as_millis() / 2 / TAKT.as_millis()) as u32;
+    let halb = (FAHRDAUER.as_millis() / 2 / TAKT.as_millis()) as u32;
     fahren(&anlage, Fahrt::Ab);
     let jetzt = takte(&mut anlage, jetzt, halb);
     assert_eq!(anlage.zyklus.position(0), None);
 
     // Die Endlagenfahrt mit Zuschlag referenziert.
-    let voll = (FAHRZEIT.as_millis() * 11 / 10 / TAKT.as_millis()) as u32;
+    let voll = (FAHRDAUER.as_millis() * 11 / 10 / TAKT.as_millis()) as u32;
     fahren(&anlage, Fahrt::Ab);
     let jetzt = takte(&mut anlage, jetzt, voll + 2);
     assert_eq!(anlage.zyklus.position(0), Some(1000));
@@ -465,13 +465,13 @@ fn eine_endlagenfahrt_stellt_die_position_her() {
 /// gerechnet wird, sagt noch nicht, dass der Ausgang abfaellt.
 #[test]
 fn eine_zielfahrt_haelt_am_ziel_an() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
 
     // Erst referenzieren — ohne Position gibt es kein Ziel.
-    let voll = (FAHRZEIT.as_millis() * 11 / 10 / TAKT.as_millis()) as u32;
+    let voll = (FAHRDAUER.as_millis() * 11 / 10 / TAKT.as_millis()) as u32;
     fahren(&anlage, Fahrt::Auf);
     let jetzt = takte(&mut anlage, jetzt, voll + 2);
     assert_eq!(anlage.zyklus.position(0), Some(0));
@@ -488,7 +488,7 @@ fn eine_zielfahrt_haelt_am_ziel_an() {
     let jetzt = takte(
         &mut anlage,
         jetzt,
-        (FAHRZEIT.as_millis() / TAKT.as_millis()) as u32,
+        (FAHRDAUER.as_millis() / TAKT.as_millis()) as u32,
     );
 
     assert_eq!(
@@ -515,7 +515,7 @@ fn eine_zielfahrt_haelt_am_ziel_an() {
 /// abgewiesen und gezaehlt — es faehrt nichts in eine geratene Richtung.
 #[test]
 fn ohne_position_wird_ein_fahrziel_abgewiesen() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let jetzt = takte(&mut anlage, jetzt, 1);
@@ -547,13 +547,13 @@ fn ohne_position_wird_ein_fahrziel_abgewiesen() {
 /// Endlage, und dass er dort steht, hat der Bediener mit eigenen Augen
 /// geprueft.
 ///
-/// Heute bleibt sie unbekannt. Die Selbstreferenzierung verlangt Fahrzeit
+/// Heute bleibt sie unbekannt. Die Selbstreferenzierung verlangt Fahrdauer
 /// **plus Zuschlag** an ununterbrochenem Strom, und die letzten zehn Prozent
 /// davon faehrt niemand freiwillig: da bewegt sich nichts mehr, und der Finger
 /// geht hoch.
 #[test]
 fn ein_gehaltener_fahrbefehl_bis_in_die_endlage_referenziert() {
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(paar());
     let mut jetzt = takte(&mut anlage, jetzt, 1);
@@ -591,23 +591,23 @@ fn ein_gehaltener_fahrbefehl_bis_in_die_endlage_referenziert() {
 ///
 /// Nachgestellt wird der gefuehrte Ablauf: ganz ab fahren, beim beobachteten
 /// Stillstand anhalten, ganz auf fahren, wieder anhalten. Die Differenz der
-/// Zaehler muss die Fahrzeit des simulierten Antriebs treffen — sonst traegt
+/// Zaehler muss die Fahrdauer des simulierten Antriebs treffen — sonst traegt
 /// die Messung eine Zahl ein, die zu nichts passt.
 #[test]
-fn die_bestromte_zeit_misst_die_fahrzeit_des_antriebs() {
+fn die_bestromte_zeit_misst_die_fahrdauer_des_antriebs() {
     // Der Antrieb faehrt 20 s, die Anlage weiss davon nichts: genau die Lage,
     // in der gemessen wird.
-    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRZEIT);
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
     let jetzt = Instant::now();
     anlage.stand_senden_mit(Fahrpaare::neu(vec![Fahrpaar {
         auf: DatenpunktId::neu(AUSGANG),
         ab: DatenpunktId::neu(ANDERER_AUSGANG),
-        laufzeit: LAUFZEIT,
-        fahrzeit: None,
+        abschaltgrenze: ABSCHALTGRENZE,
+        fahrdauer: None,
     }]));
     let mut jetzt = takte(&mut anlage, jetzt, 1);
 
-    // Ohne Fahrzeit gibt es keine Position — und trotzdem eine Messung.
+    // Ohne Fahrdauer gibt es keine Position — und trotzdem eine Messung.
     assert_eq!(anlage.zyklus.position(0), None);
 
     for (fahrt, richtung, ende) in [
@@ -632,8 +632,8 @@ fn die_bestromte_zeit_misst_die_fahrzeit_des_antriebs() {
         // alle zehn hingesehen wird. Er zeigt immer nach oben: gedrueckt wird
         // **nach** dem Stillstand.
         assert!(
-            gemessen >= FAHRZEIT && gemessen < FAHRZEIT + Duration::from_millis(200),
-            "{richtung:?} gemessen: {gemessen:?}, gefahren: {FAHRZEIT:?}"
+            gemessen >= FAHRDAUER && gemessen < FAHRDAUER + Duration::from_millis(200),
+            "{richtung:?} gemessen: {gemessen:?}, gefahren: {FAHRDAUER:?}"
         );
     }
 

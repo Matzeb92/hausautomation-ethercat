@@ -20,8 +20,8 @@
 └───────────────┬─────────────────────────────┘
 ┌───────────────▼─────────────────────────────┐
 │ SICHERHEITSSCHICHT   nichts kommt vorbei     │
-│   Verriegelung, Umschaltpause, Laufzeit,     │
-│   Grenzwerte                                 │
+│   Verriegelung, Umschaltpause,               │
+│   Abschaltgrenze, Grenzwerte                 │
 └───────────────┬─────────────────────────────┘
 ┌───────────────▼─────────────────────────────┐
 │ Datenpunkt-Kern                              │
@@ -289,7 +289,7 @@ durchfahrender Befehl an dieser Stelle wäre eine Fahrt bis zur Endlage, die
 niemand befohlen hat.
 
 Die Auskunft „fährt der Antrieb gerade?" hat allein die Sicherheitsschicht —
-während der Umschaltpause fließt kein Strom, und die Laufzeitbegrenzung beendet
+während der Umschaltpause fließt kein Strom, und die Abschaltgrenze beendet
 eine Fahrt, ohne dass es sonst jemand erfährt. Sie wird als Frage in die
 Auswertung hineingereicht, wie der Ausgabeweg hinaus; `ha-kern` lernt dadurch
 keine Sicherheitsschicht kennen. Gefragt wird nach dem **Antrieb** und nicht
@@ -423,7 +423,7 @@ Konfiguration nicht" eine Lage und nicht zwei; sie darf nicht mal 400 und mal
 nächsten Aufrufers, ist Absicht.
 
 400 bleibt dem vorbehalten, was am **Antrag** selbst nicht stimmt: eine
-unbekannte Geräteart, eine Rolle, die es nicht gibt, eine Laufzeit von null.
+unbekannte Geräteart, eine Rolle, die es nicht gibt, eine Abschaltgrenze von null.
 
 Ein Rollladen bleibt bedienbar und später auch verknüpfbar — **als Gerät**,
 über einen Fahrbefehl, nicht als einzelner Kanal. Welches Gerät ein Fahrpaar
@@ -433,13 +433,13 @@ die Stimmigkeitsregel fragen dieselbe Funktion.
 ### Die Positionsschätzung: eine zweite Befehlsquelle im Takt
 
 Ein Rollladen hat keinen Geber. Wo er steht, ist die Summe der **bestromten**
-Millisekunden geteilt durch die gemessene Fahrzeit — eine Schätzung, und jede
+Millisekunden geteilt durch die gemessene Fahrdauer — eine Schätzung, und jede
 Stelle, die sie herausreicht, sagt das dazu.
 
 Gezählt wird in `ha_kern::fahrstrecke`, ausgewertet **im Buszyklus**. Das ist
 dieselbe Ausnahme wie bei den Verknüpfungen und hat dieselben zwei Gründe:
 der Abholtakt der Bedien-Welt liegt bei 20 ms gegen 5 ms hier, und die
-Laufzeitbegrenzung beendet eine Fahrt, ohne dass die Bedien-Welt davon
+Abschaltgrenze beendet eine Fahrt, ohne dass die Bedien-Welt davon
 erfährt. Wer nur jeden vierten Takt sieht, zählt falsch; wer den **Befehl**
 zählt statt den Strom, rechnet die Umschaltpause mit.
 
@@ -453,7 +453,7 @@ Erreicht eine Fahrt ihr Ziel, legt die Schätzung einen `Befehl::Fahren`
 mit `Fahrt::Halt` in **dieselbe Queue** wie ein Tastendruck. Sie ist damit eine
 Befehlsquelle wie eine Verknüpfung und kein zweiter Weg: es gibt weiterhin
 genau eine Einmündung in die Sicherheitsschicht. Der Preis sind 5 ms
-Überfahrt, bei zwanzig Sekunden Fahrzeit ein Vierzigstel Promille.
+Überfahrt, bei zwanzig Sekunden Fahrdauer ein Vierzigstel Promille.
 
 `Befehl::FahrenNach` ist der eine Befehl, der die Sicherheitsschicht **nie**
 erreicht: welche Richtung zu einer Position führt, ergibt sich erst aus der
@@ -475,7 +475,7 @@ Prozess während einer Fahrt, weiß niemand, wie weit der Behang noch gekommen
 ist. Gespeichert wird deshalb die Position **samt der Fahrtmarke**, und
 `ha_api::startpositionen_lesen` gibt einen Satz nur weiter, wenn vier Dinge
 halten: nicht von Hand verstellbar, zuletzt stillstehend, Position vorhanden,
-Fahrzeit gemessen. Was durchkommt, reist einmal beim Anlauf über die
+Fahrdauer gemessen. Was durchkommt, reist einmal beim Anlauf über die
 `Ausstattung` in `Fahrstrecken::beim_start`. `Fahrstrecken::neu` bleibt
 positionslos, und damit auch jeder andere Weg — Umkonfiguration wie Busstörung.
 
@@ -499,7 +499,7 @@ Die Position steht in einer **eigenen Tabelle** `antriebsposition` und nicht in
 damit nicht in die Sicherung. Ein Import von gestern brächte sonst die
 Rollladenstellung von gestern zurück.
 
-Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses Standes
+Umschaltpause und Abschaltgrenze sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand
 fortschreiben müsste. Die Gegenwart kommt dabei als **Argument** herein: der
 Zyklus misst einmal je Takt und reicht denselben Augenblick weiter. Sonst
@@ -594,7 +594,7 @@ müsste.
   Buszyklus fährt es in jedem Takt ab. Sie kommt aus der Konfiguration und wird
   beim Start aus ihr gebaut; siehe "Wie die Zuordnung entsteht".
 - **Gerät** — fachliche Einheit aus einem oder mehreren Datenpunkten:
-  Lampe (1 Ausgang), Rollladen (2 Ausgänge + Laufzeiten), Markise,
+  Lampe (1 Ausgang), Rollladen (2 Ausgänge + Abschaltgrenzen), Markise,
   Tor (1 Impulsausgang), Sensor (1 Eingang).
 - **Raum** — Gruppierung für die Anzeige, frei benennbar und sortierbar.
 - **Gruppe** — geräteübergreifend, z. B. "alle Rollladen Südseite".

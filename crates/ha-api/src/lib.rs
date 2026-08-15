@@ -289,8 +289,8 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
             fahrpaar_aus(
                 &zeile.art,
                 &zeile.rollen,
-                zeile.laufzeit_ms,
-                zeile.fahrzeit_ms,
+                zeile.abschaltgrenze_ms,
+                zeile.fahrdauer_ms,
                 String::as_str,
             )
         })
@@ -313,7 +313,7 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
 ///    gekommen ist.
 /// 3. **Es gibt eine gespeicherte Position.** `NULL` heisst unbekannt, und
 ///    unbekannt bleibt unbekannt.
-/// 4. **Der Antrieb hat eine gemessene Fahrzeit.** Ohne sie gibt es ueberhaupt
+/// 4. **Der Antrieb hat eine gemessene Fahrdauer.** Ohne sie gibt es ueberhaupt
 ///    keine Position, in die sich eine Promillezahl uebersetzen liesse.
 ///
 /// Faellt eine davon, bleibt die Position beim Start unbekannt — wie vor dieser
@@ -336,7 +336,7 @@ pub fn startpositionen_lesen(
 
     let mut positionen = BTreeMap::new();
     for geraet in konfiguration.geraete()? {
-        let gemessen = matches!(geraet.fahrzeit_ms, Some(wert) if wert > 0);
+        let gemessen = matches!(geraet.fahrdauer_ms, Some(wert) if wert > 0);
         if geraet.von_hand_verstellbar || !gemessen {
             continue;
         }
@@ -387,8 +387,8 @@ pub fn startpositionen_lesen(
 pub(crate) fn fahrpaar_aus<W>(
     art: &str,
     rollen: &std::collections::BTreeMap<String, W>,
-    laufzeit_ms: i64,
-    fahrzeit_ms: Option<i64>,
+    abschaltgrenze_ms: i64,
+    fahrdauer_ms: Option<i64>,
     name: impl Fn(&W) -> &str,
 ) -> Option<Fahrpaar> {
     // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen statt
@@ -409,12 +409,12 @@ pub(crate) fn fahrpaar_aus<W>(
         // Ein unsinniger Wert kann hier nicht mehr ankommen — `geraet_aendern`
         // weist ihn ab —, und faende sich doch einer in der Datenbank, hiesse
         // `0` schlicht: dieser Antrieb faehrt nicht.
-        laufzeit: Duration::from_millis(laufzeit_ms.max(0) as u64),
+        abschaltgrenze: Duration::from_millis(abschaltgrenze_ms.max(0) as u64),
         // Nur ein **positiver** Wert ist eine Messung. Null oder negativ kann
         // `geraet_aendern` nicht mehr herstellen; faende sich doch einer in
         // der Datenbank, ist „nicht gemessen" die richtige Antwort und nicht
         // ein Nenner, mit dem sich nicht rechnen laesst.
-        fahrzeit: fahrzeit_ms
+        fahrdauer: fahrdauer_ms
             .filter(|wert| *wert > 0)
             .map(|wert| Duration::from_millis(wert as u64)),
     })

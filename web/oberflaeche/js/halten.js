@@ -36,7 +36,7 @@
  * laeuft ohne merkliche Verzoegerung an, begrenzt auf 300 ms. Kommt das
  * Loslassen schnell genug, war es ein Tipper, und der durchfahrende Befehl
  * loest den getasteten ab — die Sicherheitsschicht behandelt das als dieselbe
- * Fahrt und faengt die Laufzeitbegrenzung nicht neu an.
+ * Fahrt und faengt die Abschaltgrenze nicht neu an.
  */
 
 import { NACHSCHUBTAKT, nachschubErlaubt } from "./zustand.js";

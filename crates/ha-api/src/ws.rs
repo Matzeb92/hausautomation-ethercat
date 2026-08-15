@@ -186,7 +186,7 @@ fn vollbild(stand: &Zustandsschnappschuss, busstand: &Busstand) -> String {
 
 /// Position und Fahrziel je Antrieb, in der Reihenfolge der Fahrpaare.
 ///
-/// **Beides sind Schaetzungen aus Fahrzeit, keine Messungen.** Es gibt keinen
+/// **Beides sind Schaetzungen aus Fahrdauer, keine Messungen.** Es gibt keinen
 /// Geber am Rollladen; was hier steht, ist gerechnete bestromte Zeit.
 /// `null` heisst unbekannt und ist **nicht** null Prozent — das ist nach jedem
 /// Neustart und nach jeder Busstoerung der Fall, bis der Antrieb einmal in
@@ -212,7 +212,7 @@ fn antriebe_als_json(stand: &Zustandsschnappschuss) -> Value {
                     "position_prozent": crate::rest::prozent(antrieb.position),
                     "fahrziel_prozent": crate::rest::prozent(antrieb.ziel),
                     // Rohe bestromte Zeit, aus der die Kalibrierung eine
-                    // Fahrzeit macht. Steigt nur — die Oberflaeche nimmt die
+                    // Fahrdauer macht. Steigt nur — die Oberflaeche nimmt die
                     // Differenz zweier Ablesungen.
                     "bestromt_auf_ms": antrieb.bestromt_auf.as_millis() as u64,
                     "bestromt_ab_ms": antrieb.bestromt_ab.as_millis() as u64,

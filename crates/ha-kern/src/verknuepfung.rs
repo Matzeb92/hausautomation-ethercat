@@ -440,7 +440,7 @@ impl Verknuepfungen {
                         // Kurz: es war ein Tipper, und der durchfahrende Befehl
                         // loest den getasteten ab — die Sicherheitsschicht
                         // behandelt das als dieselbe Fahrt und faengt die
-                        // Laufzeitbegrenzung nicht neu an.
+                        // Abschaltgrenze nicht neu an.
                         if jetzt.duration_since(seit) < ANTIPPGRENZE {
                             fahren(taster.richtung.into(), Hoechstdauer::Voll);
                         } else {

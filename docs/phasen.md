@@ -9,7 +9,7 @@ und der Nutzer sie eine Woche im Alltag benutzt hat.
 | Phase | Inhalt | Fertig, wenn |
 |---|---|---|
 | **1** | Bus-Scan, Klemmen erkennen, Kanäle benennen und zuordnen, Diagnoseansicht, Licht ein/aus, Verknüpfungen Eingang→Ausgang, Mock-Modus, Konfiguration in SQLite | Eine echte Lampe lässt sich vom Panel schalten |
-| **2** | Rollladen: Verriegelung, Umschaltpause, Laufzeitbegrenzung, Positionsschätzung, Referenzfahrt | Ein Rollladen fährt sicher auf eine Position |
+| **2** | Rollladen: Verriegelung, Umschaltpause, Abschaltgrenze, Positionsschätzung, Referenzfahrt | Ein Rollladen fährt sicher auf eine Position |
 | **3** | Raumlayout frei konfigurierbar, Gruppen, Zentralschalter, Szenen | Das Panel ist im Alltag benutzbar |
 | **4** | Zeitpläne, Astro (Sonnenauf-/untergang), Wetter- und Windautomatik | Rollladen fahren selbständig und sicher |
 | **5** | Analoge Ein- und Ausgänge, Dimmen, Temperaturen, Schieberegler | Ein Wert lässt sich stufenlos stellen |
@@ -169,9 +169,9 @@ weil zwei Bedienstellen sich überholen. Sie ist heute nur eine Zahl.
 **Zu schließen mit dem strukturierten Logging** (nächster Abschnitt) und mit
 der Bedienung, die den Fahrbefehl absetzt.
 
-### Die Laufzeitbegrenzung schützt eine Fahrt, nicht eine Folge von Fahrten
+### Die Abschaltgrenze schützt eine Fahrt, nicht eine Folge von Fahrten
 
-`Fahrpaar::laufzeit` begrenzt, wie lange ein Antrieb **am Stück** fahren darf.
+`Fahrpaar::abschaltgrenze` begrenzt, wie lange ein Antrieb **am Stück** fahren darf.
 Sie ist gegen den hängenden Fahrbefehl gebaut: einen Fehler in der Software,
 eine Bedienung, die den Halt nie schickt, einen Befehl, den niemand
 zurücknimmt. Innerhalb einer Fahrt lässt sie sich durch Nachschicken nicht
@@ -193,10 +193,10 @@ gezogen:
 
 - Für das **Gedrückthalten** greift der Totmann. Ein getasteter Befehl setzt
   dieselbe Fahrt fort, solange der Finger liegt, und erneuert das Zeitfenster
-  nie. Wer fünf Minuten hält, bekommt trotzdem nur eine Laufzeit.
+  nie. Wer fünf Minuten hält, bekommt trotzdem nur eine Abschaltgrenze.
 - Für **wiederholtes Antippen** greift sie nicht. Physisch fängt das die
   Endabschaltung des Antriebs ab — dieselbe Grenze, auf die sich
-  `Fahrpaar::laufzeit` ohnehin verlässt: sie schützt nicht vor einem
+  `Fahrpaar::abschaltgrenze` ohnehin verlässt: sie schützt nicht vor einem
   klemmenden Behang und nicht vor einem überlasteten Motor, dafür hat der
   Rohrmotor Endabschaltung und Thermoschutz.
 

@@ -19,7 +19,7 @@
 //!    Schema brechen: ein Licht hat einen Datenpunkt, ein Rollladen zwei
 //!    (`auf`, `ab`), ein Tor einen Impulsausgang und spaeter Endlagen. Mit der
 //!    Rollentabelle ist jeder dieser Faelle dieselbe Struktur.
-//! 3. Parameter — Laufzeiten, Grenzwerte, Windautomatik — kommen als **Spalten
+//! 3. Parameter — Abschaltgrenzen, Grenzwerte, Windautomatik — kommen als **Spalten
 //!    in einer spaeteren Migration** (`ALTER TABLE geraet ADD COLUMN ...`).
 //!    Bewusst keine Schluessel-Wert-Tabelle auf Vorrat: Phase 1 hat keine
 //!    Parameter, und eine hinzugefuegte nullbare Spalte ist kein Schemabruch,
@@ -42,6 +42,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_4,
     MIGRATION_5,
     MIGRATION_6,
+    MIGRATION_7,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -335,6 +336,38 @@ CREATE TABLE antriebsposition (
     position  INTEGER,
     fuhr      INTEGER NOT NULL CHECK (fuhr IN (0, 1))
 );
+"#;
+
+/// Zwei Begriffe, die im Alltag verwechselt wurden, heissen jetzt verschieden.
+///
+/// Die Spalten aus MIGRATION_3 und MIGRATION_4 bleiben dort stehen, wie sie
+/// waren — eine gelaufene Migration wird nie geaendert. Umbenannt wird hier.
+const MIGRATION_7: &str = r#"
+-- `laufzeit_ms` heisst `abschaltgrenze_ms`, `fahrzeit_ms` heisst `fahrdauer_ms`.
+--
+-- # Warum ueberhaupt umbenannt wird
+--
+-- Weil „Laufzeit" und „Fahrzeit" dasselbe zu bedeuten scheinen und
+-- Gegensaetzliches bedeuten: die eine ist eine **Grenze**, die nie greifen
+-- soll, die andere eine **Messung**, die genau stimmen muss. Wer sie
+-- verwechselt, stellt entweder die Grenze so eng, dass sie mitten in der Fahrt
+-- zuschlaegt, oder traegt sie als Fahrdauer ein und bekommt eine Position, die
+-- echt aussieht und falsch ist. „Abschaltgrenze" und „Fahrdauer" lassen sich
+-- nicht verwechseln.
+--
+-- Dazu kommt, dass „Laufzeit" im Code schon vergeben ist: das Crate
+-- `ha-laufzeit` ist der Buszyklus, und die Tokio-Laufzeit traegt den Namen
+-- ebenfalls. Beide behalten ihn; sie meinen die Laufzeit eines Programms und
+-- nicht die eines Motors.
+--
+-- # Warum RENAME COLUMN und keine neue Spalte
+--
+-- Weil die Werte dieselben bleiben. Eine neue Spalte plus `UPDATE` plus
+-- Loeschen der alten waere derselbe Vorgang in drei Schritten, und jeder
+-- einzelne koennte an einer bestehenden Anlage etwas liegenlassen. RENAME
+-- COLUMN gibt es in SQLite seit 3.25; die Werte werden dabei nicht angefasst.
+ALTER TABLE geraet RENAME COLUMN laufzeit_ms TO abschaltgrenze_ms;
+ALTER TABLE geraet RENAME COLUMN fahrzeit_ms TO fahrdauer_ms;
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

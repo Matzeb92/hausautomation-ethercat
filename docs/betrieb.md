@@ -513,8 +513,8 @@ Zwei Dinge, die dabei gelten:
   einem Stromausfall mitten in der Fahrt weiß niemand, wie weit der Behang noch
   gekommen ist; die Anlage sagt dann „unbekannt" wie bisher. Eine Fahrt in eine
   Endlage stellt sie wieder her.
-- **Ohne gemessene Fahrzeit gibt es nichts zu merken.** Es gibt dann überhaupt
-  keine Position — siehe „Die Fahrzeit eines Antriebs eintragen".
+- **Ohne gemessene Fahrdauer gibt es nichts zu merken.** Es gibt dann überhaupt
+  keine Position — siehe „Die Fahrdauer eines Antriebs eintragen".
 
 Setzen Sie den Haken später wieder, wird die gespeicherte Position verworfen.
 Das ist Absicht: ab dann kann jemand gekurbelt haben, und ein alter Wert wäre
@@ -522,9 +522,9 @@ geraten.
 
 ---
 
-## Die Laufzeitbegrenzung eines Antriebs einstellen
+## Die Abschaltgrenze eines Antriebs einstellen
 
-Jeder Rollladen hat eine Höchstdauer je Fahrt (`geraet.laufzeit_ms`, Vorgabe
+Jeder Rollladen hat eine Höchstdauer je Fahrt (`geraet.abschaltgrenze_ms`, Vorgabe
 zwei Minuten). Sie ist eine der drei Sicherheitsregeln für gegenläufige
 Antriebe und wird in der Sicherheitsschicht erzwungen.
 
@@ -537,21 +537,21 @@ zurücknimmt. Ohne sie liefe der Antrieb, bis jemand es bemerkt.
 Sie schützt **nicht** vor einem klemmenden Behang und nicht vor einem
 überlasteten Motor. Dafür hat der Rohrmotor seine eigene Endabschaltung und
 einen Thermoschutz, und beide sitzen näher am Geschehen als jede Steuerung.
-Wer die Laufzeit knapp einstellt in der Hoffnung, damit den Antrieb zu schützen,
+Wer die Abschaltgrenze knapp einstellt in der Hoffnung, damit den Antrieb zu schützen,
 verwechselt die beiden.
 
 ### Wie der Wert ermittelt wird
 
 1. Den Rollladen in eine Endlage fahren — ganz oben oder ganz unten.
 2. In die andere Endlage fahren und die Zeit stoppen, vom Anfahren bis zum
-   Stillstand. Das ist die **echte Fahrzeit**, typisch zwanzig bis dreißig
+   Stillstand. Das ist die **echte Fahrdauer**, typisch zwanzig bis dreißig
    Sekunden.
 3. Einen Zuschlag aufschlagen: rund die Hälfte, mindestens zehn Sekunden. Ein
    Rohrmotor wird im Winter langsamer, ein Behang mit den Jahren schwergängig,
    und die Grenze darf im Alltag **nie** greifen.
 4. Den Wert in Millisekunden eintragen — 25 s gemessen, also etwa `40000`.
 
-Der Wert gehört also **über** die echte Fahrzeit, nicht darunter. Eine
+Der Wert gehört also **über** die echte Fahrdauer, nicht darunter. Eine
 Grenze, die mitten in der Fahrt greift, macht das Gerät unbenutzbar, und die
 nächste Handlung des Nutzers ist, sie wegzudrehen. Eine Sicherheitsregel, die
 sich wie ein Defekt anfühlt, wird umgangen.
@@ -561,15 +561,15 @@ Behang länger als abwärts; gemessen wird deshalb die **langsamere** Richtung.
 
 ---
 
-## Die Fahrzeit eines Antriebs eintragen
+## Die Fahrdauer eines Antriebs eintragen
 
-Neben der Laufzeitbegrenzung hat jeder Antrieb eine zweite Zeit:
-`geraet.fahrzeit_ms`, die **gemessene** Dauer von Endlage zu Endlage. Sie ist
+Neben der Abschaltgrenze hat jeder Antrieb eine zweite Zeit:
+`geraet.fahrdauer_ms`, die **gemessene** Dauer von Endlage zu Endlage. Sie ist
 die Grundlage der Positionsschätzung.
 
 Die beiden werden leicht verwechselt, bedeuten aber Gegensätzliches:
 
-| | Laufzeitbegrenzung | Fahrzeit |
+| | Abschaltgrenze | Fahrdauer |
 |---|---|---|
 | Was sie ist | eine **Grenze** | eine **Messung** |
 | Wenn sie zu groß ist | der Antrieb läuft im Fehlerfall zu lange | die Position wandert zu langsam |
@@ -577,7 +577,7 @@ Die beiden werden leicht verwechselt, bedeuten aber Gegensätzliches:
 | Wenn sie fehlt | gibt es nicht — es gilt die Vorgabe | die Position bleibt **unbekannt** |
 
 Aus einer Zahl beide zu machen ginge nicht: die Grenze soll über der echten
-Fahrzeit liegen, die Messung soll sie genau treffen.
+Fahrdauer liegen, die Messung soll sie genau treffen.
 
 ### Wie der Wert ermittelt wird
 
@@ -598,7 +598,7 @@ Gemessen wird dabei die **bestromte Zeit aus dem Buszyklus**, nicht die Uhr
 des Browsers — Umschaltpause, Befehlsweg und Netzlaufzeit fallen heraus. Der
 verbleibende Fehler ist Ihre Reaktionszeit, rund eine halbe Sekunde auf zwanzig,
 und er zeigt immer in dieselbe Richtung: gedrückt wird *nach* dem Stillstand.
-Das ist die sichere Seite, denn eine zu kurze Fahrzeit meldete die Endlage zu
+Das ist die sichere Seite, denn eine zu kurze Fahrdauer meldete die Endlage zu
 früh.
 
 Beide Richtungen teilen sich einen Wert, und eingetragen wird der größere:
@@ -609,7 +609,7 @@ referenziert eher zu spät als zu früh.
 > Geber am Rollladen und keine Strommessung an der Klemme. Steht der Motor an
 > seiner eigenen Endabschaltung, bleibt der Ausgang trotzdem bestromt — von
 > außen sieht das genauso aus wie eine laufende Fahrt. Jede Heuristik darüber
-> wäre geraten, und eine geratene Fahrzeit erzeugt Positionen, die echt
+> wäre geraten, und eine geratene Fahrdauer erzeugt Positionen, die echt
 > aussehen und falsch sind. Deshalb misst nicht die Software, sondern Ihr Auge;
 > der Ablauf ist nur dazu da, Ihren Tastendruck so eindeutig wie möglich zu
 > machen.
@@ -617,13 +617,13 @@ referenziert eher zu spät als zu früh.
 ### Nach dem Übernehmen ist die Position kurz unbekannt
 
 Das ist Absicht. Die Schätzung rechnet in Zeit, und eine Zeit aus der alten
-Rechnung zeigt mit der neuen Fahrzeit auf eine andere Stelle. Die
+Rechnung zeigt mit der neuen Fahrdauer auf eine andere Stelle. Die
 Kontrollfahrt stellt die Position wieder her: sie fährt zuerst noch einmal
 gegen die obere Endlage — der Behang steht dabei schon oben und bewegt sich
 nicht — und erst danach auf 50 %. Wer die Kontrollfahrt überspringt,
 referenziert bei der nächsten gewöhnlichen Fahrt in eine Endlage.
 
-Falls die **Laufzeitbegrenzung** zuschlägt, bevor Sie eine Endlage melden
+Falls die **Abschaltgrenze** zuschlägt, bevor Sie eine Endlage melden
 konnten, sagt der Ablauf das und nennt den geltenden Wert. Dann erst die
 Begrenzung erhöhen, dann erneut messen.
 
@@ -635,11 +635,11 @@ eine Zwischenposition lässt sich nicht anfahren, weil es keine Richtung
 dorthin gibt. Erreichbar sind dann nur die Endlagen.
 
 Das ist Absicht und kein Mangel. Ein gerechneter Vorgabewert — etwa
-Laufzeitbegrenzung geteilt durch 1,1 — wäre geraten, und eine geratene
-Fahrzeit erzeugt eine Position, die echt aussieht und falsch ist. Niemand
+Abschaltgrenze geteilt durch 1,1 — wäre geraten, und eine geratene
+Fahrdauer erzeugt eine Position, die echt aussieht und falsch ist. Niemand
 sähe ihr an, dass sie nie gemessen wurde. Deshalb: keine erfundenen Werte.
 
-### Warum die Laufzeitbegrenzung darüber liegen muss
+### Warum die Abschaltgrenze darüber liegen muss
 
 Die Schätzung führt keinen Punkt mit, sondern einen **Bereich**: die früheste
 und die späteste Lage, die mit allem vereinbar sind, was bisher bestromt wurde.
@@ -650,18 +650,18 @@ nicht weil jemand sie gemessen hätte, sondern weil kein anderer Stand mehr
 übrig ist. Das ist die **Selbstreferenzierung**, und weil Rollladen im Alltag
 regelmäßig ganz hochfahren, richtet sich das System praktisch täglich selbst.
 
-Eine Fahrzeit in dieselbe Richtung genügt dafür — mit oder ohne Pausen
+Eine Fahrdauer in dieselbe Richtung genügt dafür — mit oder ohne Pausen
 dazwischen. Ein stehender Behang bewegt sich nicht, also bleibt gültig, was er
 schon gefahren ist; zwei Drücke von je sechs Sekunden legen denselben Weg
 zurück wie einer von zwölf. Nur eine Fahrt in die **Gegenrichtung** macht den
 Bereich wieder breit. Das ist wesentlich für die Bedienung im
 Gedrückthalten: dort geht der Finger hoch, sobald sich nichts mehr bewegt —
-also nach ungefähr einer Fahrzeit und nie darüber hinaus.
+also nach ungefähr einer Fahrdauer und nie darüber hinaus.
 
 Eine Fahrt in die Endlage läuft zusätzlich mit **Zuschlag** (zehn Prozent),
 damit der Rohrmotor sich sicher an seiner eigenen Endabschaltung stoppt, auch
-wenn die eingetragene Fahrzeit etwas zu kurz geraten ist. Liegt die
-Laufzeitbegrenzung unter Fahrzeit plus Zuschlag, schneidet sie jede
+wenn die eingetragene Fahrdauer etwas zu kurz geraten ist. Liegt die
+Abschaltgrenze unter Fahrdauer plus Zuschlag, schneidet sie jede
 Referenzfahrt ab. Die Position würde dann nie wieder sicher und driftete von
 Fahrt zu Fahrt weiter — es sähe aus, als würde der Rollladen „ungenau".
 Deshalb weist der Stimmigkeitstrichter diese Kombination ab, bevor sie
@@ -673,7 +673,7 @@ entsteht.
   während des Stillstands von Hand gekurbelt wurde.
 - **Nach jeder Busstörung.** Während der Toleranz wurde bestromte Zeit
   gezählt, von der niemand weiß, ob die Klemmen sie ausgeführt haben.
-- **Wenn die Fahrzeit geändert wird.** Die alte Position stammt aus der alten
+- **Wenn die Fahrdauer geändert wird.** Die alte Position stammt aus der alten
   Rechnung.
 
 In allen drei Fällen stellt die nächste Fahrt in eine Endlage sie wieder her.
@@ -683,7 +683,7 @@ In allen drei Fällen stellt die nächste Fahrt in eine Endlage sie wieder her.
 ## Sicherung der Konfiguration
 
 Die SQLite-Datei enthält die gesamte Einpflegearbeit: jeden benannten Kanal,
-jede Raumzuordnung, jede Laufzeit. Sie ist der einzige Teil des Systems, der
+jede Raumzuordnung, jede Abschaltgrenze. Sie ist der einzige Teil des Systems, der
 sich nicht neu bauen lässt.
 
 - **Täglich automatisch** exportieren, versioniert (Datum im Dateinamen).

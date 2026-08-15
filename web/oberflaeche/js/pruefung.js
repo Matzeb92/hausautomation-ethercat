@@ -384,11 +384,11 @@ pruefen("Stop an einem fahrenden Antrieb wartet", () => {
 });
 
 /*
- * Ein Antrieb, den die Laufzeitbegrenzung abgeschaltet hat, steht: beide
+ * Ein Antrieb, den die Abschaltgrenze abgeschaltet hat, steht: beide
  * Ausgaenge aus. Ein erneutes „Ab" muss ihn wieder anfahren lassen — die
  * Sicherheitsschicht tut das auch —, und die Kachel muss darauf warten.
  */
-pruefen("Nach der Laufzeitbegrenzung wartet dieselbe Richtung wieder", () => {
+pruefen("Nach der Abschaltgrenze wartet dieselbe Richtung wieder", () => {
   const ziele = fahrziele("ab");
   gleich(vermerkNoetig(false, ziele.ab), true, "Ab-Ausgang muss wieder anziehen");
 });
@@ -484,20 +484,20 @@ pruefen("Die Füllung wächst von oben nach unten", () => {
   gleich(fuellhoehe(-20), 0, "unter den Anschlag");
 });
 
-pruefen("Ohne Fahrzeit lässt sich der Schieber nicht ziehen", () => {
-  const lage = ziehbarkeit({ fahrzeit_ms: null, position_prozent: null });
+pruefen("Ohne Fahrdauer lässt sich der Schieber nicht ziehen", () => {
+  const lage = ziehbarkeit({ fahrdauer_ms: null, position_prozent: null });
   gleich(lage.ziehbar, false, "ziehbar");
-  if (!lage.grund.includes("Fahrzeit")) throw new Error(`Grund war: ${lage.grund}`);
+  if (!lage.grund.includes("Fahrdauer")) throw new Error(`Grund war: ${lage.grund}`);
 });
 
 pruefen("Ohne Position lässt sich der Schieber nicht ziehen", () => {
-  const lage = ziehbarkeit({ fahrzeit_ms: 20000, position_prozent: null });
+  const lage = ziehbarkeit({ fahrdauer_ms: 20000, position_prozent: null });
   gleich(lage.ziehbar, false, "ziehbar");
   if (!lage.grund.includes("Endlagen")) throw new Error(`Grund war: ${lage.grund}`);
 });
 
-pruefen("Mit Fahrzeit und Position ist er ziehbar", () => {
-  const lage = ziehbarkeit({ fahrzeit_ms: 20000, position_prozent: 0 });
+pruefen("Mit Fahrdauer und Position ist er ziehbar", () => {
+  const lage = ziehbarkeit({ fahrdauer_ms: 20000, position_prozent: 0 });
   gleich(lage.ziehbar, true, "ziehbar");
   gleich(lage.grund, null, "Grund");
 });
@@ -585,7 +585,7 @@ pruefen("Ein gescheiterter Befehl hält die Kette nicht auf", async () => {
  * Totmannfrist ist länger.
  */
 /*
- * Derselbe Wettlauf an der Fahrzeitmessung — und dort mit sichtbarer Folge.
+ * Derselbe Wettlauf an der Fahrdauermessung — und dort mit sichtbarer Folge.
  *
  * Beim gemeldeten Stillstand gehen zwei Befehle hinaus: der Halt der ersten
  * Messfahrt und die Gegenfahrt der zweiten. Überholt der Halt die Gegenfahrt,

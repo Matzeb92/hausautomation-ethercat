@@ -149,7 +149,7 @@ impl Busschalter {
 /// dasselbe Ergebnis. Ein Mock, der die Uhr befragte, haette Tests, die auf
 /// einem langsamen Rechner anders ausgehen.
 ///
-/// Wie lange ein Takt dauert, sagt der Aufrufer beim Anlegen: `fahrzeit`
+/// Wie lange ein Takt dauert, sagt der Aufrufer beim Anlegen: `fahrdauer`
 /// geteilt durch `takt` ergibt die Zahl der Takte je voller Fahrt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fahrmodell {
@@ -159,12 +159,12 @@ pub struct Fahrmodell {
 }
 
 impl Fahrmodell {
-    /// `fahrzeit` ist die Dauer einer vollen Fahrt von Endlage zu Endlage,
+    /// `fahrdauer` ist die Dauer einer vollen Fahrt von Endlage zu Endlage,
     /// `takt` die Taktzeit des Zyklus, der diesen Mock bedient.
     pub fn neu(
         auf: Kanaladresse,
         ab: Kanaladresse,
-        fahrzeit: Duration,
+        fahrdauer: Duration,
         takt: Duration,
     ) -> Result<Self, QuellenFehler> {
         if auf == ab {
@@ -173,7 +173,7 @@ impl Fahrmodell {
         let takte = if takt.is_zero() {
             1
         } else {
-            (fahrzeit.as_nanos() / takt.as_nanos().max(1)).max(1)
+            (fahrdauer.as_nanos() / takt.as_nanos().max(1)).max(1)
         };
         Ok(Self {
             auf,
@@ -665,7 +665,7 @@ mod tests {
         );
     }
 
-    /// Simulierte Fahrzeiten: der Antrieb bewegt sich mit den Takten, nicht mit
+    /// Simulierte Fahrdaueren: der Antrieb bewegt sich mit den Takten, nicht mit
     /// der Uhr — und er kommt an der Endlage an und bleibt dort.
     #[test]
     fn ein_antrieb_faehrt_ueber_die_takte_bis_zur_endlage() {

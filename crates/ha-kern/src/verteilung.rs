@@ -87,7 +87,7 @@ pub struct Zustandsschnappschuss {
 
 /// Was ein Antrieb ueber seine Lage sagt.
 ///
-/// **Beides sind Schaetzungen aus Fahrzeit, keine Messungen.** Es gibt keinen
+/// **Beides sind Schaetzungen aus Fahrdauer, keine Messungen.** Es gibt keinen
 /// Geber am Rollladen; was hier steht, ist gerechnete bestromte Zeit. Wer es
 /// anzeigt, sagt das dazu — siehe `crate::fahrstrecke`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,7 +103,7 @@ pub struct Antriebsstand {
     /// Was dieser Antrieb je aufwaerts bestromt wurde, seit der Dienst laeuft.
     ///
     /// Anders als `position` **keine Schaetzung, sondern gezaehlte Zeit** —
-    /// und damit das, woraus die Kalibrierung eine Fahrzeit macht. Die
+    /// und damit das, woraus die Kalibrierung eine Fahrdauer macht. Die
     /// Oberflaeche nimmt die Differenz zwischen dem Beginn einer Messfahrt und
     /// dem Augenblick, in dem der Nutzer den Stillstand meldet.
     pub bestromt_auf: Duration,
@@ -309,7 +309,7 @@ impl Veroeffentlicher {
     /// zaehlen deshalb als eigener Grund zu veroeffentlichen.
     ///
     /// Das kostet waehrend einer Fahrt ungefaehr einen Zeigertausch je
-    /// Promilleschritt — bei zwanzig Sekunden Fahrzeit rund fuenfzig in der
+    /// Promilleschritt — bei zwanzig Sekunden Fahrdauer rund fuenfzig in der
     /// Sekunde, und genau so oft holt die Bedien-Welt ohnehin ab. In einem
     /// stillen Haus aendert sich keine Position, und es geschieht weiterhin
     /// gar nichts.

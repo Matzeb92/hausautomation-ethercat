@@ -24,7 +24,7 @@ const werte = new Map();
 /**
  * Position und Fahrziel je Antrieb, in der Reihenfolge der Fahrpaare.
  *
- * **Schaetzungen aus Fahrzeit, keine Messungen** — es gibt keinen Geber am
+ * **Schaetzungen aus Fahrdauer, keine Messungen** — es gibt keinen Geber am
  * Rollladen. `null` heisst unbekannt und ist nicht null Prozent.
  *
  * Anders als die Werte kommt das immer vollstaendig und nicht als

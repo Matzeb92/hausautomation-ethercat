@@ -231,7 +231,7 @@ unten** — wie das Behanglaufwerk am Fenster. Ein leerer Balken heißt offen.
 - kurzes Antippen: fährt bis zur Endlage durch — und referenziert dabei die
   Position
 - Gedrückthalten: fährt nur, solange der Finger liegt — referenziert ebenso,
-  sobald zusammen eine Fahrzeit in dieselbe Richtung zusammengekommen ist,
+  sobald zusammen eine Fahrdauer in dieselbe Richtung zusammengekommen ist,
   auch über mehrere Drücke hinweg
 
 **Das Aufhören ist dabei die Sicherheitsfunktion, nicht das Anfangen.** Ein
@@ -272,7 +272,7 @@ zweite Marke spränge der Griff unter dem Finger zurück.
 
 **Position unbekannt:** Strich statt Prozentzahl, Bedienelement schraffiert.
 Gilt nach jeder Busstörung und nach einem Neustart, bis der Rollladen einmal
-in einer Endlage war — und dauerhaft, solange für ihn keine Fahrzeit gemessen
+in einer Endlage war — und dauerhaft, solange für ihn keine Fahrdauer gemessen
 ist.
 
 Der Neustart hat eine Ausnahme: ein Antrieb, der in der Konfiguration als

@@ -29,11 +29,11 @@ const ROLLEN_JE_ART = {
   ],
 };
 
-/** Welche Arten eine Laufzeitbegrenzung brauchen. */
+/** Welche Arten eine Abschaltgrenze brauchen. */
 const FAHRBARE_ARTEN = new Set(["rollladen"]);
 
-/** Vorgabe der Laufzeitbegrenzung in Sekunden — dieselbe wie im Schema. */
-const LAUFZEIT_VORGABE = 120;
+/** Vorgabe der Abschaltgrenze in Sekunden — dieselbe wie im Schema. */
+const ABSCHALTGRENZE_VORGABE = 120;
 
 /** Kanaladresse auf die Teile ihrer Zeile — fuer das Neuzeichnen der Werte. */
 const kanalzeilen = new Map();
@@ -496,11 +496,11 @@ function geraeteZeichnen() {
     angabe.className = "leise";
     angabe.textContent = geraeteangabe(geraet);
 
-    // Die Fahrzeit lässt sich erst **nach** dem Anlegen kennen: man misst sie,
+    // Die Fahrdauer lässt sich erst **nach** dem Anlegen kennen: man misst sie,
     // indem man den Antrieb einmal von Endlage zu Endlage laufen lässt. Ein
     // Feld, das es nur im Anlegen-Formular gäbe, wäre deshalb keins — man
     // müsste das Gerät löschen und neu anlegen, um eine Messung nachzutragen.
-    const zusatz = geraet.fahrbar ? fahrzeitfeld(geraet) : null;
+    const zusatz = geraet.fahrbar ? fahrdauerfeld(geraet) : null;
     const handbetrieb = geraet.fahrbar ? handfeld(geraet) : null;
 
     const loeschen = document.createElement("button");
@@ -527,28 +527,28 @@ function geraeteZeichnen() {
 }
 
 /**
- * Das Eingabefeld für die gemessene Fahrzeit eines Antriebs.
+ * Das Eingabefeld für die gemessene Fahrdauer eines Antriebs.
  *
  * Leer heißt **nicht gemessen**, und das ist etwas anderes als null: ohne
- * Fahrzeit gibt es keine Position, nur die Endlagen sind anfahrbar, und die
+ * Fahrdauer gibt es keine Position, nur die Endlagen sind anfahrbar, und die
  * Kachel zeigt dauerhaft „unbekannt". Damit niemand rätselt, warum, steht der
  * Grund daneben statt in der Dokumentation.
  *
- * Das Feld lässt sich auch wieder **leeren**: eine falsch gemessene Fahrzeit
+ * Das Feld lässt sich auch wieder **leeren**: eine falsch gemessene Fahrdauer
  * ist schlimmer als gar keine, weil sie eine Position erzeugt, die echt
  * aussieht und falsch ist.
  */
-function fahrzeitfeld(geraet) {
+function fahrdauerfeld(geraet) {
   const kasten = document.createElement("label");
-  kasten.className = "fahrzeit";
-  kasten.title = "Gemessene Fahrzeit von Endlage zu Endlage, in Sekunden";
+  kasten.className = "fahrdauer";
+  kasten.title = "Gemessene Fahrdauer von Endlage zu Endlage, in Sekunden";
 
   // Eine nackte Zahl neben dem Namen sagt niemandem, was sie bedeutet — und
   // ein Platzhalter verschwindet genau dann, wenn ein Wert dasteht. Die
   // Beschriftung bleibt deshalb sichtbar.
   const titel = document.createElement("span");
   titel.className = "leise";
-  titel.textContent = "Fahrzeit";
+  titel.textContent = "Fahrdauer";
 
   const feld = document.createElement("input");
   feld.type = "number";
@@ -557,30 +557,30 @@ function fahrzeitfeld(geraet) {
   feld.inputMode = "numeric";
   feld.autocomplete = "off";
   feld.placeholder = "—";
-  feld.setAttribute("aria-label", `${geraet.name}: Fahrzeit in Sekunden`);
+  feld.setAttribute("aria-label", `${geraet.name}: Fahrdauer in Sekunden`);
 
   const einheit = document.createElement("span");
   einheit.className = "leise";
   einheit.textContent = "s";
-  const gemessen = Number.isFinite(geraet.fahrzeit_ms);
-  feld.value = gemessen ? String(Math.round(geraet.fahrzeit_ms / 1000)) : "";
+  const gemessen = Number.isFinite(geraet.fahrdauer_ms);
+  feld.value = gemessen ? String(Math.round(geraet.fahrdauer_ms / 1000)) : "";
 
   feld.addEventListener("change", async () => {
     const roh = feld.value.trim();
     // Leer heißt ausdrücklich „doch nicht gemessen" — `null`, nicht
     // „unverändert". Deshalb das doppelte Optional in der API.
-    const fahrzeit_ms = roh === "" ? null : Math.round(Number(roh) * 1000);
-    if (fahrzeit_ms !== null && (!Number.isFinite(fahrzeit_ms) || fahrzeit_ms <= 0)) {
-      melden(`${geraet.name}: die Fahrzeit muss größer als null sein.`, "fehler");
-      feld.value = gemessen ? String(Math.round(geraet.fahrzeit_ms / 1000)) : "";
+    const fahrdauer_ms = roh === "" ? null : Math.round(Number(roh) * 1000);
+    if (fahrdauer_ms !== null && (!Number.isFinite(fahrdauer_ms) || fahrdauer_ms <= 0)) {
+      melden(`${geraet.name}: die Fahrdauer muss größer als null sein.`, "fehler");
+      feld.value = gemessen ? String(Math.round(geraet.fahrdauer_ms / 1000)) : "";
       return;
     }
 
     const { ok } = await vorgang(geraet.name, () =>
-      api.geraetAendern(geraet.id, { fahrzeit_ms })
+      api.geraetAendern(geraet.id, { fahrdauer_ms })
     );
     if (!ok) {
-      feld.value = gemessen ? String(Math.round(geraet.fahrzeit_ms / 1000)) : "";
+      feld.value = gemessen ? String(Math.round(geraet.fahrdauer_ms / 1000)) : "";
     }
   });
 
@@ -589,10 +589,10 @@ function fahrzeitfeld(geraet) {
   if (!gemessen) {
     // Kurz, damit die Zeile nicht umbricht; das Ganze steht im `title`.
     const hinweis = document.createElement("span");
-    hinweis.className = "fahrzeit-fehlt";
+    hinweis.className = "fahrdauer-fehlt";
     hinweis.textContent = "Position unbekannt";
     hinweis.title =
-      "Ohne gemessene Fahrzeit gibt es keine Position. Der Antrieb fährt " +
+      "Ohne gemessene Fahrdauer gibt es keine Position. Der Antrieb fährt " +
       "normal, aber nur die Endlagen sind anfahrbar.";
     kasten.append(hinweis);
   }
@@ -664,8 +664,8 @@ function geraeteangabe(geraet) {
     : Object.values(rollen).join(", ");
 
   const teile = [geraet.art, punkte];
-  if (geraet.fahrbar && Number.isFinite(geraet.laufzeit_ms)) {
-    teile.push(`Laufzeit ${Math.round(geraet.laufzeit_ms / 1000)} s`);
+  if (geraet.fahrbar && Number.isFinite(geraet.abschaltgrenze_ms)) {
+    teile.push(`Abschaltgrenze ${Math.round(geraet.abschaltgrenze_ms / 1000)} s`);
   }
   if (!geraet.verfuegbar) teile.push("nicht am Bus");
   return teile.filter(Boolean).join(" · ");
@@ -783,7 +783,7 @@ function datenpunktwahlFuellen() {
     behaelter.append(label);
   }
 
-  laufzeitfeldZeigen(art);
+  abschaltgrenzefeldZeigen(art);
   doppelwahlAufloesen();
 }
 
@@ -808,11 +808,11 @@ function doppelwahlAufloesen() {
   }
 }
 
-/** Die Laufzeitbegrenzung gibt es nur, wo etwas faehrt. */
-function laufzeitfeldZeigen(art) {
+/** Die Abschaltgrenze gibt es nur, wo etwas faehrt. */
+function abschaltgrenzefeldZeigen(art) {
   const fahrbar = FAHRBARE_ARTEN.has(art);
-  document.getElementById("geraet-laufzeit-feld").hidden = !fahrbar;
-  document.getElementById("geraet-fahrzeit-feld").hidden = !fahrbar;
+  document.getElementById("geraet-abschaltgrenze-feld").hidden = !fahrbar;
+  document.getElementById("geraet-fahrdauer-feld").hidden = !fahrbar;
 }
 
 // ----- Verknuepfungen --------------------------------------------------------
@@ -1242,26 +1242,26 @@ export function aufsetzen(beiAenderung) {
     if (!ok) return;
     geraetformular.elements.name.value = "";
 
-    // Die Laufzeit kennt der Anlege-Endpunkt nicht; sie kommt ueber denselben
+    // Die Abschaltgrenze kennt der Anlege-Endpunkt nicht; sie kommt ueber denselben
     // PATCH, mit dem sie sich spaeter aendern laesst. Zwei Schritte heissen:
     // der zweite kann fehlschlagen, waehrend der erste steht. Dann bleibt ein
     // Geraet mit der Vorgabe zurueck — und das wird gesagt, nicht verschluckt.
     if (!FAHRBARE_ARTEN.has(art) || !angelegt?.id) return;
 
-    const sekunden = Number(geraetformular.elements.laufzeit.value);
-    const fahrsekunden = Number(geraetformular.elements.fahrzeit.value);
+    const sekunden = Number(geraetformular.elements.abschaltgrenze.value);
+    const fahrsekunden = Number(geraetformular.elements.fahrdauer.value);
     const aenderung = {};
-    if (Number.isFinite(sekunden) && sekunden > 0 && sekunden !== LAUFZEIT_VORGABE) {
-      aenderung.laufzeit_ms = Math.round(sekunden * 1000);
+    if (Number.isFinite(sekunden) && sekunden > 0 && sekunden !== ABSCHALTGRENZE_VORGABE) {
+      aenderung.abschaltgrenze_ms = Math.round(sekunden * 1000);
     }
-    // Die Fahrzeit kennt man beim Anlegen meist noch gar nicht — gemessen wird
+    // Die Fahrdauer kennt man beim Anlegen meist noch gar nicht — gemessen wird
     // sie, indem man den Antrieb einmal laufen lässt. Leer zu lassen ist
     // deshalb der Normalfall und kein Versäumnis; nachtragen lässt sie sich in
     // der Geräteliste.
     if (Number.isFinite(fahrsekunden) && fahrsekunden > 0) {
-      aenderung.fahrzeit_ms = Math.round(fahrsekunden * 1000);
+      aenderung.fahrdauer_ms = Math.round(fahrsekunden * 1000);
     }
-    geraetformular.elements.fahrzeit.value = "";
+    geraetformular.elements.fahrdauer.value = "";
     if (Object.keys(aenderung).length === 0) return;
 
     try {
@@ -1269,7 +1269,7 @@ export function aufsetzen(beiAenderung) {
       await listenLaden();
     } catch (fehler) {
       melden(
-        `${name} ist angelegt, aber Laufzeit und Fahrzeit blieben unverändert: ` +
+        `${name} ist angelegt, aber Abschaltgrenze und Fahrdauer blieben unverändert: ` +
           `${fehler.message}`,
         "fehler"
       );

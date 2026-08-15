@@ -109,7 +109,7 @@ pub struct Zyklus {
     ///
     /// Wohnt hier und nicht in der Bedien-Welt, aus denselben zwei Gruenden
     /// wie die Verknuepfungen: der Abholtakt dort ist 20 ms, dieser Takt ist
-    /// 5 ms, und die Laufzeitbegrenzung beendet Fahrten, ohne dass es jemand
+    /// 5 ms, und die Abschaltgrenze beendet Fahrten, ohne dass es jemand
     /// erfaehrt. Wer nur jeden vierten Takt sieht, zaehlt falsch.
     fahrstrecken: Fahrstrecken,
     /// Wie die Antriebe heissen, in der Reihenfolge der Fahrpaare.
@@ -258,7 +258,7 @@ impl Zyklus {
     /// Wie [`Zyklus::schritt`], mit der Gegenwart als Argument.
     ///
     /// Die Sicherheitsschicht braucht sie fuer Umschaltpause und
-    /// Laufzeitbegrenzung, und sie soll sich nicht selbst bedienen: sonst
+    /// Abschaltgrenze, und sie soll sich nicht selbst bedienen: sonst
     /// liesse sich keine der beiden pruefen, ohne sie abzuwarten. Gemessen wird
     /// deshalb **einmal** je Takt, hier, und derselbe Augenblick geht an
     /// alles, was ihn braucht. Zwei Messungen innerhalb eines Takts waeren
@@ -280,7 +280,7 @@ impl Zyklus {
                 .fahrpaare_gewechselt(neuer.fahrpaare.clone(), jetzt);
             // Die Positionen ueberleben eine Umkonfiguration, soweit sie
             // koennen: wer einen Raum umbenennt, soll nicht die Position jedes
-            // Rollladens verlieren. Eine geaenderte Fahrzeit verwirft sie
+            // Rollladens verlieren. Eine geaenderte Fahrdauer verwirft sie
             // trotzdem — sie waere aus der alten Rechnung.
             self.fahrstrecken.gewechselt(&neuer.fahrpaare);
             // Die Namen reisen mit den Staenden zur Bedien-Welt und gelten
@@ -373,7 +373,7 @@ impl Zyklus {
                 // Die eine Auskunft, die ein Wandtaster auf einem Antrieb
                 // braucht: faehrt der Antrieb gerade? Nur die
                 // Sicherheitsschicht weiss es — waehrend der Umschaltpause
-                // fliesst kein Strom, und die Laufzeitbegrenzung beendet eine
+                // fliesst kein Strom, und die Abschaltgrenze beendet eine
                 // Fahrt, ohne dass es sonst jemand erfaehrt. Gefragt wird nach
                 // dem Antrieb und nicht nach dem Taster: ein Druck an der Wand
                 // stoppt auch eine Fahrt, die am Panel begonnen hat.
@@ -435,7 +435,7 @@ impl Zyklus {
     ///
     /// Gezaehlt werden muss die **bestromte** Zeit, nicht die befohlene, und
     /// wer gerade wirklich Strom fuehrt, weiss allein die Sicherheitsschicht:
-    /// sie haelt Umschaltpause, Laufzeitbegrenzung und Totmannfrist. Gefragt
+    /// sie haelt Umschaltpause, Abschaltgrenze und Totmannfrist. Gefragt
     /// wird sie nach genau dem, was sie in diesem Takt ohnehin ins
     /// Prozessabbild geschrieben hat — sie bekommt dadurch keine Fachlogik und
     /// die Schaetzung keine Sicherheitsregel.
@@ -444,7 +444,7 @@ impl Zyklus {
     ///
     /// Aus demselben Grund wie bei den Verknuepfungen: es gibt genau eine
     /// Einmuendung in die Sicherheitsschicht. Der Haltbefehl wirkt damit erst
-    /// im naechsten Takt, also 5 ms spaeter — bei zwanzig Sekunden Fahrzeit
+    /// im naechsten Takt, also 5 ms spaeter — bei zwanzig Sekunden Fahrdauer
     /// ein Vierzigstel Promille. Das ist billiger als eine zweite Tuer nach
     /// unten.
     fn positionen_fortschreiben(&mut self, jetzt: Instant) {
@@ -513,7 +513,7 @@ impl Zyklus {
                 let _ = self.eigene_befehle.senden(Befehl::Fahren {
                     datenpunkt: datenpunkt.clone(),
                     fahrt,
-                    // Begrenzt wird die Fahrt von der Laufzeitbegrenzung; der
+                    // Begrenzt wird die Fahrt von der Abschaltgrenze; der
                     // Stopp am Ziel kommt aus der Schaetzung. Eine Totmannfrist
                     // waere hier falsch — niemand haelt einen Finger auf einen
                     // Zielbefehl.
@@ -755,7 +755,7 @@ impl Zyklus {
     }
 
     /// Die geschaetzte Position eines Antriebs — **eine Schaetzung aus
-    /// Fahrzeit, keine Messung.**
+    /// Fahrdauer, keine Messung.**
     ///
     /// Wie [`Zyklus::abbild`] nur fuer den Besitzer des Zyklus; die Bedien-Welt
     /// bekommt sie ueber den `Zustandsverteiler`, damit sie den Takt nicht
@@ -765,7 +765,7 @@ impl Zyklus {
     }
 
     /// Was ein Antrieb je in eine Richtung bestromt wurde — die Zahl, aus der
-    /// die Kalibrierung eine Fahrzeit macht.
+    /// die Kalibrierung eine Fahrdauer macht.
     ///
     /// **Keine Schaetzung, sondern gezaehlte Zeit**, und sie steigt nur. Die
     /// Bedien-Welt bekommt sie wie die Position ueber den `Zustandsverteiler`.

@@ -267,7 +267,7 @@ export const NACHSCHUBTAKT = 200;
  * Backend sieht einen Finger, der nie losgelassen wird.
  *
  * Eine Minute ist reichlich — ein Rollladen faehrt zwanzig Sekunden. Wer so
- * lange haelt, haelt nicht mehr; er ist weg. Die Laufzeitbegrenzung im Backend
+ * lange haelt, haelt nicht mehr; er ist weg. Die Abschaltgrenze im Backend
  * faenge es ohnehin, das hier ist die frueher greifende Bremse.
  */
 export const HALTE_HOECHSTDAUER = 60_000;
@@ -376,11 +376,11 @@ export const FEINSCHRITT = 5;
  * @returns {{ziehbar: boolean, grund: string|null}}
  */
 export function ziehbarkeit(geraet) {
-  if (!Number.isFinite(geraet?.fahrzeit_ms)) {
+  if (!Number.isFinite(geraet?.fahrdauer_ms)) {
     return {
       ziehbar: false,
       grund:
-        "Für diesen Antrieb ist keine Fahrzeit eingetragen — ohne sie gibt es " +
+        "Für diesen Antrieb ist keine Fahrdauer eingetragen — ohne sie gibt es " +
         "keine Position. Nachtragen lässt sie sich in der Konfiguration.",
     };
   }

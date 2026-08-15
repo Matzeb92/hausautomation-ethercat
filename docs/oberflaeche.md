@@ -22,7 +22,7 @@ Die Rollladenkachel zeigt **drei Tasten — Auf, Stop, Ab** — und darunter
 Position und Zustand („45 % · fährt ab"). Antippen der Kachel öffnet die
 **Detailansicht**: große Prozentanzeige, senkrechter Schieber mit zwei Marken,
 Feintasten in Fünf-Prozent-Schritten, noch einmal Auf/Stop/Ab. Oben rechts ein
-**Zahnrad**, das durch die Fahrzeitmessung führt.
+**Zahnrad**, das durch die Fahrdauermessung führt.
 
 Das Zahnrad sitzt hier und nicht in der Konfigurationsansicht, weil man beim
 Messen den Rollladen sehen muss: gemessen wird, was der Bediener am Fenster
@@ -39,9 +39,9 @@ und referenziert dabei die Position, Gedrückthalten fährt nur, solange der
 Finger liegt. Wie das Aufhören abgesichert ist, steht in `docs/gestaltung.md`
 und in `js/halten.js`.
 
-Ein Antrieb **ohne eingetragene Fahrzeit** ist als solcher markiert: seine
+Ein Antrieb **ohne eingetragene Fahrdauer** ist als solcher markiert: seine
 Position bleibt dauerhaft unbekannt, und das ist etwas anderes als „gerade
-unbekannt". Der Grund steht an der Kachel, eintragen lässt sich die Fahrzeit
+unbekannt". Der Grund steht an der Kachel, eintragen lässt sich die Fahrdauer
 in der Konfigurationsansicht.
 
 ## 2. Konfiguration
@@ -52,7 +52,7 @@ Der Ort, an dem der Nutzer seine Installation einpflegt:
 2. **Kanäle benennen** und einem Gerätetyp zuordnen
 3. **Raum zuordnen**
 4. **Verknüpfungen anlegen**: welcher Eingang schaltet welchen Ausgang
-5. **Parameter setzen**: Laufzeiten, Grenzwerte, Windautomatik ja/nein
+5. **Parameter setzen**: Abschaltgrenzen, Grenzwerte, Windautomatik ja/nein
 6. **Gruppen und Szenen** anlegen
 7. **Layout des Touch-Panels** festlegen (Reihenfolge, Zusammenstellung)
 8. **Konfiguration exportieren/importieren** (Backup als Datei)

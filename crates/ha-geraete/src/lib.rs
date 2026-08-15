@@ -27,7 +27,7 @@ use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 ///
 /// Bewusst **nicht** `non_exhaustive`: eine neue Art soll alle Stellen brechen,
 /// die heute nur die vorhandenen kennen — allen voran die Sicherheitsschicht,
-/// die dann ueber Verriegelung, Umschaltpause und Laufzeitbegrenzung
+/// die dann ueber Verriegelung, Umschaltpause und Abschaltgrenze
 /// entscheiden muss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Geraeteart {
@@ -40,7 +40,7 @@ pub enum Geraeteart {
     ///
     /// Er wird **gefahren, nicht geschaltet**: seine beiden Ausgaenge sind
     /// keine zwei Lampen, sondern zwei Richtungen desselben Motors. Was daraus
-    /// folgt — Verriegelung, Umschaltpause, Laufzeitbegrenzung —, erzwingt die
+    /// folgt — Verriegelung, Umschaltpause, Abschaltgrenze —, erzwingt die
     /// Sicherheitsschicht ueber das
     /// [`Fahrpaar`](ha_kern::fahrpaar::Fahrpaar), das aus diesem Geraet
     /// entsteht. Hier steht davon nichts: die Fachlogik erzeugt Befehle, sie
@@ -201,7 +201,7 @@ impl Geraet {
     /// Erzeugt **nur** den Befehl, wie [`Geraet::schaltbefehl`]. Ob er
     /// ausgefuehrt wird und wann, entscheidet die Sicherheitsschicht: sie
     /// verriegelt die Richtungen gegeneinander, haelt die Umschaltpause ein und
-    /// begrenzt die Laufzeit. Hier steht keine dieser Regeln, und sie liesse
+    /// begrenzt die Abschaltgrenze. Hier steht keine dieser Regeln, und sie liesse
     /// sich hier auch nicht umgehen — dieses Crate besitzt kein `Schreibrecht`.
     ///
     /// Als Kennung des Paares geht der **Auf**-Datenpunkt hinunter. Die Wahl

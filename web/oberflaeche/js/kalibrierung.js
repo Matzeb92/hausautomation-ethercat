@@ -1,5 +1,5 @@
 /**
- * Die gefuehrte Fahrzeitmessung.
+ * Die gefuehrte Fahrdauermessung.
  *
  * # Warum der Nutzer der Sensor ist
  *
@@ -7,7 +7,7 @@
  * Endschalter" kann diese Software nicht unterscheiden. Es gibt keinen Geber
  * am Rollladen und keine Strommessung an der Klemme; der Ausgang ist
  * bestromt, ob sich etwas dreht oder nicht. **Jede Heuristik darueber waere
- * geraten**, und eine geratene Fahrzeit erzeugt Positionen, die echt aussehen
+ * geraten**, und eine geratene Fahrdauer erzeugt Positionen, die echt aussehen
  * und falsch sind — genau das, wogegen `docs/betrieb.md` sich schon beim
  * Vorgabewert entschieden hat.
  *
@@ -24,7 +24,7 @@
  *   mit; sie steigen nur, und gemessen wird die Differenz.
  * - **Der Fehler zeigt immer in dieselbe Richtung.** Der Bediener drueckt
  *   *nach* dem Stillstand, nie davor — die Messung faellt also eher zu lang
- *   aus. Das ist die sichere Seite: eine zu kurze Fahrzeit meldete die Endlage
+ *   aus. Das ist die sichere Seite: eine zu kurze Fahrdauer meldete die Endlage
  *   zu frueh.
  *
  * # Warum zweimal gefahren wird
@@ -44,7 +44,7 @@ import { antriebsstand, beobachten, verbunden } from "./verbindung.js";
  * So lange darf der Zaehler stillstehen, bevor der Ablauf die Fahrt fuer
  * beendet haelt.
  *
- * Der Fall, den das faengt: die Laufzeitbegrenzung hat abgeschaltet, bevor
+ * Der Fall, den das faengt: die Abschaltgrenze hat abgeschaltet, bevor
  * der Bediener eine Endlage melden konnte. Ohne diese Erkennung stuende er
  * vor einer Anlage, die nicht mehr faehrt, und wuesste nicht warum.
  *
@@ -86,7 +86,7 @@ const ablauf = {
 /**
  * Oeffnet den Ablauf fuer einen Antrieb.
  *
- * `fertig` wird gerufen, wenn eine neue Fahrzeit gespeichert wurde — die
+ * `fertig` wird gerufen, wenn eine neue Fahrdauer gespeichert wurde — die
  * Bedienseite holt sich die Geraete dann neu, sonst zeigte sie die alte Zahl
  * und liesse den Schieber weiter gesperrt.
  */
@@ -297,21 +297,21 @@ function positionBekannt() {
  * angehalten hat.
  *
  * Zwei Ursachen, und beide gehoeren dem Bediener gesagt statt in eine Zahl
- * eingerechnet: die Laufzeitbegrenzung war kuerzer als die Fahrzeit, oder es
+ * eingerechnet: die Abschaltgrenze war kuerzer als die Fahrdauer, oder es
  * floss ueberhaupt nie Strom.
  */
 function abgebrochen(fahrt) {
   aufraeumen(false);
   ablauf.schritt = "vorbereitung";
   const geraet = ablauf.geraet;
-  const grenze = Number.isFinite(geraet?.laufzeit_ms)
-    ? ` Die Laufzeitbegrenzung steht auf ${sekunden(geraet.laufzeit_ms)} s.`
+  const grenze = Number.isFinite(geraet?.abschaltgrenze_ms)
+    ? ` Die Abschaltgrenze steht auf ${sekunden(geraet.abschaltgrenze_ms)} s.`
     : "";
   warnen(
     fahrt.angelaufen
       ? "Der Antrieb hat von selbst abgeschaltet, bevor Sie eine Endlage " +
-          `gemeldet haben — vermutlich die Laufzeitbegrenzung.${grenze} ` +
-          "Erhöhen Sie sie in der Konfiguration über die erwartete Fahrzeit " +
+          `gemeldet haben — vermutlich die Abschaltgrenze.${grenze} ` +
+          "Erhöhen Sie sie in der Konfiguration über die erwartete Fahrdauer " +
           "und messen Sie erneut."
       : "Es ist kein Strom geflossen. Prüfen Sie in der Konfiguration, ob " +
           "beide Fahrtrichtungen zugeordnet sind, und ob der Bus läuft."
@@ -350,13 +350,13 @@ function eingetragen() {
 
 async function uebernehmen() {
   const geraet = ablauf.geraet;
-  const fahrzeit = eingetragen();
-  if (!geraet || fahrzeit <= 0) return;
+  const fahrdauer = eingetragen();
+  if (!geraet || fahrdauer <= 0) return;
 
   try {
-    await api.geraetAendern(geraet.id, { fahrzeit_ms: fahrzeit });
+    await api.geraetAendern(geraet.id, { fahrdauer_ms: fahrdauer });
   } catch (fehler) {
-    // Der haeufige Fall: die Laufzeitbegrenzung liegt unter Fahrzeit samt
+    // Der haeufige Fall: die Abschaltgrenze liegt unter Fahrdauer samt
     // Zuschlag, und der Stimmigkeitstrichter weist ab. Seine Meldung sagt das
     // genauer, als es hier stuende — deshalb steht sie unveraendert da.
     warnen(fehler.message);
@@ -364,7 +364,7 @@ async function uebernehmen() {
   }
 
   ablauf.schritt = "gespeichert";
-  melden(`${geraet.name}: Fahrzeit ${sekunden(fahrzeit)} s übernommen.`);
+  melden(`${geraet.name}: Fahrdauer ${sekunden(fahrdauer)} s übernommen.`);
   if (ablauf.fertig) ablauf.fertig();
   zeichnen();
 }
@@ -374,7 +374,7 @@ async function uebernehmen() {
  *
  * # Warum vorher noch einmal gefahren werden muss
  *
- * Eine neue Fahrzeit **verwirft die Position**, und das zu Recht: die
+ * Eine neue Fahrdauer **verwirft die Position**, und das zu Recht: die
  * Schaetzung lebt in Zeit, und eine Zeit aus der alten Rechnung zeigte nach
  * dem Nachmessen auf eine andere Stelle. Nach dem Uebernehmen ist die Lage
  * also unbekannt, so genau die Messung auch war — auf eine Position fahren
@@ -383,7 +383,7 @@ async function uebernehmen() {
  * Deshalb faehrt der Ablauf erst noch einmal aufwaerts. Der Behang steht
  * dabei schon oben und bewegt sich nicht; der Rohrmotor haengt an seiner
  * eigenen Endabschaltung, und bestromt wird nur, bis die Anlage eine
- * Fahrzeit lang in dieselbe Richtung gezaehlt hat. Das ist genau, was ein
+ * Fahrdauer lang in dieselbe Richtung gezaehlt hat. Das ist genau, was ein
  * gewoehnliches Antippen auch tut.
  */
 function kontrollfahrtVorbereiten() {
@@ -449,13 +449,13 @@ function seite() {
         tasten: [{ text: "Steht oben", haupt: true, tun: stillstandGemeldet }],
       };
     case "ergebnis": {
-      const fahrzeit = eingetragen();
+      const fahrdauer = eingetragen();
       return {
         titel: "Gemessen",
         text:
           `Abwärts ${sekunden(ablauf.gemessen.ab || 0)} s, ` +
           `aufwärts ${sekunden(ablauf.gemessen.auf || 0)} s. ` +
-          `Eingetragen wird ${sekunden(fahrzeit)} s — der größere der beiden ` +
+          `Eingetragen wird ${sekunden(fahrdauer)} s — der größere der beiden ` +
           "Werte, weil der Behang bergauf langsamer läuft.",
         tasten: [
           { text: "Übernehmen", haupt: true, tun: uebernehmen },
@@ -469,9 +469,9 @@ function seite() {
         titel: "Position herstellen",
         text:
           "Der Rollladen steht schon oben und bewegt sich nicht. Die Anlage " +
-          "fährt trotzdem noch einmal dagegen: mit der neuen Fahrzeit rechnet " +
+          "fährt trotzdem noch einmal dagegen: mit der neuen Fahrdauer rechnet " +
           "sie neu und muss die Endlage einmal selbst erreicht haben, bevor " +
-          "sie eine Position nennen darf. Das dauert etwa eine Fahrzeit.",
+          "sie eine Position nennen darf. Das dauert etwa eine Fahrdauer.",
         tasten: [{ text: "Abbrechen", tun: () => ablauf.dialog.close() }],
       };
     case "kontrolle":
@@ -479,7 +479,7 @@ function seite() {
         titel: "Kontrollfahrt",
         text:
           "Der Rollladen fährt auf 50 %. Steht er danach ungefähr auf halber " +
-          "Höhe, stimmt die gemessene Fahrzeit. Steht er deutlich daneben, " +
+          "Höhe, stimmt die gemessene Fahrdauer. Steht er deutlich daneben, " +
           "messen Sie noch einmal — und achten Sie darauf, erst zu drücken, " +
           "wenn sich wirklich nichts mehr bewegt.",
         tasten: [{ text: "Fertig", haupt: true, tun: () => ablauf.dialog.close() }],
@@ -489,7 +489,7 @@ function seite() {
         titel: "Übernommen",
         text:
           `${sekunden(eingetragen())} s sind eingetragen. Die Position gilt ` +
-          "vorerst als unbekannt — mit einer neuen Fahrzeit wäre jede aus der " +
+          "vorerst als unbekannt — mit einer neuen Fahrdauer wäre jede aus der " +
           "alten Rechnung falsch. Die Kontrollfahrt stellt sie wieder her und " +
           "prüft dabei die Zahl.",
         tasten: [
@@ -499,7 +499,7 @@ function seite() {
       };
     default:
       return {
-        titel: `Fahrzeit messen — ${name}`,
+        titel: `Fahrdauer messen — ${name}`,
         text:
           "Der Antrieb fährt zweimal ganz durch, einmal ab und einmal auf. " +
           "Sie melden jeweils, wenn er steht; die Anlage misst dabei selbst, " +

@@ -112,18 +112,23 @@ pub struct GeraetSicherung {
     /// `#[serde(default)]`, damit eine Sicherung aus einem Stand ohne diese
     /// Spalte lesbar bleibt: sie bekommt dann die Vorgabe des Schemas. Was der
     /// Wert begrenzt, steht an der Spalte in `schema.rs`.
-    #[serde(default = "laufzeit_vorgabe")]
-    pub laufzeit_ms: i64,
-    /// Gemessene Fahrzeit in Millisekunden, oder `None`.
+    ///
+    /// Der `alias` ist der alte Name aus der Zeit vor MIGRATION_7. Eine
+    /// Sicherung, die damals geschrieben wurde, bleibt damit einspielbar —
+    /// sonst faenden diese und die naechste Angabe ihren Wert nicht und der
+    /// Antrieb bekaeme kommentarlos die Vorgabe statt seiner Einstellung.
+    #[serde(default = "abschaltgrenze_vorgabe", alias = "laufzeit_ms")]
+    pub abschaltgrenze_ms: i64,
+    /// Gemessene Fahrdauer in Millisekunden, oder `None`.
     ///
     /// Hier genuegt das schlichte `#[serde(default)]`: das Fehlen der Angabe
     /// und der Wert `null` bedeuten dasselbe — nicht gemessen. Es gibt keine
     /// Vorgabe, die eingesetzt werden koennte, und das ist der Punkt.
-    #[serde(default)]
-    pub fahrzeit_ms: Option<i64>,
+    #[serde(default, alias = "fahrzeit_ms")]
+    pub fahrdauer_ms: Option<i64>,
     /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
     ///
-    /// Wie bei `laufzeit_ms` mit ausdruecklicher Vorgabe statt mit
+    /// Wie bei `abschaltgrenze_ms` mit ausdruecklicher Vorgabe statt mit
     /// `Default::default()`: `bool` faellt sonst auf `false` zurueck, und das
     /// waere ausgerechnet die unsichere Seite — eine alte Sicherung liesse
     /// jeden Antrieb seine Position laden, ohne dass jemand das zugesagt hat.
@@ -135,7 +140,7 @@ pub struct GeraetSicherung {
 
 /// Dieselbe Vorgabe wie im Schema — eine Sicherung ohne Angabe fuehrt zu
 /// derselben Anlage wie eine Datenbank, die die Spalte gerade erst bekommen hat.
-fn laufzeit_vorgabe() -> i64 {
+fn abschaltgrenze_vorgabe() -> i64 {
     120_000
 }
 

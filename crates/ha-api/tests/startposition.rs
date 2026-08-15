@@ -31,7 +31,7 @@ fn bestueckung() -> Vec<Kanalfund> {
 }
 
 /// Eine eingerichtete Anlage mit einem Rollladen, der nicht von Hand
-/// verstellbar ist und dessen Fahrzeit gemessen wurde. Gibt die Gerätenummer
+/// verstellbar ist und dessen Fahrdauer gemessen wurde. Gibt die Gerätenummer
 /// zurück — der Ausgangspunkt, von dem aus jeder Test genau eine Bedingung
 /// wegnimmt.
 fn anlage() -> (Konfiguration, i64) {
@@ -66,7 +66,7 @@ fn anlage() -> (Konfiguration, i64) {
 
     konfiguration
         .geraet_aendern(id, None, None, None, None, Some(Some(20_000)), Some(false))
-        .expect("Fahrzeit eintragen, nicht von Hand verstellbar");
+        .expect("Fahrdauer eintragen, nicht von Hand verstellbar");
 
     (konfiguration, id)
 }
@@ -120,17 +120,17 @@ fn ein_von_hand_verstellbarer_antrieb_laedt_nichts() {
     assert!(gelesen(&konfiguration).is_empty());
 }
 
-/// **Bedingung 4.** Ohne gemessene Fahrzeit gibt es überhaupt keine Position,
+/// **Bedingung 4.** Ohne gemessene Fahrdauer gibt es überhaupt keine Position,
 /// in die sich eine Promillezahl übersetzen ließe.
 #[test]
-fn ohne_fahrzeit_gibt_es_nichts_zu_laden() {
+fn ohne_fahrdauer_gibt_es_nichts_zu_laden() {
     let (mut konfiguration, id) = anlage();
     konfiguration
         .antriebsposition_sichern(id, Some(500), false)
         .expect("sichern");
     konfiguration
         .geraet_aendern(id, None, None, None, None, Some(None), None)
-        .expect("Fahrzeit austragen");
+        .expect("Fahrdauer austragen");
 
     assert!(gelesen(&konfiguration).is_empty());
 }

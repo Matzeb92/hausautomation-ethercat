@@ -28,9 +28,9 @@ use gemeinsam::{
     aufbauen_mit_wandtastern, Anlage, ANTRIEB_AB, ANTRIEB_AUF, EINGANG, TAKT, ZWEITER_EINGANG,
 };
 
-/// Die Werte einer echten Anlage — Fahrzeit gemessen, Abschaltgrenze darueber.
-const FAHRZEIT: Duration = Duration::from_millis(12_510);
-const LAUFZEIT: Duration = Duration::from_millis(15_000);
+/// Die Werte einer echten Anlage — Fahrdauer gemessen, Abschaltgrenze darueber.
+const FAHRDAUER: Duration = Duration::from_millis(12_510);
+const ABSCHALTGRENZE: Duration = Duration::from_millis(15_000);
 
 /// Die geschaetzte Position, so wie die Bedien-Welt sie sieht. `None` heisst
 /// unbekannt — und genau das steht in der Oberflaeche, wenn der Schieber
@@ -80,7 +80,7 @@ fn ausgaenge(anlage: &Anlage) -> (bool, bool) {
 /// Flanke als Tipper gedeutet und der durchfahrende Befehl nachgeschickt wurde.
 #[test]
 fn ein_tipper_an_der_wand_faehrt_bis_zur_endlage() {
-    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRDAUER);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     taste(&anlage, ZWEITER_EINGANG, true);
@@ -106,7 +106,7 @@ fn ein_tipper_an_der_wand_faehrt_bis_zur_endlage() {
     );
 
     // Und er kommt auch dort an.
-    takte(&mut anlage, jetzt, in_takten(FAHRZEIT));
+    takte(&mut anlage, jetzt, in_takten(FAHRDAUER));
     assert_eq!(beobachter.position_promille(), 1000);
     assert_eq!(beobachter.verstoesse(), 0);
 }
@@ -117,7 +117,7 @@ fn ein_tipper_an_der_wand_faehrt_bis_zur_endlage() {
 /// Fahrt am Leben, sein Ausbleiben beendet sie.
 #[test]
 fn gedrueckthalten_faehrt_nur_solange_gehalten_wird() {
-    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRDAUER);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     taste(&anlage, ZWEITER_EINGANG, true);
@@ -149,7 +149,7 @@ fn gedrueckthalten_faehrt_nur_solange_gehalten_wird() {
 /// des Tasters, der gedrueckt wurde.
 #[test]
 fn die_andere_taste_stoppt_die_fahrt() {
-    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRDAUER);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     // Antippen: faehrt ab, bis zur Endlage.
@@ -194,7 +194,7 @@ fn die_andere_taste_stoppt_die_fahrt() {
 /// Strom fuehrten.
 #[test]
 fn zwei_tasten_zugleich_bestromen_nie_beide_richtungen() {
-    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRDAUER);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     for _ in 0..5 {
@@ -219,7 +219,7 @@ fn zwei_tasten_zugleich_bestromen_nie_beide_richtungen() {
 
 /// **Ein Tipper an der Wand muss die Position herstellen.**
 ///
-/// Gefahren wird mit den Werten einer echten Anlage: Fahrzeit 12,510 s,
+/// Gefahren wird mit den Werten einer echten Anlage: Fahrdauer 12,510 s,
 /// Abschaltgrenze 15,000 s. Gerechnet heisst das
 ///
 /// - der Unsicherheitsbereich ist beim Start der ganze Weg, also 12,510 s
@@ -234,7 +234,7 @@ fn zwei_tasten_zugleich_bestromen_nie_beide_richtungen() {
 /// konnte.
 #[test]
 fn ein_tipper_an_der_wand_stellt_die_position_her() {
-    let (mut anlage, _) = aufbauen_mit_kalibrierten_wandtastern(FAHRZEIT, LAUFZEIT);
+    let (mut anlage, _) = aufbauen_mit_kalibrierten_wandtastern(FAHRDAUER, ABSCHALTGRENZE);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     assert_eq!(position(&anlage), None, "nach dem Start ist sie unbekannt");
@@ -250,15 +250,15 @@ fn ein_tipper_an_der_wand_stellt_die_position_her() {
     takte(
         &mut anlage,
         jetzt,
-        in_takten(LAUFZEIT + Duration::from_secs(1)),
+        in_takten(ABSCHALTGRENZE + Duration::from_secs(1)),
     );
 
     assert_eq!(
         position(&anlage),
         Some(1000),
-        "nach {} s bestromter Fahrt bei {} s Fahrzeit muss die Position unten stehen",
-        LAUFZEIT.as_secs_f32(),
-        FAHRZEIT.as_secs_f32()
+        "nach {} s bestromter Fahrt bei {} s Fahrdauer muss die Position unten stehen",
+        ABSCHALTGRENZE.as_secs_f32(),
+        FAHRDAUER.as_secs_f32()
     );
 }
 
@@ -269,19 +269,19 @@ fn ein_tipper_an_der_wand_stellt_die_position_her() {
 /// dagegen bis zur Abschaltgrenze. Der Unterschied ist fuer die Referenzierung
 /// aber keiner, denn gezaehlt wird bestromte Zeit und nicht die Sorte Befehl.
 ///
-/// Die Grenze liegt bei der Fahrzeit selbst: 12,510 s bestromt schliessen den
+/// Die Grenze liegt bei der Fahrdauer selbst: 12,510 s bestromt schliessen den
 /// Unsicherheitsbereich, ein Takt weniger laesst ihn offen. Ein Halten, das
 /// beim sichtbaren Anschlag endet, liegt genau auf dieser Kante — deshalb
 /// steht die Kante hier als Test und nicht als Vermutung.
 #[test]
 fn gedrueckthalten_bis_zum_anschlag_referenziert_auch() {
-    let (mut anlage, beobachter) = aufbauen_mit_kalibrierten_wandtastern(FAHRZEIT, LAUFZEIT);
+    let (mut anlage, beobachter) = aufbauen_mit_kalibrierten_wandtastern(FAHRDAUER, ABSCHALTGRENZE);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     // Halten, bis der Behang unten steht — und in dem Augenblick loslassen.
     taste(&anlage, ZWEITER_EINGANG, true);
     jetzt = takte(&mut anlage, jetzt, 2);
-    jetzt = takte(&mut anlage, jetzt, in_takten(FAHRZEIT));
+    jetzt = takte(&mut anlage, jetzt, in_takten(FAHRDAUER));
     assert_eq!(
         beobachter.position_promille(),
         1000,
@@ -295,7 +295,7 @@ fn gedrueckthalten_bis_zum_anschlag_referenziert_auch() {
     assert_eq!(
         position(&anlage),
         Some(1000),
-        "die volle Fahrzeit war bestromt — der Bereich muss geschlossen sein"
+        "die volle Fahrdauer war bestromt — der Bereich muss geschlossen sein"
     );
 }
 
@@ -311,7 +311,7 @@ fn gedrueckthalten_bis_zum_anschlag_referenziert_auch() {
 /// Zyklusschleife, und dieser Test taktet von Hand.
 #[test]
 fn eine_busstoerung_beendet_die_geste_ohne_sie_zu_deuten() {
-    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRZEIT);
+    let (mut anlage, beobachter) = aufbauen_mit_wandtastern(FAHRDAUER);
     let mut jetzt = takte(&mut anlage, Instant::now(), 2);
 
     taste(&anlage, ZWEITER_EINGANG, true);
@@ -348,7 +348,7 @@ fn eine_busstoerung_beendet_die_geste_ohne_sie_zu_deuten() {
 /// Anlauf durchläuft.
 #[test]
 fn eine_gespeicherte_position_steht_nach_dem_start_bereit() {
-    let (mut anlage, _) = aufbauen_nach_neustart(FAHRZEIT, LAUFZEIT, (500, false));
+    let (mut anlage, _) = aufbauen_nach_neustart(FAHRDAUER, ABSCHALTGRENZE, (500, false));
     let jetzt = takte(&mut anlage, Instant::now(), 2);
 
     assert_eq!(
@@ -378,7 +378,7 @@ fn eine_gespeicherte_position_steht_nach_dem_start_bereit() {
 /// Derselbe Aufbau wie oben, nur mit gesetzter Fahrtmarke.
 #[test]
 fn eine_position_aus_einer_abgebrochenen_fahrt_gilt_nicht() {
-    let (mut anlage, _) = aufbauen_nach_neustart(FAHRZEIT, LAUFZEIT, (500, true));
+    let (mut anlage, _) = aufbauen_nach_neustart(FAHRDAUER, ABSCHALTGRENZE, (500, true));
     takte(&mut anlage, Instant::now(), 2);
 
     assert_eq!(
@@ -392,7 +392,7 @@ fn eine_position_aus_einer_abgebrochenen_fahrt_gilt_nicht() {
 /// ohne gespeicherten Satz startet ohne Position.
 #[test]
 fn ohne_gespeicherten_satz_bleibt_die_position_unbekannt() {
-    let (mut anlage, _) = aufbauen_mit_kalibrierten_wandtastern(FAHRZEIT, LAUFZEIT);
+    let (mut anlage, _) = aufbauen_mit_kalibrierten_wandtastern(FAHRDAUER, ABSCHALTGRENZE);
     takte(&mut anlage, Instant::now(), 2);
 
     assert_eq!(position(&anlage), None);

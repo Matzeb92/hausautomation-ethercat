@@ -53,7 +53,7 @@ Diagnose, Szene, Zeitplan, API.
    nie gleichzeitig aktiv. Erzwungen beim Schreiben ins Prozessabbild.
 2. **Umschaltpause.** Vor Richtungswechsel mindestens 500 ms beide Ausgänge
    aus (Motor auslaufen lassen).
-3. **Laufzeitbegrenzung.** Jede Fahrbewegung hat eine konfigurierte
+3. **Abschaltgrenze.** Jede Fahrbewegung hat eine konfigurierte
    Maximaldauer, danach Abschaltung.
 4. **Definierter Zustand nach Neustart.** Ausgänge starten aus. Positionen von
    Fahrgeräten gelten bis zur Referenzfahrt als unbekannt — **Ausnahme:** ein
@@ -71,7 +71,7 @@ weder Szene noch Zeitplan noch Bedienung. Fachlich unterscheiden: Markisen
 fahren bei Wind ein (Geräteschutz), Rollladen sind meist nicht gefährdet —
 kein pauschales Verhalten.
 
-**Prioritätenordnung:** Sicherheit (Wind, Laufzeit, Verriegelung) > Handbedienung
+**Prioritätenordnung:** Sicherheit (Wind, Abschaltgrenze, Verriegelung) > Handbedienung
 > Automatik (Zeitplan, Astro, Sensorik) > Szene/Voreinstellung
 
 ## Konventionen

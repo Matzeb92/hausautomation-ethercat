@@ -103,7 +103,7 @@ struct Sollstand {
 ///
 /// # Warum keine Uhr und kein Zustand fuer die Pause
 ///
-/// Umschaltpause und Laufzeitbegrenzung sind eine reine Funktion dieses
+/// Umschaltpause und Abschaltgrenze sind eine reine Funktion dieses
 /// Standes und der Gegenwart — siehe [`Fahrstand::bestromt`]. Es gibt deshalb
 /// keinen Zwischenzustand „wartet auf die Pause", den jemand fortschreiben
 /// muesste, und keinen Takt, in dem ein vergessener Aufruf eine Fahrt
@@ -118,14 +118,14 @@ struct Fahrstand {
     /// wurde. Sie traegt die Umschaltpause.
     zuletzt: Option<(Fahrtrichtung, Instant)>,
     /// Bis wann ein **getasteter** Befehl laengstens bestromt. `None` heisst:
-    /// keine zusaetzliche Frist, es gilt allein die Laufzeitbegrenzung.
+    /// keine zusaetzliche Frist, es gilt allein die Abschaltgrenze.
     ///
     /// # Warum das eine zweite Frist ist und nicht die erste ersetzt
     ///
     /// Die beiden begrenzen Verschiedenes und duerfen sich deshalb nicht
     /// vertreten:
     ///
-    /// - Die **Laufzeitbegrenzung** laeuft ab dem Anfahren und laesst sich
+    /// - Die **Abschaltgrenze** laeuft ab dem Anfahren und laesst sich
     ///   durch wiederholte Befehle **nicht** verlaengern. Genau das ist ihr
     ///   Zweck: eine Bedienung, die im Gedrueckthalten nachschickt, soll sie
     ///   nicht aushebeln koennen.
@@ -134,7 +134,7 @@ struct Fahrstand {
     ///
     /// Mit nur einer Frist waere eines von beidem kaputt. Bestromt wird
     /// deshalb nur, solange **beide** offen sind: Wer die Taste fuenf Minuten
-    /// haelt, bekommt trotzdem nur die Laufzeitbegrenzung.
+    /// haelt, bekommt trotzdem nur die Abschaltgrenze.
     getastet_bis: Option<Instant>,
 }
 
@@ -169,41 +169,41 @@ impl Fahrstand {
     /// Wann diese Fahrt spaetestens endet.
     ///
     /// Die **fruehere** der beiden Fristen gewinnt, immer. Ein getasteter
-    /// Befehl kann damit nie ueber die Laufzeitbegrenzung hinausreichen, und
-    /// die Laufzeitbegrenzung haelt einen getasteten Befehl nie kuenstlich am
+    /// Befehl kann damit nie ueber die Abschaltgrenze hinausreichen, und
+    /// die Abschaltgrenze haelt einen getasteten Befehl nie kuenstlich am
     /// Leben.
-    fn ende(&self, freigabe: Instant, laufzeit: Duration) -> Instant {
-        let laufzeitende = freigabe + laufzeit;
+    fn ende(&self, freigabe: Instant, abschaltgrenze: Duration) -> Instant {
+        let grenzende = freigabe + abschaltgrenze;
         match self.getastet_bis {
-            Some(getastet) => getastet.min(laufzeitende),
-            None => laufzeitende,
+            Some(getastet) => getastet.min(grenzende),
+            None => grenzende,
         }
     }
 
     /// Welche Richtung in diesem Augenblick Strom fuehrt.
     ///
     /// Hier stehen alle Fristen nebeneinander: vor der Freigabe ist beides aus
-    /// (Umschaltpause), ab [`Fahrstand::ende`] ebenfalls (Laufzeitbegrenzung
+    /// (Umschaltpause), ab [`Fahrstand::ende`] ebenfalls (Abschaltgrenze
     /// und Totmannfrist, je nachdem welche zuerst faellt). Dazwischen genau
     /// eine Richtung.
-    fn bestromt(&self, jetzt: Instant, laufzeit: Duration) -> Option<Fahrtrichtung> {
+    fn bestromt(&self, jetzt: Instant, abschaltgrenze: Duration) -> Option<Fahrtrichtung> {
         let richtung = self.befohlen?;
         let freigabe = self.freigabe();
-        (jetzt >= freigabe && jetzt < self.ende(freigabe, laufzeit)).then_some(richtung)
+        (jetzt >= freigabe && jetzt < self.ende(freigabe, abschaltgrenze)).then_some(richtung)
     }
 
     /// Wann die zuletzt bestromte Richtung stromlos wurde, aus Sicht von
     /// `jetzt`.
     ///
     /// Nicht dasselbe wie das Feld `zuletzt`: eine laufende Fahrt endet in
-    /// diesem Augenblick, und eine von der Laufzeitbegrenzung beendete endete
+    /// diesem Augenblick, und eine von der Abschaltgrenze beendete endete
     /// damals. **Ohne diesen Unterschied faenge die Umschaltpause nach einer
     /// abgelaufenen Fahrt bei einem viel aelteren Zeitpunkt an** — der Antrieb
     /// duerfte unmittelbar nach dem Abschalten umkehren.
     fn stromlos_seit(
         &self,
         jetzt: Instant,
-        laufzeit: Duration,
+        abschaltgrenze: Duration,
     ) -> Option<(Fahrtrichtung, Instant)> {
         let Some(richtung) = self.befohlen else {
             return self.zuletzt;
@@ -213,7 +213,7 @@ impl Fahrstand {
             // Noch in der Pause: es floss kein Strom, der alte Stop gilt weiter.
             return self.zuletzt;
         }
-        Some((richtung, jetzt.min(self.ende(freigabe, laufzeit))))
+        Some((richtung, jetzt.min(self.ende(freigabe, abschaltgrenze))))
     }
 
     /// Bis wann ein getasteter Befehl laengstens bestromen darf.
@@ -233,27 +233,27 @@ impl Fahrstand {
     /// Ob dieser Befehl dieselbe, ununterbrochene Fahrt **fortsetzt** — oder
     /// eine neue beginnt.
     ///
-    /// Daran haengt die Laufzeitbegrenzung: eine Fortsetzung erbt das
+    /// Daran haengt die Abschaltgrenze: eine Fortsetzung erbt das
     /// Zeitfenster der laufenden Fahrt, ein neuer Druck bekommt ein eigenes.
     /// Waere jeder Befehl ein neuer Druck, liesse sich die Begrenzung durch
     /// blosses Nachschicken beliebig verlaengern.
-    fn fortsetzung(&self, dauer: Hoechstdauer, jetzt: Instant, laufzeit: Duration) -> bool {
+    fn fortsetzung(&self, dauer: Hoechstdauer, jetzt: Instant, abschaltgrenze: Duration) -> bool {
         // Fliesst gerade Strom, ist es dieselbe Fahrt — fuer beide Sorten.
-        if self.bestromt(jetzt, laufzeit).is_some() {
+        if self.bestromt(jetzt, abschaltgrenze).is_some() {
             return true;
         }
 
         match dauer {
             // Ein gewoehnlicher Fahrbefehl auf einen stehenden Antrieb ist ein
             // neuer Druck. Das ist gewollt: nach dem Ablauf der
-            // Laufzeitbegrenzung muss „ab" wieder losfahren, sonst haelt der
+            // Abschaltgrenze muss „ab" wieder losfahren, sonst haelt der
             // Bediener die Anlage fuer defekt.
             Hoechstdauer::Voll => false,
             // Ein getasteter dagegen setzt fort, **solange sein Vorgaenger
             // noch gilt** — also solange der Finger ununterbrochen liegt.
             //
             // Ohne diese Zeile waere der erste Nachschub nach dem Ablauf der
-            // Laufzeitbegrenzung ein neuer Druck, und ein gehaltener Finger
+            // Abschaltgrenze ein neuer Druck, und ein gehaltener Finger
             // erneuerte die Begrenzung alle dreissig Sekunden. Sie waere dann
             // genau fuer den Fall ausser Kraft, fuer den es sie gibt.
             Hoechstdauer::Getastet => self.getastet_bis.is_some_and(|bis| jetzt < bis),
@@ -261,26 +261,26 @@ impl Fahrstand {
     }
 
     /// Nimmt einen Fahrbefehl an.
-    fn befehlen(&mut self, fahrt: Fahrt, dauer: Hoechstdauer, jetzt: Instant, laufzeit: Duration) {
+    fn befehlen(&mut self, fahrt: Fahrt, dauer: Hoechstdauer, jetzt: Instant, abschaltgrenze: Duration) {
         let richtung = fahrt.richtung();
 
-        // Dieselbe Fahrt geht weiter: die Laufzeitbegrenzung bleibt, wo sie
+        // Dieselbe Fahrt geht weiter: die Abschaltgrenze bleibt, wo sie
         // ist. Sonst begaenne sie mit jedem wiederholten Befehl von vorn, und
         // ein Panel, das den Befehl beim Gedrueckthalten nachschickt, haette
         // sie ausgehebelt.
         //
         // **Verschoben wird allein die Totmannfrist** — das ist der Nachschub,
         // und er ist genau das, was er zu sein vorgibt: eine Verlaengerung um
-        // 300 ms, nicht um eine ganze Laufzeit.
+        // 300 ms, nicht um eine ganze Abschaltgrenze.
         if richtung.is_some()
             && richtung == self.befohlen
-            && self.fortsetzung(dauer, jetzt, laufzeit)
+            && self.fortsetzung(dauer, jetzt, abschaltgrenze)
         {
             self.getastet_bis = self.getastet_bis(dauer, jetzt);
             return;
         }
 
-        self.zuletzt = self.stromlos_seit(jetzt, laufzeit);
+        self.zuletzt = self.stromlos_seit(jetzt, abschaltgrenze);
         self.befohlen = richtung;
         self.befohlen_um = jetzt;
         // Erst nach dem Fortschreiben: `getastet_bis` fragt die **neue**
@@ -298,8 +298,8 @@ impl Fahrstand {
     /// Der Stop wird vermerkt, damit die Umschaltpause auch danach gilt — ein
     /// Antrieb, der eben noch lief, darf nicht dadurch sofort umkehren duerfen,
     /// dass jemand die Konfiguration gespeichert hat.
-    fn anhalten(&mut self, jetzt: Instant, laufzeit: Duration) {
-        self.zuletzt = self.stromlos_seit(jetzt, laufzeit);
+    fn anhalten(&mut self, jetzt: Instant, abschaltgrenze: Duration) {
+        self.zuletzt = self.stromlos_seit(jetzt, abschaltgrenze);
         self.befohlen = None;
         self.befohlen_um = jetzt;
     }
@@ -343,14 +343,14 @@ impl Sicherheitsschicht {
     ///
     /// - Richtungsverriegelung gegenlaeufiger Ausgaenge
     /// - Umschaltpause von mindestens 500 ms vor Richtungswechsel
-    /// - Laufzeitbegrenzung je Fahrbewegung
+    /// - Abschaltgrenze je Fahrbewegung
     /// - Grenzwerte bei Analogausgaengen (Phase 5)
     ///
     /// # Warum die Gegenwart hereingereicht wird
     ///
     /// Zwei der drei Fahrregeln sind Fristen. Wuerde die Schicht dafuer selbst
     /// die Systemuhr befragen, liesse sich keine von beiden pruefen, ohne sie
-    /// abzuwarten — eine Laufzeitbegrenzung von zwei Minuten haette dann
+    /// abzuwarten — eine Abschaltgrenze von zwei Minuten haette dann
     /// entweder keinen Test oder einen, der zwei Minuten dauert. Der Zyklus
     /// misst einmal je Takt und reicht denselben Augenblick an alles weiter,
     /// was ihn braucht.
@@ -409,8 +409,8 @@ impl Sicherheitsschicht {
                         .ok_or(Sicherheitsfehler::Abgelehnt(
                             "der Datenpunkt gehört zu keinem Antrieb",
                         ))?;
-                let laufzeit = self.laufzeit(nummer);
-                self.fahrstaende[nummer].befehlen(fahrt, dauer, jetzt, laufzeit);
+                let abschaltgrenze = self.abschaltgrenze(nummer);
+                self.fahrstaende[nummer].befehlen(fahrt, dauer, jetzt, abschaltgrenze);
                 Ok(())
             }
             // **Diese Variante darf hier gar nicht ankommen.**
@@ -462,10 +462,10 @@ impl Sicherheitsschicht {
     /// `Duration::ZERO` fuer eine Nummer, die es nicht gibt: dann faehrt nichts.
     /// Vorkommen kann das nicht — die Nummer stammt aus dem Verzeichnis der
     /// Paare —, und wenn doch, ist Stillstand die richtige Antwort.
-    fn laufzeit(&self, nummer: usize) -> Duration {
+    fn abschaltgrenze(&self, nummer: usize) -> Duration {
         self.fahrpaare
             .paar(nummer)
-            .map(|paar| paar.laufzeit)
+            .map(|paar| paar.abschaltgrenze)
             .unwrap_or(Duration::ZERO)
     }
 
@@ -503,17 +503,17 @@ impl Sicherheitsschicht {
     /// allein aus dem [`Fahrstand`] seines Paares — nie aus `soll`. Damit ist
     /// dieser Aufruf die Stelle, an der die Verriegelung wirkt: er kann fuer
     /// beide Ausgaenge eines Paares nicht zugleich `true` liefern, weil eine
-    /// Richtung nicht zwei sein kann. Umschaltpause und Laufzeitbegrenzung
+    /// Richtung nicht zwei sein kann. Umschaltpause und Abschaltgrenze
     /// verschieben und beenden das Zeitfenster, in dem er ueberhaupt `true`
     /// sagt.
     ///
-    /// Weil der Zyklus in **jedem** Takt schreibt, ist die Laufzeitbegrenzung
+    /// Weil der Zyklus in **jedem** Takt schreibt, ist die Abschaltgrenze
     /// damit auch ohne eigenen Ausloeser wirksam: nach Ablauf sagt dieser
     /// Aufruf aus, und der naechste Takt traegt es zur Klemme.
     pub fn sollwert(&self, id: &DatenpunktId, jetzt: Instant) -> Wert {
         if self.fahrpaare.gebunden(id) {
             let bestromt = self.fahrpaare.nummer(id).and_then(|nummer| {
-                let richtung = self.fahrstaende[nummer].bestromt(jetzt, self.laufzeit(nummer))?;
+                let richtung = self.fahrstaende[nummer].bestromt(jetzt, self.abschaltgrenze(nummer))?;
                 let paar = self.fahrpaare.paar(nummer)?;
                 Some(match richtung {
                     Fahrtrichtung::Auf => &paar.auf,
@@ -543,10 +543,10 @@ impl Sicherheitsschicht {
         let mut staende = Vec::with_capacity(neu.anzahl());
         for paar in neu.alle() {
             let vorher = self.fahrpaare.nummer(&paar.auf).and_then(|nummer| {
-                let laufzeit = self.laufzeit(nummer);
+                let abschaltgrenze = self.abschaltgrenze(nummer);
                 self.fahrstaende
                     .get(nummer)
-                    .and_then(|stand| stand.stromlos_seit(jetzt, laufzeit))
+                    .and_then(|stand| stand.stromlos_seit(jetzt, abschaltgrenze))
             });
             staende.push(Fahrstand {
                 zuletzt: vorher,
@@ -568,7 +568,7 @@ impl Sicherheitsschicht {
     ///
     /// Laeuft ueber diese Schicht, weil sie das Schreibrecht haelt — und weil
     /// ab Phase 2 hier Meldungen ausgewertet werden, die Sicherheitsregeln
-    /// ausloesen (Laufzeitueberwachung, Windsensor).
+    /// ausloesen (Abschaltgrenze, Windsensor).
     ///
     /// **Was hier ankommt, ist bei digitalen Ausgaengen kein Messwert.** Die
     /// Klemme spiegelt ihr eigenes Prozessabbild zurueck: sie bestaetigt, dass
@@ -633,11 +633,11 @@ impl Sicherheitsschicht {
             .retain(|_, stand| stand.wiederaufnahme == Wiederaufnahme::Erlaubt);
         let paare = &self.fahrpaare;
         for (nummer, stand) in self.fahrstaende.iter_mut().enumerate() {
-            let laufzeit = paare
+            let abschaltgrenze = paare
                 .paar(nummer)
-                .map(|paar| paar.laufzeit)
+                .map(|paar| paar.abschaltgrenze)
                 .unwrap_or(Duration::ZERO);
-            stand.anhalten(jetzt, laufzeit);
+            stand.anhalten(jetzt, abschaltgrenze);
         }
         abbild.behalten(&mut self.recht, |_| false);
     }
@@ -648,7 +648,7 @@ impl Sicherheitsschicht {
     ///
     /// Die Positionsschaetzung muss zaehlen, was **bestromt** war, nicht was
     /// befohlen war — waehrend der Umschaltpause bewegt sich nichts, und die
-    /// Laufzeitbegrenzung beendet eine Fahrt, ohne dass es sonst jemand
+    /// Abschaltgrenze beendet eine Fahrt, ohne dass es sonst jemand
     /// erfaehrt. Diese Auskunft hat nur diese Schicht.
     ///
     /// Sie ist trotzdem **keine neue Befugnis**: [`Sicherheitsschicht::sollwert`]
@@ -660,7 +660,7 @@ impl Sicherheitsschicht {
     pub fn bestromt(&self, nummer: usize, jetzt: Instant) -> Option<Fahrtrichtung> {
         self.fahrstaende
             .get(nummer)?
-            .bestromt(jetzt, self.laufzeit(nummer))
+            .bestromt(jetzt, self.abschaltgrenze(nummer))
     }
 
     /// Der Bus wurde neu gescannt. Verwirft jeden Sollwert, dessen Kanal nicht
@@ -1017,11 +1017,11 @@ mod tests {
 
     /// Die drei Sicherheitsregeln aus `CLAUDE.md`, die mit dem Rollladen zum
     /// ersten Mal gelten: Richtungsverriegelung, Umschaltpause,
-    /// Laufzeitbegrenzung.
+    /// Abschaltgrenze.
     ///
     /// **Kein Test wartet.** Die Gegenwart ist ein Argument, also wird sie
     /// gerechnet: `start + 499 ms` ist hier eine Zeile und keine halbe Sekunde
-    /// Laufzeit im Testlauf.
+    /// Abschaltgrenze im Testlauf.
     mod fahren {
         use super::*;
 
@@ -1029,11 +1029,11 @@ mod tests {
 
         pub const AUF: &str = "rollladen.sued.auf";
         pub const AB: &str = "rollladen.sued.ab";
-        pub const LAUFZEIT: Duration = Duration::from_secs(30);
-        /// Die gemessene Strecke. Liegt unter [`LAUFZEIT`], wie es sein muss.
+        pub const ABSCHALTGRENZE: Duration = Duration::from_secs(30);
+        /// Die gemessene Strecke. Liegt unter [`ABSCHALTGRENZE`], wie es sein muss.
         /// Diese Schicht rechnet nicht damit — sie steht hier, weil ein
         /// Fahrpaar ohne sie nicht vollstaendig waere.
-        pub const FAHRZEIT: Duration = Duration::from_secs(20);
+        pub const FAHRDAUER: Duration = Duration::from_secs(20);
 
         /// Eine Anlage mit genau einem Rollladen.
         pub fn anlage(start: Instant) -> (Sicherheitsschicht, Zustandsabbild) {
@@ -1047,8 +1047,8 @@ mod tests {
             Fahrpaare::neu(vec![Fahrpaar {
                 auf: DatenpunktId::neu(AUF),
                 ab: DatenpunktId::neu(AB),
-                laufzeit: LAUFZEIT,
-                fahrzeit: Some(FAHRZEIT),
+                abschaltgrenze: ABSCHALTGRENZE,
+                fahrdauer: Some(FAHRDAUER),
             }])
         }
 
@@ -1197,18 +1197,18 @@ mod tests {
         /// **Regel 3.** Nach der konfigurierten Hoechstdauer ist Schluss, ohne
         /// dass jemand etwas ausloesen muesste.
         #[test]
-        fn die_laufzeitbegrenzung_schaltet_ab() {
+        fn die_abschaltgrenze_schaltet_ab() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
             fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
 
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE - ms(1)),
                 (false, true)
             );
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE),
                 (false, false),
                 "der Ausgang bleibt ueber die Hoechstdauer hinaus bestromt"
             );
@@ -1218,10 +1218,10 @@ mod tests {
             );
         }
 
-        /// Die Laufzeit zaehlt ab dem Bestromen, nicht ab dem Befehl: sonst
+        /// Die Abschaltgrenze zaehlt ab dem Bestromen, nicht ab dem Befehl: sonst
         /// aesse die Umschaltpause sie an.
         #[test]
-        fn die_laufzeit_beginnt_erst_nach_der_pause() {
+        fn die_abschaltgrenze_beginnt_erst_nach_der_pause() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
@@ -1231,21 +1231,21 @@ mod tests {
 
             let freigabe = umkehr + ms(500);
             assert_eq!(
-                ausgaenge(&sicherheit, freigabe + LAUFZEIT - ms(1)),
+                ausgaenge(&sicherheit, freigabe + ABSCHALTGRENZE - ms(1)),
                 (true, false)
             );
-            assert_eq!(ausgaenge(&sicherheit, freigabe + LAUFZEIT), (false, false));
+            assert_eq!(ausgaenge(&sicherheit, freigabe + ABSCHALTGRENZE), (false, false));
         }
 
-        /// Der gefaehrliche Fall: die Laufzeitbegrenzung hat eben abgeschaltet,
+        /// Der gefaehrliche Fall: die Abschaltgrenze hat eben abgeschaltet,
         /// und sofort kommt die Gegenrichtung. Auch dieser Stop zaehlt.
         #[test]
-        fn nach_der_laufzeit_gilt_die_umschaltpause_erst_recht() {
+        fn nach_der_abschaltgrenze_gilt_die_umschaltpause_erst_recht() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
             fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
-            let abgelaufen = start + LAUFZEIT;
+            let abgelaufen = start + ABSCHALTGRENZE;
             assert_eq!(ausgaenge(&sicherheit, abgelaufen), (false, false));
 
             fahren(&mut sicherheit, Fahrt::Auf, abgelaufen + ms(10)).expect("das Paar steht");
@@ -1262,7 +1262,7 @@ mod tests {
         /// nicht verlaengern — sonst haette ein Panel, das beim Gedrueckthalten
         /// nachschickt, die Regel ausgehebelt.
         #[test]
-        fn ein_wiederholter_fahrbefehl_verlaengert_die_laufzeit_nicht() {
+        fn ein_wiederholter_fahrbefehl_verlaengert_die_abschaltgrenze_nicht() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
@@ -1272,10 +1272,10 @@ mod tests {
             }
 
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE - ms(1)),
                 (false, true)
             );
-            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT), (false, false));
+            assert_eq!(ausgaenge(&sicherheit, start + ABSCHALTGRENZE), (false, false));
         }
 
         // ----- Das Totmannprinzip ---------------------------------------
@@ -1286,7 +1286,7 @@ mod tests {
         /// Das ist der Normalfall beim Loslassen — und der Fall, in dem ueber
         /// eine Weboberflaeche gar nichts mehr ankommen kann: WLAN weg,
         /// Browser abgestuerzt, Panel gesperrt. Ohne diese Frist fuehre der
-        /// Antrieb bis zur Laufzeitbegrenzung weiter, also hundertmal laenger
+        /// Antrieb bis zur Abschaltgrenze weiter, also hundertmal laenger
         /// als gewollt, und zwar genau dann, wenn niemand mehr hinsieht.
         #[test]
         fn ein_getasteter_befehl_endet_ohne_nachschub() {
@@ -1305,9 +1305,9 @@ mod tests {
                 (false, false),
                 "ohne Nachschub muss der Antrieb von selbst stehen"
             );
-            // Und er bleibt aus — nicht erst bis zur Laufzeitbegrenzung.
+            // Und er bleibt aus — nicht erst bis zur Abschaltgrenze.
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE - ms(1)),
                 (false, false)
             );
         }
@@ -1332,20 +1332,20 @@ mod tests {
             }
         }
 
-        /// **Der Nachschub hebelt die Laufzeitbegrenzung nicht aus.**
+        /// **Der Nachschub hebelt die Abschaltgrenze nicht aus.**
         ///
         /// Das ist die Stelle, an der die zwei Fristen wirklich zwei sein
-        /// muessen. Wuerde ein getasteter Befehl die Laufzeitbegrenzung
+        /// muessen. Wuerde ein getasteter Befehl die Abschaltgrenze
         /// mitverlaengern, haette ein Bediener, der die Taste haelt — oder ein
         /// Panel mit einem klemmenden Ereignis — sie vollstaendig ausser Kraft
         /// gesetzt. Genau davor schuetzt sie.
         #[test]
-        fn der_nachschub_hebelt_die_laufzeitbegrenzung_nicht_aus() {
+        fn der_nachschub_hebelt_die_abschaltgrenze_nicht_aus() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
-            // Ueber die Laufzeitbegrenzung hinaus gehalten.
-            let schritte = (LAUFZEIT.as_millis() / 200) as u64 + 20;
+            // Ueber die Abschaltgrenze hinaus gehalten.
+            let schritte = (ABSCHALTGRENZE.as_millis() / 200) as u64 + 20;
             let mut zuletzt_gefahren = start;
             for schritt in 0..schritte {
                 let jetzt = start + ms(schritt * 200);
@@ -1356,14 +1356,14 @@ mod tests {
             }
 
             assert!(
-                zuletzt_gefahren < start + LAUFZEIT,
-                "der Antrieb fuhr {} ms und damit ueber die Laufzeitbegrenzung hinaus",
+                zuletzt_gefahren < start + ABSCHALTGRENZE,
+                "der Antrieb fuhr {} ms und damit ueber die Abschaltgrenze hinaus",
                 (zuletzt_gefahren - start).as_millis()
             );
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE),
                 (false, false),
-                "gehaltene Taste hat die Laufzeitbegrenzung ausgehebelt"
+                "gehaltene Taste hat die Abschaltgrenze ausgehebelt"
             );
         }
 
@@ -1410,7 +1410,7 @@ mod tests {
         ///
         /// Wer nach dem Halten kurz antippt, will durchfahren; wer nach dem
         /// Antippen den Finger auflegt, will wieder selbst bestimmen. Beides
-        /// gilt **ohne** die Laufzeitbegrenzung neu zu starten — die laeuft
+        /// gilt **ohne** die Abschaltgrenze neu zu starten — die laeuft
         /// weiter ab dem ersten Anfahren.
         #[test]
         fn tippen_und_halten_loesen_einander_ab() {
@@ -1425,8 +1425,8 @@ mod tests {
                 (false, true),
                 "das Antippen hat die getastete Frist nicht abgeloest"
             );
-            // Aber die Laufzeit zaehlt weiter ab dem ersten Anfahren.
-            assert_eq!(ausgaenge(&sicherheit, start + LAUFZEIT), (false, false));
+            // Aber die Abschaltgrenze zaehlt weiter ab dem ersten Anfahren.
+            assert_eq!(ausgaenge(&sicherheit, start + ABSCHALTGRENZE), (false, false));
 
             // Angetippt, dann gehalten: die Frist gilt wieder.
             let (mut sicherheit, _abbild) = anlage(start);
@@ -1451,29 +1451,29 @@ mod tests {
         /// getastete Befehl nach einem gewoehnlichen ein neuer Druck: der
         /// Vorgaenger hat keine eigene Frist hinterlassen, an der er sich
         /// festhalten koennte. Abwechselnd geschickt setzte das die
-        /// Laufzeitbegrenzung alle 200 ms zurueck, und der Antrieb liefe
+        /// Abschaltgrenze alle 200 ms zurueck, und der Antrieb liefe
         /// unbegrenzt — ohne dass jemand die Absicht dazu haette.
         ///
         /// # Wo diese Zusage endet
         ///
-        /// Sie gilt fuer **eine** Fahrt. Ist die Laufzeitbegrenzung einmal
+        /// Sie gilt fuer **eine** Fahrt. Ist die Abschaltgrenze einmal
         /// gefallen und der Antrieb steht, faengt ein gewoehnlicher
         /// Fahrbefehl eine neue Fahrt an — das ist die Entscheidung aus
-        /// [`nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an`] und
+        /// [`nach_der_abschaltgrenze_faehrt_dieselbe_richtung_wieder_an`] und
         /// gewollt: wer „ab" drueckt, erwartet, dass etwas faehrt. Wer den
         /// Befehl in Dauerschleife schickt, bekommt damit beliebig viele
         /// Fahrten hintereinander. Dagegen schuetzt nicht diese Schicht,
         /// sondern die Endabschaltung des Antriebs — dieselbe Grenze, die
-        /// `Fahrpaar::laufzeit` ohnehin zieht.
+        /// `Fahrpaar::abschaltgrenze` ohnehin zieht.
         ///
-        /// [`nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an`]: self::nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an
+        /// [`nach_der_abschaltgrenze_faehrt_dieselbe_richtung_wieder_an`]: self::nach_der_abschaltgrenze_faehrt_dieselbe_richtung_wieder_an
         #[test]
         fn abwechselnde_gesten_verlaengern_eine_laufende_fahrt_nicht() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
             // Bis kurz vor die Grenze abwechselnd nachschicken.
-            let schritte = (LAUFZEIT.as_millis() / 200) as u64;
+            let schritte = (ABSCHALTGRENZE.as_millis() / 200) as u64;
             for schritt in 0..schritte {
                 let jetzt = start + ms(schritt * 200);
                 if schritt % 2 == 0 {
@@ -1490,11 +1490,11 @@ mod tests {
             }
 
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT - ms(1)),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE - ms(1)),
                 (false, true)
             );
             assert_eq!(
-                ausgaenge(&sicherheit, start + LAUFZEIT),
+                ausgaenge(&sicherheit, start + ABSCHALTGRENZE),
                 (false, false),
                 "abwechselnde Gesten haben die laufende Fahrt verlängert"
             );
@@ -1521,7 +1521,7 @@ mod tests {
             assert_eq!(ausgaenge(&sicherheit, start), (false, false));
         }
 
-        /// Der Fall aus dem Betrieb: die Laufzeitbegrenzung hat abgeschaltet,
+        /// Der Fall aus dem Betrieb: die Abschaltgrenze hat abgeschaltet,
         /// und der Bediener drueckt **dieselbe** Richtung noch einmal.
         ///
         /// Ohne den Neustart traegt der Sollzustand die Richtung noch, das
@@ -1530,14 +1530,14 @@ mod tests {
         /// nie kommt. Am Antrieb sieht das aus wie ein Defekt.
         ///
         /// Eine Umschaltpause gilt hier **nicht**: es kehrt kein Motor um, er
-        /// stand schon. Die Laufzeit faengt von vorn an.
+        /// stand schon. Die Abschaltgrenze faengt von vorn an.
         #[test]
-        fn nach_der_laufzeit_faehrt_dieselbe_richtung_wieder_an() {
+        fn nach_der_abschaltgrenze_faehrt_dieselbe_richtung_wieder_an() {
             let start = jetzt();
             let (mut sicherheit, _abbild) = anlage(start);
 
             fahren(&mut sicherheit, Fahrt::Ab, start).expect("das Paar steht");
-            let abgelaufen = start + LAUFZEIT;
+            let abgelaufen = start + ABSCHALTGRENZE;
             assert_eq!(ausgaenge(&sicherheit, abgelaufen), (false, false));
 
             let erneut = abgelaufen + Duration::from_secs(2);
@@ -1549,11 +1549,11 @@ mod tests {
                 "der zweite Druck auf dieselbe Richtung ist ins Leere gelaufen"
             );
             assert_eq!(
-                ausgaenge(&sicherheit, erneut + LAUFZEIT - ms(1)),
+                ausgaenge(&sicherheit, erneut + ABSCHALTGRENZE - ms(1)),
                 (false, true),
-                "die Laufzeit faengt nicht von vorn an"
+                "die Abschaltgrenze faengt nicht von vorn an"
             );
-            assert_eq!(ausgaenge(&sicherheit, erneut + LAUFZEIT), (false, false));
+            assert_eq!(ausgaenge(&sicherheit, erneut + ABSCHALTGRENZE), (false, false));
         }
 
         /// **Der schlimmste Fall dieser Regel:** ein Rollladen, der eine halbe

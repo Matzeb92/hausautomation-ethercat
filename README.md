@@ -323,7 +323,7 @@ crates/
   ha-kern            Datenpunkte, Zustandsabbild, Befehlsqueue, Trait Quelle
   ha-klemmen         Beschreibung je Klemmentyp (Kanaele, Bytes, Bits)
   ha-quellen         Adapter: EtherCAT, Mock
-  ha-sicherheit      Verriegelung, Umschaltpause, Laufzeit, Grenzwerte
+  ha-sicherheit      Verriegelung, Umschaltpause, Abschaltgrenze, Grenzwerte
   ha-laufzeit        getakteter Buszyklus (Echtzeit-Welt)
   ha-geraete         Fachlogik: Lampe, Rollladen, Markise, Tor, Sensor
   ha-konfiguration   SQLite-Persistenz und Migrationen

@@ -321,16 +321,16 @@ export function zeichnen() {
       teile.position.dataset.bekannt = typeof prozent === "number" ? "ja" : "nein";
       beschriftung += `, ${positionstext(prozent)}`;
 
-      // **Fehlt die Fahrzeit, fehlt die Position dauerhaft** — und das ist
+      // **Fehlt die Fahrdauer, fehlt die Position dauerhaft** — und das ist
       // etwas anderes als „gerade unbekannt". Ohne diesen Hinweis suchte der
       // Nutzer den Fehler an der Anlage, obwohl eine Angabe fehlt, die nur er
       // eintragen kann. Der Grund steht im `title`, der Weg dorthin in der
       // Konfigurationsansicht.
       const { ziehbar, grund } = ziehbarkeit(teile.geraet);
-      const ohneFahrzeit = !Number.isFinite(teile.geraet.fahrzeit_ms);
-      teile.position.dataset.ohneFahrzeit = ohneFahrzeit ? "ja" : "nein";
+      const ohneFahrdauer = !Number.isFinite(teile.geraet.fahrdauer_ms);
+      teile.position.dataset.ohneFahrdauer = ohneFahrdauer ? "ja" : "nein";
       teile.position.title = ziehbar ? "" : grund;
-      if (ohneFahrzeit) beschriftung += " — keine Fahrzeit eingetragen";
+      if (ohneFahrdauer) beschriftung += " — keine Fahrdauer eingetragen";
     }
 
     // Der Name allein sagt nichts ueber den Zustand — fuer die Sprachausgabe
@@ -439,7 +439,7 @@ function detailBauen() {
     <div class="detail-kopf">
       <h2 class="detail-name"></h2>
       <button type="button" class="taste taste-klein detail-messen"
-              aria-label="Fahrzeit messen" title="Fahrzeit messen">⚙</button>
+              aria-label="Fahrdauer messen" title="Fahrdauer messen">⚙</button>
     </div>
     <p class="detail-prozent"></p>
     <p class="detail-zustand leise"></p>
@@ -470,7 +470,7 @@ function detailBauen() {
     fein.append(taste);
   }
 
-  // Das Zahnrad fuehrt durch die Fahrzeitmessung. Es sitzt hier und nicht in
+  // Das Zahnrad fuehrt durch die Fahrdauermessung. Es sitzt hier und nicht in
   // der Konfiguration, weil man dabei den Rollladen sehen muss: gemessen wird,
   // was der Bediener am Fenster beobachtet.
   //
@@ -506,7 +506,7 @@ function detailZeichnen() {
   if (!detail.dialog || !detail.geraet || !detail.dialog.open) return;
 
   // Das Geraet aus der Liste neu holen: eine Umkonfiguration kann die
-  // Fahrzeit geaendert haben, und dann gilt die Sperre anders.
+  // Fahrdauer geaendert haben, und dann gilt die Sperre anders.
   const frisch = geraete.find((eintrag) => eintrag.id === detail.geraet.id);
   if (frisch) detail.geraet = frisch;
 

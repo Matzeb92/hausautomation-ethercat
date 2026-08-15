@@ -609,17 +609,17 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 "datenpunkte": zeile.rollen,
                 // Nur bei Antrieben von Bedeutung; die Konfigurationsansicht
                 // zeigt damit den geltenden Wert an, statt ihn zu raten.
-                "laufzeit_ms": zeile.laufzeit_ms,
-                // **Schaetzung aus Fahrzeit, keine Messung** — es gibt keinen
+                "abschaltgrenze_ms": zeile.abschaltgrenze_ms,
+                // **Schaetzung aus Fahrdauer, keine Messung** — es gibt keinen
                 // Geber am Rollladen. `null` heisst unbekannt und ist nicht
                 // null Prozent.
                 "antrieb": antriebsname.as_ref().map(|id| id.text()),
                 "position_prozent": antrieb.map(|stand| prozent(stand.position)).unwrap_or(Value::Null),
                 "fahrziel_prozent": antrieb.map(|stand| prozent(stand.ziel)).unwrap_or(Value::Null),
-                // Die gemessene Fahrzeit, oder `null`. Ohne sie gibt es keine
+                // Die gemessene Fahrdauer, oder `null`. Ohne sie gibt es keine
                 // Position — die Oberflaeche macht daran ihren Hinweis fest
                 // und muss die Bedingung nicht selbst kennen.
-                "fahrzeit_ms": zeile.fahrzeit_ms,
+                "fahrdauer_ms": zeile.fahrdauer_ms,
                 // Steht sie auf `false`, ueberlebt die Position einen
                 // Neustart. Die Konfigurationsansicht zeigt den geltenden Wert
                 // an, statt die Vorgabe zu raten.
@@ -730,15 +730,15 @@ struct GeraetAenderung {
     /// Hoechstdauer einer Fahrt in Millisekunden — nur bei Antrieben von
     /// Bedeutung.
     #[serde(default)]
-    laufzeit_ms: Option<i64>,
-    /// Gemessene Fahrzeit von Endlage zu Endlage, in Millisekunden.
+    abschaltgrenze_ms: Option<i64>,
+    /// Gemessene Fahrdauer von Endlage zu Endlage, in Millisekunden.
     ///
     /// Doppeltes `Option` wie beim Raum, und hier traegt der Unterschied
     /// etwas: aussen „nicht angegeben, also unveraendert", innen
     /// `null` = „nicht gemessen". Ohne die Unterscheidung liesse sich eine
-    /// einmal eingetragene Fahrzeit nie wieder austragen.
+    /// einmal eingetragene Fahrdauer nie wieder austragen.
     #[serde(default, deserialize_with = "doppelt_optional")]
-    fahrzeit_ms: Option<Option<i64>>,
+    fahrdauer_ms: Option<Option<i64>>,
     /// Ob sich das Geraet auch ohne die Steuerung bewegen laesst.
     ///
     /// Steht sie auf `false`, ueberlebt die Position einen Neustart. Ein
@@ -765,12 +765,12 @@ async fn geraet_aendern(
         aenderung.name.as_deref(),
         aenderung.raum,
         aenderung.reihenfolge,
-        aenderung.laufzeit_ms,
-        aenderung.fahrzeit_ms,
+        aenderung.abschaltgrenze_ms,
+        aenderung.fahrdauer_ms,
         aenderung.von_hand_verstellbar,
     )?;
     if geaendert {
-        // Die Laufzeitbegrenzung steht im Fahrpaar, und das faehrt der Zyklus
+        // Die Abschaltgrenze steht im Fahrpaar, und das faehrt der Zyklus
         // ab. Ohne diesen Anstoss gaelte die neue Grenze erst nach einem
         // Neustart — eine Sicherheitsregel, die stillschweigend die alte
         // bleibt, ist die schlechteste Sorte.
@@ -849,7 +849,7 @@ struct FahrWunsch {
     ///
     /// **Die Vorgabe ist mit Bedacht die harmlosere.** Eine Oberflaeche, die
     /// das Feld nicht kennt, bekommt einen gewoehnlichen Fahrbefehl mit der
-    /// Laufzeitbegrenzung darueber — nicht einen, der nach 300 ms endet und
+    /// Abschaltgrenze darueber — nicht einen, der nach 300 ms endet und
     /// wie ein Wackelkontakt aussieht.
     #[serde(default)]
     gehalten: bool,
@@ -861,7 +861,7 @@ struct FahrzielWunsch {
     /// unten/geschlossen.
     ///
     /// Nach aussen Prozent, nach innen Promille — die Schaetzung rechnet in
-    /// Millisekunden, und bei zwanzig Sekunden Fahrzeit waere ein
+    /// Millisekunden, und bei zwanzig Sekunden Fahrdauer waere ein
     /// Prozentschritt 200 ms grob.
     prozent: f64,
 }
@@ -874,7 +874,7 @@ struct FahrzielWunsch {
 /// nie beide bestromt sein duerfen, und die Entscheidung darueber gehoert nicht
 /// hierher: dieser Endpunkt erzeugt einen [`Befehl::Fahren`] und legt ihn in
 /// dieselbe Queue wie jeder Schaltbefehl. Verriegelung, Umschaltpause und
-/// Laufzeitbegrenzung erzwingt `ha-sicherheit` beim Schreiben ins
+/// Abschaltgrenze erzwingt `ha-sicherheit` beim Schreiben ins
 /// Prozessabbild — hier steht keine dieser Regeln, und sie liesse sich hier
 /// auch nicht umgehen.
 ///
@@ -946,7 +946,7 @@ fn promille(prozent: f64) -> u16 {
 /// als „ganz offen" erscheinen.
 pub(crate) fn prozent(promille: Option<ha_kern::fahrstrecke::Promille>) -> Value {
     match promille {
-        // Eine Nachkommastelle: mehr behauptet eine Schaetzung aus Fahrzeit
+        // Eine Nachkommastelle: mehr behauptet eine Schaetzung aus Fahrdauer
         // nicht, und weniger liesse den Balken springen.
         Some(wert) => json!(f64::from(wert) / 10.0),
         None => Value::Null,
@@ -1427,8 +1427,8 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         // erst die Verknuepfungen loesen, dann den Namen.
         | KonfigFehler::DatenpunktInVerknuepfung { .. } => StatusCode::CONFLICT,
         KonfigFehler::NameLeer
-        | KonfigFehler::LaufzeitUngueltig(_)
-        | KonfigFehler::FahrzeitUngueltig(_)
+        | KonfigFehler::AbschaltgrenzeUngueltig(_)
+        | KonfigFehler::FahrdauerUngueltig(_)
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::SicherungVersion { .. }
         | KonfigFehler::SicherungUnschluessig(_)

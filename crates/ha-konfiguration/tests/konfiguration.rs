@@ -722,7 +722,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 6);
+    assert_eq!(SCHEMA_VERSION, 7);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -746,21 +746,21 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration
             .geraet(id)
             .expect("lesen")
-            .map(|zeile| zeile.laufzeit_ms),
+            .map(|zeile| zeile.abschaltgrenze_ms),
         Some(120_000)
     );
 
     // Die Spalte aus Schemaversion 4 traegt dagegen **nichts** — und das ist
-    // ihr ganzer Sinn. Eine gerechnete Vorgabe waere eine Fahrzeit, die
+    // ihr ganzer Sinn. Eine gerechnete Vorgabe waere eine Fahrdauer, die
     // niemand gemessen hat, und daraus entstuende eine Position, die echt
     // aussieht und falsch ist.
     assert_eq!(
         konfiguration
             .geraet(id)
             .expect("lesen")
-            .and_then(|zeile| zeile.fahrzeit_ms),
+            .and_then(|zeile| zeile.fahrdauer_ms),
         None,
-        "die Migration hat eine Fahrzeit erfunden"
+        "die Migration hat eine Fahrdauer erfunden"
     );
 
     // Und die Spalte aus Schemaversion 6 traegt „ja" — die sichere Seite. Eine
@@ -893,11 +893,11 @@ fn rollladen_anlegen(konfiguration: &mut Konfiguration) -> i64 {
         .expect("anlegen")
 }
 
-/// Die Laufzeitbegrenzung ist eine Konfiguration wie jede andere: sie laesst
+/// Die Abschaltgrenze ist eine Konfiguration wie jede andere: sie laesst
 /// sich aendern, sie ueberlebt eine Sicherung, und ein Wert, der einen Antrieb
 /// stillstellen wuerde, wird abgewiesen.
 #[test]
-fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
+fn die_abschaltgrenze_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
     let (mut konfiguration, _) = benannte_anlage();
     let id = konfiguration
         .geraet_anlegen(
@@ -918,17 +918,17 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         konfiguration
             .geraet(id)
             .expect("lesen")
-            .map(|zeile| zeile.laufzeit_ms),
+            .map(|zeile| zeile.abschaltgrenze_ms),
         Some(28_000)
     );
 
     // Null hiesse: dieser Antrieb faehrt nie wieder.
     assert!(matches!(
         konfiguration.geraet_aendern(id, None, None, None, Some(0), None, None),
-        Err(KonfigFehler::LaufzeitUngueltig(0))
+        Err(KonfigFehler::AbschaltgrenzeUngueltig(0))
     ));
 
-    // Ein Name ohne Laufzeit laesst die Laufzeit stehen.
+    // Ein Name ohne Abschaltgrenze laesst die Abschaltgrenze stehen.
     assert!(konfiguration
         .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
         .expect("ändern"));
@@ -944,19 +944,19 @@ fn die_laufzeitbegrenzung_laesst_sich_setzen_und_ueberlebt_die_sicherung() {
         .into_iter()
         .find(|zeile| zeile.name == "Südfenster oben")
         .expect("der Rollladen ist mitgekommen");
-    assert_eq!(geraet.laufzeit_ms, 28_000);
+    assert_eq!(geraet.abschaltgrenze_ms, 28_000);
     assert_eq!(geraet.rollen.len(), 2);
 }
 
-/// Die Fahrzeit ist eine Messung und keine Grenze — deshalb darf sie **fehlen**,
+/// Die Fahrdauer ist eine Messung und keine Grenze — deshalb darf sie **fehlen**,
 /// und ein einmal eingetragener Wert muss sich auch wieder austragen lassen.
 ///
 /// Das doppelte `Option` traegt genau diesen Unterschied: aussen „nicht
 /// angegeben", innen „nicht gemessen". Ohne ihn bliebe eine falsch gemessene
-/// Fahrzeit fuer immer stehen, und der Nutzer haette eine Position, von der er
+/// Fahrdauer fuer immer stehen, und der Nutzer haette eine Position, von der er
 /// weiss, dass sie nicht stimmt, ohne sie loswerden zu koennen.
 #[test]
-fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
+fn die_fahrdauer_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
     let (mut konfiguration, _) = benannte_anlage();
     let id = konfiguration
         .geraet_anlegen(
@@ -970,28 +970,28 @@ fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
         )
         .expect("anlegen");
 
-    let fahrzeit = |k: &Konfiguration| k.geraet(id).expect("lesen").and_then(|z| z.fahrzeit_ms);
+    let fahrdauer = |k: &Konfiguration| k.geraet(id).expect("lesen").and_then(|z| z.fahrdauer_ms);
 
     // Frisch angelegt: nicht gemessen. Nicht null, nicht geraten.
-    assert_eq!(fahrzeit(&konfiguration), None);
+    assert_eq!(fahrdauer(&konfiguration), None);
 
     assert!(konfiguration
         .geraet_aendern(id, None, None, None, None, Some(Some(20_000)), None)
         .expect("ändern"));
-    assert_eq!(fahrzeit(&konfiguration), Some(20_000));
+    assert_eq!(fahrdauer(&konfiguration), Some(20_000));
 
     // Aussen `None` laesst sie stehen — sonst loeschte jede Umbenennung sie.
     assert!(konfiguration
         .geraet_aendern(id, Some("Südfenster oben"), None, None, None, None, None)
         .expect("ändern"));
-    assert_eq!(fahrzeit(&konfiguration), Some(20_000));
+    assert_eq!(fahrdauer(&konfiguration), Some(20_000));
 
     // Null waere ein Nenner von null.
     assert!(matches!(
         konfiguration.geraet_aendern(id, None, None, None, None, Some(Some(0)), None),
-        Err(KonfigFehler::FahrzeitUngueltig(0))
+        Err(KonfigFehler::FahrdauerUngueltig(0))
     ));
-    assert_eq!(fahrzeit(&konfiguration), Some(20_000));
+    assert_eq!(fahrdauer(&konfiguration), Some(20_000));
 
     let sicherung = konfiguration.exportieren().expect("exportieren");
 
@@ -999,7 +999,7 @@ fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
     assert!(konfiguration
         .geraet_aendern(id, None, None, None, None, Some(None), None)
         .expect("ändern"));
-    assert_eq!(fahrzeit(&konfiguration), None);
+    assert_eq!(fahrdauer(&konfiguration), None);
 
     let mut andere =
         Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
@@ -1011,9 +1011,9 @@ fn die_fahrzeit_laesst_sich_setzen_leeren_und_ueberlebt_die_sicherung() {
         .find(|zeile| zeile.name == "Südfenster oben")
         .expect("der Rollladen ist mitgekommen");
     assert_eq!(
-        geraet.fahrzeit_ms,
+        geraet.fahrdauer_ms,
         Some(20_000),
-        "die Fahrzeit hat die Sicherung nicht überlebt"
+        "die Fahrdauer hat die Sicherung nicht überlebt"
     );
 }
 

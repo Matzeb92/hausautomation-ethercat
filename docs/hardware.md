@@ -98,16 +98,16 @@ Beckhoff kodiert die Typbezeichnung in die Product-ID:
 
 ## Rollladenposition
 
-Ist eine **Schätzung aus Fahrzeit**, keine Messung. Ohne Rückmeldung driftet
+Ist eine **Schätzung aus Fahrdauer**, keine Messung. Ohne Rückmeldung driftet
 sie.
 
 **Selbstreferenzierung** statt zusätzlicher Sensoren: Der Motor stoppt sich an
-seinem internen Endschalter selbst. Wer eine ganze Fahrzeit in dieselbe
+seinem internen Endschalter selbst. Wer eine ganze Fahrdauer in dieselbe
 Richtung gefahren ist — am Stück oder in mehreren Drücken —, steht deshalb
 sicher in der Endlage, gleich wo er vorher stand. Danach ist die Position
 sicher bekannt (0 % bzw. 100 %). Eine Fahrt in die Endlage läuft zusätzlich
 mit Zeitzuschlag (+10 %), damit der Endschalter auch bei etwas zu kurz
-eingetragener Fahrzeit erreicht wird. Da Rollladen im Alltag regelmäßig ganz
+eingetragener Fahrdauer erreicht wird. Da Rollladen im Alltag regelmäßig ganz
 hochfahren, referenziert sich das System praktisch täglich selbst.
 
 ## Notlicht (optionales Modul)
