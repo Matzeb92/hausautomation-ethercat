@@ -124,6 +124,32 @@ export const raumUmbenennen = (id, name) => anfragen("PATCH", `/api/raeume/${id}
 export const raumLoeschen = (id) => anfragen("DELETE", `/api/raeume/${id}`);
 export const raeumeSortieren = (ids) => anfragen("PUT", "/api/raeume/reihenfolge", { ids });
 
+// ----- Zentralbefehle --------------------------------------------------------
+
+/**
+ * „Alle Lichter" und „Alle Rollladen".
+ *
+ * Es gibt **kein** `GET /api/zentral`: was ein Licht ist und was ein Antrieb,
+ * sagt `GET /api/geraete` je Zeile über `schaltbar` und `fahrbar` — dieselbe
+ * Eigenschaft, aus der auch das Backend seinen Satz filtert. Ein zweiter Weg
+ * dafür wäre eine zweite Stelle, an der entschieden wird, was dazugehört, und
+ * zwei solche Stellen laufen auseinander.
+ *
+ * Aufgefächert wird **im Backend**: N einzelne Anfragen aus dem Browser
+ * hießen, dass eine verlorene Anfrage das halbe Haus stehen ließe.
+ */
+export const zentralLichter = (an) =>
+  anfragen("POST", "/api/zentral/lichter/schalten", { an }, ZEITGRENZE_BEFEHL);
+
+/**
+ * `fahrt` ist „auf", „ab" oder „halt".
+ *
+ * Kein `gehalten`: eine Ziehgeste hat kein Halten, und ein getasteter Befehl
+ * ohne jemanden, der ihn nachschickt, endete nach 300 ms wie ein Wackelkontakt.
+ */
+export const zentralRollladen = (fahrt) =>
+  anfragen("POST", "/api/zentral/rollladen/fahren", { fahrt }, ZEITGRENZE_BEFEHL);
+
 // ----- Gruppen ---------------------------------------------------------------
 
 export const gruppen = () => holen("/api/gruppen");

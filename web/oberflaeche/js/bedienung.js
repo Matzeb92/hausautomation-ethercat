@@ -19,10 +19,12 @@ import {
   fahrzustandstext,
   FEINSCHRITT,
   fuellhoehe,
+  griffweg,
   positionstext,
   schaltziel,
   zustandAbleiten,
   ziehbarkeit,
+  ziehrichtung,
   zustandstext,
   ZUSTAND,
 } from "./zustand.js";
@@ -78,6 +80,7 @@ function bauen() {
   const leer = document.getElementById("bedienung-leer");
   behaelter.replaceChildren();
   kacheln.clear();
+  zentralBauen();
   gruppenBauen();
 
   leer.hidden = geraete.length > 0;
@@ -104,6 +107,317 @@ function bauen() {
   }
 
   zeichnen();
+}
+
+// ----- Zentralbefehle --------------------------------------------------------
+
+/**
+ * Die beiden Zentralbefehle, in der Reihenfolge der Anzeige.
+ *
+ * `merkmal` ist die Eigenschaft, an der ein Gerät dazugehört — dieselbe, die
+ * auch das Backend filtert. Die Oberfläche fragt nie nach `art === "licht"`:
+ * eine neue schaltbare Geräteart soll hier nichts kosten.
+ */
+const ZENTRALBEFEHLE = [
+  {
+    schluessel: "lichter",
+    name: "Alle Lichter",
+    sinnbild: "#sinnbild-lampe-voll",
+    merkmal: "schaltbar",
+    links: { beschriftung: "aus", zeichen: "○" },
+    rechts: { beschriftung: "an", zeichen: "●" },
+  },
+  {
+    schluessel: "rollladen",
+    name: "Alle Rollladen",
+    sinnbild: "#sinnbild-rollladen",
+    merkmal: "fahrbar",
+    links: { beschriftung: "auf", zeichen: "▲" },
+    rechts: { beschriftung: "ab", zeichen: "▼" },
+  },
+];
+
+/** Zentralbefehl-Schlüssel auf die Teile seiner Kachel. */
+const zentralkacheln = new Map();
+
+/** Die Geräte, die zu einem Zentralbefehl gehören. */
+function zentralmitglieder(befehl) {
+  return geraete.filter((geraet) => geraet[befehl.merkmal] === true);
+}
+
+/**
+ * Die Zeile mit den Zentralbefehlen, ganz oben.
+ *
+ * # Warum der Satz abgeleitet wird und nicht gespeichert
+ *
+ * „Alle Lichter" ist keine Gruppe, die jemand pflegt, sondern eine
+ * Feststellung: alles im Haus, was schaltbar ist. Eine gepflegte Liste
+ * veraltete — der Nutzer hängt eine Lampe dazu, sie fehlt im Zentralbefehl, und
+ * niemand merkt es, bis das Haus beim Weggehen nicht dunkel wird.
+ *
+ * Was dazugehört, entscheidet dabei **das Backend**; diese Seite liest
+ * dieselbe Eigenschaft aus `GET /api/geraete`, um die Kachel zu zeigen und
+ * mitzuzählen. Eine eigene Vorstellung davon hat sie nicht.
+ */
+function zentralBauen() {
+  const zeile = document.getElementById("zentralzeile");
+  const raster = document.getElementById("zentral");
+  raster.replaceChildren();
+  zentralkacheln.clear();
+
+  const vorhandene = ZENTRALBEFEHLE.filter((befehl) => zentralmitglieder(befehl).length > 0);
+  zeile.hidden = vorhandene.length === 0;
+
+  for (const befehl of vorhandene) {
+    raster.append(zentralkachel(befehl));
+  }
+}
+
+/**
+ * Eine Zentralkachel: Sinnbild, Name, Auszählung und die Ziehbahn.
+ *
+ * # Warum eine Ziehgeste und kein Knopf
+ *
+ * `docs/gestaltung.md` verlangt es, und der Grund steht im Befehl selbst: „Alle
+ * Rollladen ab" gilt dem ganzen Haus. Ein Knopf dafür wäre im Vorbeigehen
+ * ausgelöst. Die Geste **ist** der Schutz — deshalb sitzt die Schwelle in
+ * `zustand.js` und hat dort ihre eigenen Behauptungen.
+ *
+ * # Warum aus der Mitte nach beiden Seiten
+ *
+ * Damit es keinen Mischfall gibt, in dem eine Richtung fehlt: ein Zug nach
+ * links ist „aus" beziehungsweise „auf", einer nach rechts „an"
+ * beziehungsweise „ab". Beide Zentralbefehle bekommen dieselbe Geste — zwei
+ * verschiedene Gesten für zwei nebeneinanderliegende Kacheln wären zwei Dinge
+ * zu lernen.
+ *
+ * Beim Rollladen ist die Bahn bewusst **waagerecht** und nicht senkrecht wie
+ * der Positionsschieber der Detailansicht: das hier ist ein Richtungs- und kein
+ * Positionsregler. Zwei senkrechte Schieber mit verschiedener Bedeutung wären
+ * eine Falle; ▲ und ▼ an den Enden tragen die Zuordnung.
+ */
+function zentralkachel(befehl) {
+  const element = document.createElement("div");
+  element.className = "kachel kachel-zentral";
+  element.dataset.schaltbar = "nein";
+
+  const kopf = document.createElement("div");
+  kopf.className = "zentral-kopf";
+
+  const sinnbild = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  sinnbild.setAttribute("class", "sinnbild");
+  sinnbild.setAttribute("viewBox", "0 0 24 24");
+  sinnbild.setAttribute("aria-hidden", "true");
+  const zeichen = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  zeichen.setAttribute("href", befehl.sinnbild);
+  sinnbild.append(zeichen);
+
+  const text = document.createElement("span");
+  text.className = "kachel-text";
+  const name = document.createElement("span");
+  name.className = "kachel-name";
+  name.textContent = befehl.name;
+  const zaehlung = document.createElement("span");
+  zaehlung.className = "kachel-zustand";
+  text.append(name, zaehlung);
+  kopf.append(sinnbild, text);
+
+  const bahn = document.createElement("div");
+  bahn.className = "zentralbahn";
+  const links = document.createElement("span");
+  links.className = "zentral-ende";
+  links.textContent = `${befehl.links.zeichen} ${befehl.links.beschriftung}`;
+  const rechts = document.createElement("span");
+  rechts.className = "zentral-ende";
+  rechts.textContent = `${befehl.rechts.beschriftung} ${befehl.rechts.zeichen}`;
+
+  // Der Griff ist eine Taste, nicht nur eine Fläche: für Tastatur und
+  // Sprachausgabe muss der Zentralbefehl erreichbar bleiben, und ein `div`,
+  // das nur auf Zeigerereignisse hört, ist es nicht.
+  const griff = document.createElement("button");
+  griff.type = "button";
+  griff.className = "zentral-griff";
+  griff.textContent = "↔";
+  const halttext = befehl.merkmal === "fahrbar" ? " Antippen hält an." : "";
+  griff.setAttribute(
+    "aria-label",
+    `${befehl.name}: nach links ziehen oder Pfeil links für „${befehl.links.beschriftung}“, ` +
+      `nach rechts oder Pfeil rechts für „${befehl.rechts.beschriftung}“.${halttext}`
+  );
+
+  bahn.append(links, griff, rechts);
+  element.append(kopf, bahn);
+
+  ziehbarMachen(befehl, bahn, griff);
+  zentralkacheln.set(befehl.schluessel, { element, zaehlung, befehl });
+  return element;
+}
+
+/**
+ * Macht die Bahn ziehbar.
+ *
+ * Während des Ziehens geht **nichts** hinunter — dieselbe Regel wie beim
+ * Positionsschieber: erst beim Loslassen entsteht ein Befehl. Der Griff federt
+ * danach immer in die Mitte zurück; er ist ein Auslöser und kein Zustand.
+ *
+ * Ein abgebrochener Zeiger löst nicht aus. Er heißt: der Finger ist weg, ohne
+ * dass jemand losgelassen hat — und ein Befehl an das ganze Haus, den niemand
+ * bestätigt hat, wäre geraten.
+ */
+function ziehbarMachen(befehl, bahn, griff) {
+  let zeigerId = null;
+  let start = 0;
+  let weg = 0;
+
+  const zeichnen = () => {
+    griff.style.transform = `translateX(${griffweg(weg, bahn.clientWidth)}px)`;
+    // Ab hier löst das Loslassen aus. Das gehört sichtbar, sonst ist die
+    // Schwelle eine Zahl, die nur der Code kennt.
+    bahn.dataset.geladen = ziehrichtung(weg, bahn.clientWidth) === null ? "nein" : "ja";
+  };
+
+  const zuruecksetzen = () => {
+    zeigerId = null;
+    weg = 0;
+    griff.style.transform = "";
+    delete bahn.dataset.geladen;
+  };
+
+  griff.addEventListener("pointerdown", (ereignis) => {
+    zeigerId = ereignis.pointerId;
+    griff.setPointerCapture(zeigerId);
+    start = ereignis.clientX;
+    weg = 0;
+    zeichnen();
+  });
+
+  griff.addEventListener("pointermove", (ereignis) => {
+    if (zeigerId === null) return;
+    weg = ereignis.clientX - start;
+    zeichnen();
+  });
+
+  const loslassen = (abbruch) => {
+    if (zeigerId === null) return;
+    const richtung = abbruch ? null : ziehrichtung(weg, bahn.clientWidth);
+    // Ein Antippen ohne Weg ist der Halt — siehe `zentralHalt`.
+    const angetippt = !abbruch && richtung === null && Math.abs(weg) < 4;
+    zuruecksetzen();
+
+    if (richtung !== null) zentralAusloesen(befehl, richtung);
+    else if (angetippt) zentralHalt(befehl);
+  };
+
+  griff.addEventListener("pointerup", () => loslassen(false));
+  griff.addEventListener("pointercancel", () => loslassen(true));
+  griff.addEventListener("lostpointercapture", () => loslassen(true));
+
+  // # Die Geste über die Tastatur
+  //
+  // Ein Zeiger ist nicht die einzige Art zu bedienen, und ein Bedienelement,
+  // das nur auf ihn hört, ist für Tastatur und Sprachausgabe totes Blech. Die
+  // Pfeiltasten sind das Gegenstück zur Ziehrichtung — und sie sind ebenso
+  // bewusst: der Griff muss erst den Fokus haben, und dann sagt die Taste die
+  // Richtung. Was es hier **nicht** gibt, ist ein Auslösen über einen einzigen
+  // Druck ohne Richtung; genau das wäre der Knopf, den `docs/gestaltung.md`
+  // ausschließt.
+  //
+  // `click` wird bewusst nicht behorcht: nach einem Zeigerdruck feuert die
+  // Taste ihn zusätzlich, und der Halt ginge doppelt hinaus.
+  griff.addEventListener("keydown", (ereignis) => {
+    if (ereignis.repeat) return;
+    if (ereignis.key === "ArrowLeft") {
+      ereignis.preventDefault();
+      zentralAusloesen(befehl, "links");
+    } else if (ereignis.key === "ArrowRight") {
+      ereignis.preventDefault();
+      zentralAusloesen(befehl, "rechts");
+    } else if (ereignis.key === "Enter" || ereignis.key === " ") {
+      // Ohne `preventDefault` machte der Browser daraus ein `click`.
+      ereignis.preventDefault();
+      zentralHalt(befehl);
+    }
+  });
+}
+
+async function zentralAusloesen(befehl, richtung) {
+  if (!verbunden()) return;
+  const seite = richtung === "links" ? befehl.links : befehl.rechts;
+
+  if (befehl.merkmal === "fahrbar") {
+    await zentralFahren(befehl, seite.beschriftung);
+  } else {
+    await zentralSchalten(befehl, seite.beschriftung === "an");
+  }
+}
+
+/**
+ * Antippen des ruhenden Griffs hält an — aber nur bei den Antrieben.
+ *
+ * # Warum es diesen Halt gibt
+ *
+ * Eine ausgelöste Zentralfahrt fährt jeden Antrieb bis in die Endlage. Ohne
+ * diesen Griff gäbe es keinen Weg, sie alle wieder anzuhalten — nur einzeln,
+ * Kachel für Kachel. Halt ist die sichere Richtung und muss leicht erreichbar
+ * sein; „kein Knopf" aus `docs/gestaltung.md` galt dem Zentral*befehl*, nicht
+ * dem Anhalten.
+ *
+ * Er braucht kein eigenes Bedienelement: der ruhende Griff steht genau dort,
+ * wo der Finger ohnehin ansetzt.
+ *
+ * Beim Licht gibt es nichts anzuhalten. Ein Antippen tut dort **nichts** —
+ * lieber keine Wirkung als eine geratene.
+ */
+function zentralHalt(befehl) {
+  if (befehl.merkmal !== "fahrbar") return;
+  zentralFahren(befehl, "halt");
+}
+
+async function zentralSchalten(befehl, an) {
+  const punkte = [];
+  for (const geraet of zentralmitglieder(befehl)) {
+    const datenpunkt = hauptdatenpunkt(geraet);
+    if (!datenpunkt) continue;
+    befehle.vermerken(datenpunkt, an);
+    punkte.push(datenpunkt);
+  }
+
+  try {
+    uebersprungene_melden(befehl, await api.zentralLichter(an));
+  } catch (fehler) {
+    for (const datenpunkt of punkte) befehle.verwerfen(datenpunkt);
+    melden(`${befehl.name}: ${fehler.message}`, "fehler");
+  }
+}
+
+async function zentralFahren(befehl, fahrt) {
+  if (!verbunden()) return;
+
+  const ziele = fahrziele(fahrt);
+  const punkte = [];
+  for (const geraet of zentralmitglieder(befehl)) {
+    const eigene = geraet.datenpunkte || {};
+    if (!eigene.auf || !eigene.ab) continue;
+    befehle.vermerken(eigene.auf, ziele.auf);
+    befehle.vermerken(eigene.ab, ziele.ab);
+    punkte.push(eigene.auf, eigene.ab);
+  }
+
+  try {
+    uebersprungene_melden(befehl, await api.zentralRollladen(fahrt));
+  } catch (fehler) {
+    for (const datenpunkt of punkte) befehle.verwerfen(datenpunkt);
+    melden(`${befehl.name}: ${fehler.message}`, "fehler");
+  }
+}
+
+/** Die Auszählung einer Zentralkachel — wie bei den Gruppen eine Zahl, kein Zustand. */
+function zentralzaehlung(befehl) {
+  const mitglieder = zentralmitglieder(befehl);
+  if (befehl.merkmal === "fahrbar") {
+    return mitglieder.length === 1 ? "1 Antrieb" : `${mitglieder.length} Antriebe`;
+  }
+  return zaehlungAusGeraeten(mitglieder, "Lichter");
 }
 
 // ----- Gruppen ---------------------------------------------------------------
@@ -214,11 +528,23 @@ function gruppenzaehlung(gruppe) {
   const anzahl = gruppe.mitglieder.length;
   if (gruppe.fahrbar) return anzahl === 1 ? "1 Antrieb" : `${anzahl} Antriebe`;
 
+  const eigene = gruppe.mitglieder
+    .map((mitglied) => geraete.find((eintrag) => eintrag.id === mitglied.id))
+    .filter(Boolean);
+  return zaehlungAusGeraeten(eigene, "Geräte");
+}
+
+/**
+ * „3 von 5 an" — und wenn nichts bekannt ist, nur die Zahl.
+ *
+ * Gezählt werden nur Geräte, die wirklich einen Wert gemeldet haben. `null` ist
+ * nicht `false`: ein Gerät ohne Wert sagt nichts aus, und es als „aus" zu
+ * zählen wäre eine Behauptung über die Anlage, die nicht stimmt.
+ */
+function zaehlungAusGeraeten(eigene, wort) {
   let an = 0;
   let bekannt = 0;
-  for (const mitglied of gruppe.mitglieder) {
-    const geraet = geraete.find((eintrag) => eintrag.id === mitglied.id);
-    if (!geraet) continue;
+  for (const geraet of eigene) {
     const datenpunkt = hauptdatenpunkt(geraet);
     const gemeldet = datenpunkt ? wert(datenpunkt) : null;
     if (typeof gemeldet !== "boolean") continue;
@@ -226,8 +552,7 @@ function gruppenzaehlung(gruppe) {
     if (gemeldet) an += 1;
   }
 
-  // Weiß die Seite von keinem Mitglied etwas, behauptet sie auch nichts.
-  if (bekannt === 0) return `${anzahl} Geräte`;
+  if (bekannt === 0) return `${eigene.length} ${wort}`;
   return `${an} von ${bekannt} an`;
 }
 
@@ -535,6 +860,11 @@ export function zeichnen() {
     // Der Name allein sagt nichts ueber den Zustand — fuer die Sprachausgabe
     // gehoert er dazu.
     teile.element.setAttribute("aria-label", beschriftung);
+  }
+
+  for (const teile of zentralkacheln.values()) {
+    const zaehlung = zentralzaehlung(teile.befehl);
+    teile.zaehlung.textContent = zaehlung;
   }
 
   for (const teile of gruppenkacheln.values()) {

@@ -60,6 +60,13 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/gruppen/{id}/mitglieder", put(gruppe_mitglieder_setzen))
         .route("/api/gruppen/{id}/schalten", post(gruppe_schalten))
         .route("/api/gruppen/{id}/fahren", post(gruppe_fahren))
+        // Kein `GET /api/zentral`: was ein Licht ist und was ein Antrieb, sagt
+        // `GET /api/geraete` je Zeile ueber `schaltbar` und `fahrbar` — aus
+        // derselben Eigenschaft, aus der auch der Filter unten liest. Ein
+        // zweiter Weg dafuer waere eine zweite Stelle, an der entschieden wird,
+        // was dazugehoert, und zwei solche Stellen laufen auseinander.
+        .route("/api/zentral/lichter/schalten", post(zentral_lichter))
+        .route("/api/zentral/rollladen/fahren", post(zentral_rollladen))
         .route("/api/datenpunkte", get(datenpunkte))
         .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
         .route(
@@ -1360,6 +1367,93 @@ fn gruppenbefehle_senden(
         StatusCode::ACCEPTED,
         Json(json!({ "gesendet": gesendet, "uebersprungen": uebersprungen })),
     ))
+}
+
+// ----- Zentralbefehle ------------------------------------------------------
+
+/// „Alle Lichter" und „Alle Rollladen" — der ganze Satz, nicht ein Ausschnitt.
+///
+/// # Warum das nicht konfiguriert wird
+///
+/// Ein Zentralbefehl ist **kein** Datensatz: keine Gruppe mit einem Haken
+/// „zentral", keine eigene Tabelle. Er ist eine Feststellung — alles im Haus,
+/// was schaltbar ist, beziehungsweise alles, was fahrbar ist.
+///
+/// Der Grund ist der Fehlerfall. Eine gespeicherte Liste veraltet: der Nutzer
+/// haengt eine Lampe dazu, sie fehlt im Zentralbefehl, und niemand merkt es,
+/// bis das Haus beim Weggehen nicht dunkel wird. Dieselbe Trennung wie bei der
+/// Zuordnung — was der Nutzer ueber seine Installation weiss, gehoert in die
+/// Oberflaeche; was am Bus haengt, ist keine Konfiguration.
+///
+/// Eine [`Gruppe`] aus Teil 2 bleibt daneben sinnvoll: sie ist der
+/// **Ausschnitt**, den der Nutzer waehlt. Der Zentralbefehl ist die
+/// **Gesamtheit**, die er nicht waehlt.
+///
+/// # Warum es trotzdem eine `Gruppe` ist
+///
+/// Weil danach alles gleich laeuft: ein Befehl je Geraet, durch dieselbe Queue,
+/// ueber dasselbe [`befehl_senden`]. Nur die Mitgliedschaft kommt aus einem
+/// Filter statt aus `gruppe_geraet`. Ein eigener Typ waere ein zweiter Weg dort,
+/// wo es keinen zweiten geben soll.
+///
+/// Der Satz ist durch den Filter von Bauart her einheitlich — die
+/// Gemischt-Regel kann gar nicht greifen, und ein Sensor faellt heraus, weil er
+/// weder schaltbar noch fahrbar ist.
+fn zentral_laden(welt: &Bedienwelt, name: &str, fahrbar: bool) -> Result<Gruppe, Fehler> {
+    let zeilen = sperren(&welt.konfiguration).geraete()?;
+
+    let mut mitglieder = Vec::new();
+    for zeile in zeilen {
+        // Eine Art, die dieser Programmstand nicht kennt, faellt still heraus.
+        // Anders als bei einer benannten Gruppe ist das hier richtig: der
+        // Nutzer hat diesen Satz nicht zusammengestellt, und ein Zentralbefehl,
+        // der wegen **eines** unbekannten Geraets gar nichts mehr tut, waere
+        // schlimmer als einer, der das Bekannte bedient.
+        let Ok(geraet) = geraet_deuten(zeile) else {
+            continue;
+        };
+        let passt = if fahrbar {
+            geraet.art.fahrbar()
+        } else {
+            geraet.art.schaltbar()
+        };
+        if passt {
+            mitglieder.push(geraet);
+        }
+    }
+
+    Ok(Gruppe {
+        // Ein Zentralbefehl hat keine Zeile und damit keine Nummer. Null steht
+        // hier fuer „nicht aus der Datenbank" und wird nirgends nachgeschlagen.
+        id: 0,
+        name: name.to_owned(),
+        mitglieder,
+    })
+}
+
+async fn zentral_lichter(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<SchaltWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let alle = zentral_laden(&welt, "Alle Lichter", false)?;
+    let befehle = alle.schaltbefehle(wunsch.an)?;
+    gruppenbefehle_senden(&welt, &alle, befehle)
+}
+
+/// Faehrt alle Antriebe im Haus.
+///
+/// `gehalten` gibt es hier nicht: die Ziehgeste hat kein Halten, und ein
+/// getasteter Befehl ohne jemanden, der ihn nachschickt, waere eine Fahrt, die
+/// nach 300 ms wie ein Wackelkontakt aussieht. Angenommen wird deshalb nur der
+/// durchfahrende Befehl — `FahrWunsch::gehalten` bleibt bei seiner Vorgabe.
+async fn zentral_rollladen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<FahrWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let fahrt = fahrt_deuten(&wunsch.fahrt)?;
+    let alle = zentral_laden(&welt, "Alle Rollladen", true)?;
+    let befehle = alle.fahrbefehle(fahrt, ha_kern::befehl::Hoechstdauer::Voll)?;
+    gruppenbefehle_senden(&welt, &alle, befehle)
 }
 
 // ----- Verknuepfungen ------------------------------------------------------

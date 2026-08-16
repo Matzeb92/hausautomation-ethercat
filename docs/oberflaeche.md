@@ -15,9 +15,27 @@ Drei klar getrennte Bereiche.
   der Geräte zählt dabei **je Raum**: über die Raumgrenze schiebt kein Pfeil,
   sondern die Raumauswahl an der Gerätezeile. „Ohne Raum" ist eine Zeile wie
   jede andere und hat eine eigene Reihenfolge
+- Von weit nach eng: **Zentralbefehle**, **Gruppen**, dann die Räume
 - Große Bedienflächen, für Finger ausgelegt
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
+
+### Zentralbefehle am Panel
+
+Ganz oben, über den Gruppen und den Räumen — von weit nach eng. „Alle Lichter"
+und „Alle Rollladen", jeweils mit Sinnbild und lesbarem Namen.
+
+Bedient über eine **Ziehgeste aus der Mitte nach beiden Seiten**, nicht über
+einen Knopf: „Alle Rollladen ab" gilt dem ganzen Haus und darf nicht im
+Vorbeigehen ausgelöst sein. Antippen des ruhenden Griffs hält alle Antriebe an.
+Einzelheiten — Schwelle, Rückfedern, Tastatur — in `docs/gestaltung.md`.
+
+**Der Satz wird abgeleitet, nicht gepflegt.** Ein neu angelegtes Licht ist
+sofort dabei, ohne dass jemand etwas konfiguriert; eine gepflegte Liste
+veraltete, und das fiele erst auf, wenn das Haus beim Weggehen nicht dunkel
+wird. Ein Zentralbefehl, für den es kein Gerät gibt, steht gar nicht da.
+
+Wer einen **Ausschnitt** will statt des ganzen Hauses, legt eine Gruppe an.
 
 ### Gruppen am Panel
 

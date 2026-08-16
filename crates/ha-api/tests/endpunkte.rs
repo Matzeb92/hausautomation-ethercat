@@ -2191,3 +2191,190 @@ async fn gruppen_sind_n_zu_m_und_besitzen_ihre_geraete_nicht() {
     let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
     assert_eq!(inhalt["geraete"].as_array().expect("Liste").len(), 2);
 }
+
+// ----- Zentralbefehle ------------------------------------------------------
+
+/// **Die Zusage, für die es den Zentralbefehl gibt:** ein neu angelegtes Licht
+/// ist sofort dabei, ohne dass jemand etwas konfiguriert.
+///
+/// Eine gepflegte Liste veraltete — der Nutzer hängt eine Lampe dazu, sie fehlt
+/// im Zentralbefehl, und niemand merkt es, bis das Haus beim Weggehen nicht
+/// dunkel wird. Deshalb wird der Satz abgeleitet und nicht gespeichert.
+#[tokio::test]
+async fn ein_neues_licht_ist_ohne_zutun_im_zentralbefehl() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    assert_eq!(lichter.len(), 2);
+
+    let (kode, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zentral/lichter/schalten",
+        Some(json!({ "an": false })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(antwort["gesendet"], json!(2));
+
+    for name in ["licht.Eins", "licht.Zwei"] {
+        assert_eq!(
+            aufbau.naechster_befehl(),
+            Some(Befehl::Schalten {
+                datenpunkt: DatenpunktId::neu(name),
+                wert: Wert::Digital(false),
+            })
+        );
+    }
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// „Alle Lichter" meint Lichter — keinen Rollladen und keinen Sensor.
+///
+/// Gefiltert wird über `Geraeteart::schaltbar`, dieselbe Eigenschaft, an der
+/// auch die Oberfläche ihre Kachel festmacht. Niemand fragt nach
+/// `art == "licht"`: eine neue schaltbare Art soll hier nichts kosten.
+#[tokio::test]
+async fn zentralbefehle_treffen_nur_ihre_eigene_art() {
+    let aufbau = aufbauen_mit(bestueckung_mit_zwei_antrieben());
+
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "licht.kueche" })),
+    )
+    .await;
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/kanaele/{EINGANG}/zuordnung"),
+        Some(json!({ "datenpunkt": "melder.flur" })),
+    )
+    .await;
+    for (kanal, name) in [("mock.p2.k3", "rollladen.auf"), ("mock.p2.k4", "rollladen.ab")] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+
+    for rumpf in [
+        json!({ "name": "Deckenlicht", "art": "licht",
+                "datenpunkte": { "schalten": "licht.kueche" } }),
+        json!({ "name": "Bewegung", "art": "sensor",
+                "datenpunkte": { "messwert": "melder.flur" } }),
+        json!({ "name": "Südfenster", "art": "rollladen",
+                "datenpunkte": { "auf": "rollladen.auf", "ab": "rollladen.ab" } }),
+    ] {
+        let (kode, _) = anfragen(&aufbau.router(), "POST", "/api/geraete", Some(rumpf)).await;
+        assert_eq!(kode, StatusCode::CREATED);
+    }
+
+    // Nur das Licht — der Sensor meldet, er schaltet nicht, und der Antrieb
+    // wird gefahren.
+    let (_, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zentral/lichter/schalten",
+        Some(json!({ "an": true })),
+    )
+    .await;
+    assert_eq!(antwort["gesendet"], json!(1));
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.kueche"),
+            wert: Wert::Digital(true),
+        })
+    );
+    assert_eq!(aufbau.naechster_befehl(), None);
+
+    // Und umgekehrt nur der Antrieb. Der Befehl fährt durch — eine Ziehgeste
+    // hat kein Halten, also gibt es hier keinen getasteten Befehl.
+    let (_, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zentral/rollladen/fahren",
+        Some(json!({ "fahrt": "ab" })),
+    )
+    .await;
+    assert_eq!(antwort["gesendet"], json!(1));
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Fahren {
+            datenpunkt: DatenpunktId::neu("rollladen.auf"),
+            fahrt: Fahrt::Ab,
+            dauer: Hoechstdauer::Voll,
+        })
+    );
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Ein Haus ohne Antriebe: der Zentralbefehl hat keinen Adressaten und sagt das.
+///
+/// Die Oberfläche zeigt die Kachel dann gar nicht erst — ein Bedienelement, das
+/// nichts befehligt, ist schlechter als keins. Kommt der Befehl trotzdem an,
+/// ist die Antwort 409 wie bei einer leeren Gruppe: der Antrag ist wohlgeformt,
+/// entgegen steht die Anlage.
+#[tokio::test]
+async fn ein_zentralbefehl_ohne_geraete_sagt_ab() {
+    let aufbau = aufbauen();
+    zwei_lichter(&aufbau).await;
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zentral/rollladen/fahren",
+        Some(json!({ "fahrt": "ab" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CONFLICT);
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Der Halt geht denselben Weg wie jede andere Fahrt — er ist kein Sonderweg.
+#[tokio::test]
+async fn der_zentrale_halt_ist_ein_gewoehnlicher_fahrbefehl() {
+    let aufbau = aufbauen();
+
+    for (kanal, name) in [(AUSGANG, "rollladen.auf"), (ANDERER_AUSGANG, "rollladen.ab")] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+    anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "rollladen.auf", "ab": "rollladen.ab" },
+        })),
+    )
+    .await;
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zentral/rollladen/fahren",
+        Some(json!({ "fahrt": "halt" })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Fahren {
+            datenpunkt: DatenpunktId::neu("rollladen.auf"),
+            fahrt: Fahrt::Halt,
+            dauer: Hoechstdauer::Voll,
+        })
+    );
+}

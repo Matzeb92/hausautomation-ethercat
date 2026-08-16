@@ -25,6 +25,10 @@ import {
   positionstext,
   fuellhoehe,
   ziehbarkeit,
+  ziehrichtung,
+  griffweg,
+  ZIEHSCHWELLE_ANTEIL,
+  ZIEHSCHWELLE_MINDESTWEG,
   HALTE_HOECHSTDAUER,
   NACHSCHUBTAKT,
   zustandAbleiten,
@@ -639,6 +643,55 @@ pruefen("Die Kette sagt, ob noch etwas unterwegs ist", async () => {
   gleich(kette.offen, 1, "während");
   await lauf;
   gleich(kette.offen, 0, "danach");
+});
+
+// ----- Die Ziehgeste der Zentralbefehle --------------------------------------
+
+pruefen("Ein Antippen ohne Weg löst keinen Zentralbefehl aus", () => {
+  gleich(ziehrichtung(0, 600), null, "Richtung");
+  gleich(ziehrichtung(3, 600), null, "Richtung");
+  gleich(ziehrichtung(-3, 600), null, "Richtung");
+});
+
+pruefen("Diesseits der Schwelle passiert nichts", () => {
+  // 600 breit, halbe Bahn 300, Anteilsschwelle 120 — über dem Mindestweg.
+  const schwelle = 300 * ZIEHSCHWELLE_ANTEIL;
+  gleich(ziehrichtung(schwelle - 1, 600), null, "knapp davor");
+  gleich(ziehrichtung(-(schwelle - 1), 600), null, "knapp davor, links");
+});
+
+pruefen("Jenseits der Schwelle löst die gezogene Richtung aus", () => {
+  const schwelle = 300 * ZIEHSCHWELLE_ANTEIL;
+  gleich(ziehrichtung(schwelle, 600), "rechts", "rechts");
+  gleich(ziehrichtung(-schwelle, 600), "links", "links");
+  gleich(ziehrichtung(9999, 600), "rechts", "weit rechts");
+});
+
+pruefen("Auf schmaler Bahn gilt der Mindestweg", () => {
+  // 120 breit, halbe Bahn 60, Anteilsschwelle 24 — darunter greift der
+  // Mindestweg. Sonst wäre die Geste am Handy ein paar Millimeter.
+  gleich(ziehrichtung(30, 120), null, "unter dem Mindestweg");
+  gleich(ziehrichtung(ZIEHSCHWELLE_MINDESTWEG, 120), "rechts", "am Mindestweg");
+});
+
+pruefen("Ohne Bahnbreite löst nichts aus", () => {
+  // Beim ersten Zeichnen und in einer verborgenen Ansicht ist die Bahn null
+  // breit. Ein Zentralbefehl aus einer ungemessenen Bahn wäre geraten.
+  gleich(ziehrichtung(500, 0), null, "keine Breite");
+  gleich(ziehrichtung(500, NaN), null, "keine Zahl");
+});
+
+pruefen("Der Griff läuft nicht aus seiner Bahn", () => {
+  gleich(griffweg(50, 600), 50, "innerhalb");
+  gleich(griffweg(9999, 600), 300, "rechts begrenzt");
+  gleich(griffweg(-9999, 600), -300, "links begrenzt");
+});
+
+pruefen("Der begrenzte Griff nimmt den Befehl nicht zurück", () => {
+  // Der Griff zeigt den Weg an, er ist nicht der Weg. Ein Finger weit außerhalb
+  // der Bahn löst weiterhin aus, obwohl der Griff längst steht.
+  gleich(ziehrichtung(9999, 600), "rechts", "Richtung");
+  gleich(griffweg(9999, 600), 300, "Griff steht am Rand");
 });
 
 // ----- Ergebnis zeigen -------------------------------------------------------

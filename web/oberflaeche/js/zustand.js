@@ -394,3 +394,66 @@ export function ziehbarkeit(geraet) {
   }
   return { ziehbar: true, grund: null };
 }
+
+// ----- Die Ziehgeste der Zentralbefehle --------------------------------------
+
+/**
+ * Wie weit gezogen werden muss, damit ein Zentralbefehl auslöst — als Anteil
+ * der **halben** Bahn.
+ *
+ * Die Geste ist der ganze Schutz. „Alle Rollladen ab" ist ein Befehl an das
+ * ganze Haus, und ein Knopf dafür wäre im Vorbeigehen ausgelöst; deshalb
+ * verlangt `docs/gestaltung.md` hier eine bewusste Geste statt eines
+ * Tastendrucks. Ein Schwellenwert, den man mit einem Streifen erreicht, wäre
+ * derselbe Knopf mit mehr Schritten.
+ */
+export const ZIEHSCHWELLE_ANTEIL = 0.4;
+
+/**
+ * Und mindestens so viele Pixel, unabhängig von der Bahnbreite.
+ *
+ * Auf einem schmalen Handy wären 40 % einer halben Bahn ein paar Millimeter —
+ * weniger als das Wackeln beim Antippen. Die zwei Bedingungen zusammen sind
+ * dasselbe Maß auf jedem Gerät: ein Weg, den nur zurücklegt, wer ihn meint.
+ */
+export const ZIEHSCHWELLE_MINDESTWEG = 44;
+
+/**
+ * Deutet einen Ziehweg: `null`, `"links"` oder `"rechts"`.
+ *
+ * `null` heißt **nichts tun** — der Griff federt zurück in die Mitte und kein
+ * Befehl geht hinaus. Das ist der Normalfall bei jedem Antippen und bei jedem
+ * versehentlichen Streifen.
+ *
+ * Die Bahnbreite ist die **ganze** Bahn; gezogen wird aus ihrer Mitte, also
+ * steht die Schwelle auf der halben.
+ *
+ * @param {number} weg      Waagerechter Weg vom Mittelpunkt, in Pixeln.
+ *                          Negativ ist nach links.
+ * @param {number} breite   Breite der ganzen Bahn, in Pixeln.
+ * @returns {"links"|"rechts"|null}
+ */
+export function ziehrichtung(weg, breite) {
+  // Eine Bahn ohne Breite gibt es beim ersten Zeichnen und in einer verborgenen
+  // Ansicht. Dann löst nichts aus — geraten wird nicht.
+  if (!Number.isFinite(weg) || !Number.isFinite(breite) || breite <= 0) return null;
+
+  const schwelle = Math.max((breite / 2) * ZIEHSCHWELLE_ANTEIL, ZIEHSCHWELLE_MINDESTWEG);
+  if (Math.abs(weg) < schwelle) return null;
+  return weg < 0 ? "links" : "rechts";
+}
+
+/**
+ * Wie weit der Griff dem Finger folgen darf, in Pixeln — er läuft nicht aus
+ * seiner Bahn heraus.
+ *
+ * Der Griff zeigt den Weg an, er ist nicht der Weg: ausgelöst wird über
+ * [`ziehrichtung`] am tatsächlich zurückgelegten Weg. Beides zu vermengen
+ * hieße, dass ein Finger, der über den Rand hinausgeht, den Befehl wieder
+ * zurücknähme.
+ */
+export function griffweg(weg, breite) {
+  if (!Number.isFinite(weg) || !Number.isFinite(breite) || breite <= 0) return 0;
+  const rand = breite / 2;
+  return Math.min(rand, Math.max(-rand, weg));
+}

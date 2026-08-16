@@ -406,6 +406,46 @@ soll auch niemand laden.
 Aus demselben Grund braucht eine Gruppenänderung kein `stand_erneuern`:
 Zuordnung, Verknüpfungen und Fahrpaare ändern sich dabei nicht.
 
+### Zentralbefehle werden abgeleitet, nicht gespeichert
+
+„Alle Lichter" und „Alle Rollladen" sind **kein** Datensatz: keine Gruppe mit
+einem Haken „zentral", keine eigene Tabelle, keine Migration. Sie sind eine
+Feststellung — alles im Haus, was schaltbar ist, beziehungsweise alles, was
+fahrbar ist.
+
+Der Grund ist der Fehlerfall. Eine gespeicherte Liste veraltet: der Nutzer hängt
+eine Lampe dazu, sie fehlt im Zentralbefehl, und niemand merkt es, bis das Haus
+beim Weggehen nicht dunkel wird. Das ist dieselbe Trennung wie unter „Wie die
+Zuordnung entsteht" — was der Nutzer über seine Installation weiß, gehört in die
+Oberfläche; was am Bus hängt, ist keine Konfiguration, sondern eine
+Feststellung.
+
+Eine **Gruppe** bleibt daneben sinnvoll und ist nicht dasselbe: sie ist der
+Ausschnitt, den der Nutzer wählt („Südseite"). Der Zentralbefehl ist die
+Gesamtheit, die er nicht wählt.
+
+Technisch ist er trotzdem eine `Gruppe` — nur kommt die Mitgliedschaft aus einem
+Filter über `Geraeteart::schaltbar` beziehungsweise `fahrbar` statt aus
+`gruppe_geraet`. Danach läuft alles gleich: ein Befehl je Gerät, dieselbe Queue,
+dasselbe `befehl_senden`. Ein eigener Typ wäre ein zweiter Weg dort, wo es
+keinen zweiten geben soll. Der Satz ist durch den Filter von Bauart her
+einheitlich, die Gemischt-Regel kann also gar nicht greifen, und ein Sensor
+fällt heraus, weil er weder schaltbar noch fahrbar ist.
+
+**Es gibt kein `GET /api/zentral`.** Was dazugehört, sagt `GET /api/geraete` je
+Zeile über `schaltbar` und `fahrbar` — dieselbe Eigenschaft, aus der der Filter
+liest. Ein zweiter Weg dafür wäre eine zweite Stelle, an der entschieden wird,
+was dazugehört, und zwei solche Stellen laufen auseinander.
+
+Aufgefächert wird im **Backend** und nicht im Browser: N einzelne Anfragen aus
+der Oberfläche hießen, dass eine verlorene Anfrage das halbe Haus stehen ließe.
+
+Ein Zentralfahrbefehl ist immer ein **durchfahrender** (`Hoechstdauer::Voll`).
+Eine Ziehgeste hat kein Gedrückthalten, und ein getasteter Befehl ohne
+jemanden, der ihn nachschickt, endete nach 300 ms wie ein Wackelkontakt. Dass
+eine solche Fahrt sich anhalten lassen muss, trägt der zentrale Halt in
+`docs/gestaltung.md`.
+
 ## Fahrpaare: woher die Sicherheitsschicht von zwei Richtungen weiß
 
 Die Richtungsverriegelung muss beim Schreiben ins Prozessabbild greifen, also

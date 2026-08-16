@@ -84,6 +84,14 @@
   <main>
     <!-- ----- Bedienung ------------------------------------------------- -->
     <section id="ansicht-bedienung" class="ansicht">
+      <!-- Von weit nach eng: erst das ganze Haus, dann die Gruppen, dann die
+           Räume. Die Zentralbefehle verlangen eine Ziehgeste und keinen
+           Tastendruck — „Alle Rollladen ab" gilt dem ganzen Haus und darf nicht
+           im Vorbeigehen ausgelöst sein. -->
+      <section id="zentralzeile" class="raumzeile" hidden>
+        <h2 class="raumname">Alles</h2>
+        <div id="zentral" class="geraete"></div>
+      </section>
       <!-- Die Gruppen stehen über den Räumen: sie fassen zusammen, was
            darunter einzeln steht. -->
       <section id="gruppenzeile" class="raumzeile" hidden>

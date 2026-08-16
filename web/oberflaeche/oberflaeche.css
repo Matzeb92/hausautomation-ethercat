@@ -385,6 +385,103 @@ main {
 }
 
 /*
+ * Die Zentralkachel: Sinnbild und Name oben, darunter die Ziehbahn.
+ *
+ * Sie traegt wie die Gruppenkachel **keinen** Zustand — die fuenf Zustaende
+ * gelten je Geraet. Was sie sagt, ist eine Auszaehlung.
+ */
+.kachel-zentral {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--abstand);
+  background: var(--aus-grund);
+  border-color: var(--aus-rand);
+}
+
+.zentral-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand);
+  min-width: 0;
+}
+
+/*
+ * Die Bahn, aus deren Mitte gezogen wird.
+ *
+ * Beide Enden tragen ihre Beschriftung — was ein Zug nach links bedeutet, darf
+ * nicht im Kopf des Bedieners stehen muessen. Aus zwei Metern erkennbar ist das
+ * Zeichen, den Rest liest, wer davorsteht.
+ */
+.zentralbahn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--abstand);
+  min-height: var(--tastenmass);
+  padding: 0 var(--abstand);
+  border-radius: var(--rundung);
+  border: var(--rand) solid var(--flaeche-rand);
+  background: var(--bahn);
+  /* Waagerechtes Wischen gehoert der Geste und nicht dem Rollen der Seite. */
+  touch-action: none;
+}
+
+.zentral-ende {
+  color: var(--text-leise);
+  font-size: var(--schrift-klein);
+  white-space: nowrap;
+  /* Der Griff laeuft darueber hinweg; die Beschriftung faengt keinen Finger. */
+  pointer-events: none;
+}
+
+/*
+ * Der Griff. Er ueberragt seine Bahn beidseitig — ein Griff, der schmaler ist
+ * als die Bahn, wirkt aufgesetzt (`docs/gestaltung.md`).
+ *
+ * Er sitzt absolut in der Mitte und wird ueber `transform` bewegt: eine
+ * Aenderung an `left` liesse den Browser das Layout neu rechnen, und zwar in
+ * jedem Zeigerereignis.
+ */
+.zentral-griff {
+  position: absolute;
+  left: 50%;
+  margin-left: calc(var(--tastenmass) / -2);
+  min-width: var(--tastenmass);
+  min-height: calc(var(--tastenmass) + 8px);
+  border-radius: var(--rundung);
+  border: var(--rand) solid var(--neutral);
+  background: var(--flaeche);
+  color: var(--text);
+  font-size: var(--schrift-gross);
+  line-height: 1;
+  cursor: grab;
+  /* Kein Uebergang waehrend des Ziehens: der Griff soll am Finger kleben. Das
+     Zurueckfedern ist ohne Animation ein Sprung, und das ist hier richtig —
+     eine Feder saehe aus, als geschaehe noch etwas. */
+  touch-action: none;
+}
+
+.zentral-griff:active {
+  cursor: grabbing;
+}
+
+/*
+ * Geladen: ab hier loest das Loslassen aus.
+ *
+ * Das gehoert sichtbar. Sonst ist die Schwelle eine Zahl, die nur der Code
+ * kennt, und der Bediener erfaehrt erst am Ergebnis, ob er weit genug gezogen
+ * hat.
+ */
+.zentralbahn[data-geladen="ja"] {
+  border-color: var(--neutral);
+}
+
+.zentralbahn[data-geladen="ja"] .zentral-griff {
+  border-color: var(--text);
+}
+
+/*
  * Die Gruppenkachel.
  *
  * Sie traegt **keinen** Zustand: die fuenf Zustaende gelten je Geraet, und fuenf

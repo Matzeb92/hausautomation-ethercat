@@ -309,12 +309,71 @@ Griff, der schmaler ist als die Bahn, wirkt aufgesetzt.
 
 ### Zentralbefehle
 
+> **Stand heute: gebaut.** Was hier steht, beschreibt den Zustand und nicht mehr
+> das Ziel. Eine Erweiterung gegenüber dem Entwurf ist unten vermerkt.
+
 "Alle Lichter" und "Alle Rollladen", jeweils mit Symbol und lesbarem Namen —
 aus zwei Metern erkennbar, ohne den Kleintext zu lesen.
 
 Beide verlangen eine **bewusste Ziehgeste**, keinen Tastendruck. Der
 Rollladen-Schieber lässt sich aus der Mitte nach beiden Seiten ziehen (auf /
 ab), damit es keinen Mischfall gibt, in dem eine Richtung fehlt.
+
+**Beide Zentralbefehle bekommen dieselbe Geste**, auch das Licht: links ist
+„aus" beziehungsweise „auf", rechts „an" beziehungsweise „ab". Zwei
+verschiedene Gesten für zwei nebeneinanderliegende Kacheln wären zwei Dinge zu
+lernen, und der Mischfall-Grund gilt beim Licht genauso — „alle an" muss
+erreichbar sein, ohne dass es dafür einen Modus gibt.
+
+Beim Rollladen ist die Bahn bewusst **waagerecht** und nicht senkrecht wie der
+Positionsschieber der Detailansicht: das hier ist ein Richtungs- und kein
+Positionsregler. Zwei senkrechte Schieber mit verschiedener Bedeutung wären
+eine Falle; ▲ und ▼ an den Enden tragen die Zuordnung.
+
+**Die Schwelle ist die Geste.** Ausgelöst wird erst jenseits von 40 % der halben
+Bahn, mindestens aber 44 px — die zwei Bedingungen zusammen sind dasselbe Maß
+auf jedem Gerät. Auf einem schmalen Handy wären 40 % einer halben Bahn ein paar
+Millimeter, weniger als das Wackeln beim Antippen; ein Schwellenwert, den man
+mit einem Streifen erreicht, wäre derselbe Knopf mit mehr Schritten. Die Zahlen
+stehen in `js/zustand.js` und haben ihre Behauptungen in `pruefung.html`.
+
+Ab der Schwelle sagt die Bahn es an: der Rand wird kräftiger. Sonst ist die
+Schwelle eine Zahl, die nur der Code kennt, und der Bediener erfährt erst am
+Ergebnis, ob er weit genug gezogen hat.
+
+**Während des Ziehens geht nichts hinunter** — dieselbe Regel wie beim
+Positionsschieber, erst das Loslassen erzeugt einen Befehl. Der Griff federt
+danach immer in die Mitte zurück: er ist ein Auslöser und kein Zustand. Ein
+abgebrochener Zeiger löst **nicht** aus; ein Befehl an das ganze Haus, den
+niemand bestätigt hat, wäre geraten.
+
+**Die Kachel zeigt keinen Zustand**, wie die Gruppenkachel und aus demselben
+Grund. Was sie zeigt, ist eine Auszählung.
+
+Ein Zentralbefehl, für den es kein Gerät gibt, steht **gar nicht** da: ein
+Bedienelement, das nichts befehligt, ist schlechter als keins.
+
+#### Der zentrale Halt
+
+**Nicht im Entwurf, beim Bauen dazugekommen.** Eine ausgelöste Zentralfahrt
+fährt jeden Antrieb bis in die Endlage, und ohne diesen Griff gäbe es keinen
+Weg, sie alle wieder anzuhalten — nur einzeln, Kachel für Kachel.
+
+Antippen des ruhenden Griffs hält an. Er braucht kein eigenes Bedienelement: der
+Griff steht in der Mitte genau dort, wo der Finger ohnehin ansetzt. Das
+widerspricht dem „kein Tastendruck" nicht — das galt dem Zentral*befehl*. Halt
+ist die sichere Richtung und muss leicht erreichbar sein.
+
+Beim Licht gibt es nichts anzuhalten; ein Antippen tut dort **nichts**. Lieber
+keine Wirkung als eine geratene.
+
+#### Über die Tastatur
+
+Der Griff ist eine Taste und kein `div`: ein Bedienelement, das nur auf einen
+Zeiger hört, ist für Tastatur und Sprachausgabe totes Blech. Die Pfeiltasten
+sind das Gegenstück zur Ziehrichtung, Eingabe und Leertaste halten an. Was es
+**nicht** gibt, ist ein Auslösen über einen einzigen Druck ohne Richtung — genau
+das wäre der Knopf, den dieser Abschnitt ausschließt.
 
 ---
 
