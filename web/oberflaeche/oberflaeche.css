@@ -385,6 +385,37 @@ main {
 }
 
 /*
+ * Die Szenenkachel: ein Knopf, mehr nicht.
+ *
+ * Sie traegt **keinen** Zustand — eine Szene ist eine Handlung und kein Geraet.
+ * Ob das Haus gerade so dasteht, wie die Szene es haette, weiss niemand: der
+ * Bediener kann danach jede Lampe einzeln umgeschaltet haben. Eine Kachel, die
+ * „aktiv" behauptete, wuerde luegen, sobald das geschieht.
+ */
+.kachel-szene {
+  background: var(--aus-grund);
+  border-color: var(--aus-rand);
+  color: var(--text);
+  text-align: left;
+}
+
+/*
+ * Die Ziele einer Szene, nach Raeumen gegliedert — wie die Mitgliederwahl der
+ * Gruppen, und deshalb mit denselben Klassen fuer Kasten und Zeile.
+ */
+.zielwahl {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--abstand);
+}
+
+.zielprozent {
+  width: 5em;
+}
+
+/*
  * Die Zentralkachel: Sinnbild und Name oben, darunter die Ziehbahn.
  *
  * Sie traegt wie die Gruppenkachel **keinen** Zustand — die fuenf Zustaende

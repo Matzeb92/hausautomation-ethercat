@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
-use ha_konfiguration::{Befund, Herkunft, KonfigFehler, Konfiguration, SCHEMA_VERSION};
+use ha_konfiguration::{
+    Befund, Herkunft, KonfigFehler, Konfiguration, SzenenschrittZeile, SCHEMA_VERSION,
+};
 
 const JETZT: i64 = 1_800_000_000;
 
@@ -843,7 +845,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 9);
+    assert_eq!(SCHEMA_VERSION, 10);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -1581,5 +1583,141 @@ fn eine_gruppe_nimmt_kein_unbekanntes_und_kein_doppeltes_mitglied() {
     // zurueckgenommen, was angefangen war.
     assert!(konfiguration.gruppen().expect("Gruppen")[0]
         .mitglieder
+        .is_empty());
+}
+
+/// Szenen überstehen Export und Import, und die Ziele kommen unverändert
+/// zurück — auch die Position, die keine Wahrheitsangabe ist.
+#[test]
+fn szenen_ueberstehen_export_und_import() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let wohnen = konfiguration.raum_anlegen("Wohnen").expect("Raum");
+    let licht = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht",
+            "licht",
+            Some(wohnen),
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
+        )
+        .expect("Geraet anlegen");
+    let zweites = konfiguration
+        .geraet_anlegen(
+            "Stehlampe",
+            "licht",
+            None,
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.treppe"))]),
+        )
+        .expect("Geraet anlegen");
+
+    let szene = konfiguration.szene_anlegen("Fernsehen").expect("Szene");
+    konfiguration
+        .szene_schritte_setzen(
+            szene,
+            &[
+                SzenenschrittZeile {
+                    geraet_id: licht,
+                    art: String::from("schalten"),
+                    wert: 0,
+                },
+                SzenenschrittZeile {
+                    geraet_id: zweites,
+                    art: String::from("schalten"),
+                    wert: 1,
+                },
+            ],
+        )
+        .expect("Schritte");
+
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+    assert_eq!(sicherung.szenen.len(), 1);
+    // Namen statt Nummern, und der Raum gehört dazu.
+    let schritte = &sicherung.szenen[0].schritte;
+    assert_eq!(schritte[0].geraet, "Deckenlicht");
+    assert_eq!(schritte[0].raum.as_deref(), Some("Wohnen"));
+    assert_eq!(schritte[1].raum, None);
+
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("importieren");
+
+    let nachher = andere.szenen().expect("Szenen");
+    assert_eq!(nachher.len(), 1);
+    assert_eq!(nachher[0].name, "Fernsehen");
+    assert_eq!(nachher[0].schritte.len(), 2);
+    let werte: Vec<i64> = nachher[0].schritte.iter().map(|s| s.wert).collect();
+    assert_eq!(werte, vec![0, 1]);
+}
+
+/// Ein Gerät hat höchstens **ein** Ziel je Szene: welches gälte, entschiede
+/// sonst die Reihenfolge. Und ein Gerät, das es nicht gibt, wird abgewiesen.
+#[test]
+fn eine_szene_nimmt_kein_doppeltes_und_kein_unbekanntes_geraet() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let licht = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht",
+            "licht",
+            None,
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
+        )
+        .expect("Geraet anlegen");
+    let szene = konfiguration.szene_anlegen("Abend").expect("Szene");
+
+    let schritt = |wert| SzenenschrittZeile {
+        geraet_id: licht,
+        art: String::from("schalten"),
+        wert,
+    };
+
+    assert!(matches!(
+        konfiguration.szene_schritte_setzen(szene, &[schritt(0), schritt(1)]),
+        Err(KonfigFehler::GeraetDoppeltInSzene(_))
+    ));
+    assert!(matches!(
+        konfiguration.szene_schritte_setzen(
+            szene,
+            &[SzenenschrittZeile {
+                geraet_id: 9999,
+                art: String::from("schalten"),
+                wert: 1,
+            }],
+        ),
+        Err(KonfigFehler::GeraetUnbekannt(9999))
+    ));
+
+    // Und die Szene steht unverändert da.
+    assert!(konfiguration.szenen().expect("Szenen")[0]
+        .schritte
+        .is_empty());
+}
+
+/// Ein gelöschtes Gerät nimmt seinen Schritt mit, eine gelöschte Szene kein
+/// Gerät.
+#[test]
+fn eine_szene_besitzt_ihre_geraete_nicht() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let licht = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht",
+            "licht",
+            None,
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
+        )
+        .expect("Geraet anlegen");
+    let szene = konfiguration.szene_anlegen("Abend").expect("Szene");
+    konfiguration
+        .szene_schritte_setzen(
+            szene,
+            &[SzenenschrittZeile {
+                geraet_id: licht,
+                art: String::from("schalten"),
+                wert: 1,
+            }],
+        )
+        .expect("Schritte");
+
+    assert!(konfiguration.geraet_loeschen(licht).expect("loeschen"));
+    assert!(konfiguration.szenen().expect("Szenen")[0]
+        .schritte
         .is_empty());
 }

@@ -15,10 +15,29 @@ Drei klar getrennte Bereiche.
   der Geräte zählt dabei **je Raum**: über die Raumgrenze schiebt kein Pfeil,
   sondern die Raumauswahl an der Gerätezeile. „Ohne Raum" ist eine Zeile wie
   jede andere und hat eine eigene Reihenfolge
-- Von weit nach eng: **Zentralbefehle**, **Gruppen**, dann die Räume
+- Von weit nach eng: **Szenen**, **Zentralbefehle**, **Gruppen**, dann die Räume
 - Große Bedienflächen, für Finger ausgelegt
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
+
+### Szenen am Panel
+
+Ganz oben, über den Zentralbefehlen: einen Zustand herzustellen ist im Alltag
+häufiger, als ein einzelnes Gerät zu bedienen.
+
+Eine Szene ist ein **Knopf**, kein Ziehen. Das ist der Unterschied zum
+Zentralbefehl und er ist beabsichtigt: „Fernsehen" ist benannt und bestimmt und
+rührt nur an, was in ihm steht — die Ziehgeste ist der Schutz gegen die große,
+versehentliche Handlung, und eine Szene ist keine.
+
+Die Kachel trägt **keinen Zustand**, auch kein „aktiv". Ob das Haus gerade so
+dasteht, wie die Szene es hätte, weiß niemand: der Bediener kann danach jede
+Lampe einzeln umgeschaltet haben. Sie nennt die Zahl ihrer Ziele.
+
+Eine Szene ohne Ziele steht nicht da — der Knopf täte nichts.
+
+Bleibt ein Schritt liegen — ein Antrieb, dessen Position unbekannt ist —, wird
+er **gemeldet**. Der Rest läuft.
 
 ### Zentralbefehle am Panel
 
@@ -112,7 +131,7 @@ Einmessen zu sehen, welche Lampe an welchem Kanal hängt.
 Die Konfiguration ist lang, und am Touch-Panel ist ein langer Rollweg die
 teuerste Bedienung, die es gibt: er braucht beide Hände oder mehrere Wische,
 und unterwegs weiß niemand mehr, wo er ist. Deshalb steht links eine Leiste
-mit fünf Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
+mit sieben Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
 Abschnitt zur Zeit, der auf einen Blick passt.
 
 | Eintrag | Inhalt |
@@ -121,6 +140,7 @@ Abschnitt zur Zeit, der auf einen Blick passt.
 | Räume | anlegen, umbenennen, sortieren |
 | Lichter, Schalter, Geräte | Geräte samt Abschaltgrenze, Fahrdauer und „von Hand verstellbar"; nach Räumen gegliedert und darin sortierbar |
 | Gruppen | mehrere Geräte unter einem Namen, Mitglieder als Ankreuzliste |
+| Szenen | benannte Zielzustände, ein Ziel je Gerät |
 | Verknüpfungen | Eingang auf Ausgang, und Wandtaster auf Antriebe |
 | Sicherung | Konfiguration als Datei sichern und einspielen |
 
@@ -164,6 +184,24 @@ nichts"), damit eine gemischte Gruppe nicht wie eine kaputte aussieht.
 
 Eine Gruppe zu löschen löscht kein Gerät: sie ist eine Zusammenstellung und
 kein Besitz.
+
+### Szenen
+
+Ein benannter Satz von Zielzuständen, am Panel per Knopf abrufbar. Je Gerät
+**ein** Ziel: an oder aus beim Licht, eine Position beim Antrieb. Ein Sensor
+steht nicht zur Wahl — er meldet, er wird nicht gestellt.
+
+Jedes Gerät hat dabei **drei** Möglichkeiten und nicht zwei: „nicht in der
+Szene" ist etwas anderes als „aus". Eine Szene stellt her, was in ihr steht, und
+rührt den Rest nicht an; ohne diesen dritten Zustand müsste jede Szene das ganze
+Haus beschreiben, und jedes neue Gerät müsste in jede Szene nachgetragen werden.
+
+Übernommen wird der **ganze Satz** auf einmal, wie bei den Mitgliedern einer
+Gruppe: der Nutzer sieht alles und bestätigt, was danach gelten soll.
+
+Ein Ziel, das zur Geräteart nicht passt — eine Position auf einem Licht —, wird
+abgewiesen: es ginge beim Abruf ins Leere, und die Szene täte stillschweigend
+weniger als sie verspricht.
 
 ### Verknüpfungen
 

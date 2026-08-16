@@ -2378,3 +2378,276 @@ async fn der_zentrale_halt_ist_ein_gewoehnlicher_fahrbefehl() {
         })
     );
 }
+
+// ----- Szenen --------------------------------------------------------------
+
+async fn szene_mit(aufbau: &Aufbau, name: &str, schritte: Value) -> i64 {
+    let (kode, szene) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/szenen",
+        Some(json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+    let id = szene["id"].as_i64().expect("Nummer");
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/szenen/{id}/schritte"),
+        Some(json!({ "schritte": schritte })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+    id
+}
+
+/// **Die Kernzusage der Szene:** ein gewöhnlicher Befehl je Schritt, in
+/// dieselbe Queue — und je nach Ziel ein anderer. Kein Sammelbefehl.
+#[tokio::test]
+async fn eine_szene_legt_je_schritt_einen_gewoehnlichen_befehl_in_die_queue() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+
+    let szene = szene_mit(
+        &aufbau,
+        "Fernsehen",
+        json!([
+            { "geraet_id": lichter[0], "art": "schalten", "wert": 0 },
+            { "geraet_id": lichter[1], "art": "schalten", "wert": 1 },
+        ]),
+    )
+    .await;
+
+    let (kode, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/szenen/{szene}/abrufen"),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(antwort["gesendet"], json!(2));
+    assert_eq!(antwort["uebersprungen"], json!([]));
+
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.Eins"),
+            wert: Wert::Digital(false),
+        })
+    );
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.Zwei"),
+            wert: Wert::Digital(true),
+        })
+    );
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Eine Zielposition auf einem Antrieb, dessen Position unbekannt ist, wird
+/// **gemeldet** statt im Zyklus zu verpuffen.
+///
+/// Beim einzelnen Gerät sperrt die Oberfläche vorher und schreibt den Grund
+/// hin. Eine Szene hat diesen Schutz nicht: ein Knopf steht für N Geräte, und
+/// ein Schritt, der wortlos verschwindet, ist genau das, was eine Szene
+/// tückisch macht — sie tut ja etwas.
+#[tokio::test]
+async fn ein_szenenschritt_ohne_position_wird_gemeldet_statt_verworfen() {
+    let aufbau = aufbauen();
+
+    for (kanal, name) in [(AUSGANG, "rollladen.auf"), (ANDERER_AUSGANG, "rollladen.ab")] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+    let (_, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "rollladen.auf", "ab": "rollladen.ab" },
+        })),
+    )
+    .await;
+    let id = geraet["id"].as_i64().expect("Nummer");
+
+    let szene = szene_mit(
+        &aufbau,
+        "Abend",
+        json!([{ "geraet_id": id, "art": "position", "wert": 80 }]),
+    )
+    .await;
+
+    // Kein Antriebsstand veröffentlicht: die Position ist unbekannt, wie nach
+    // jedem Neustart.
+    let (kode, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/szenen/{szene}/abrufen"),
+        None,
+    )
+    .await;
+
+    // Nichts ging hinaus, also ist es eine Absage — mit dem Grund im Klartext.
+    assert_eq!(kode, StatusCode::CONFLICT);
+    assert!(
+        antwort["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Position"),
+        "unerwartet: {antwort}"
+    );
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Ist die Position bekannt, entsteht ein ganz gewöhnliches `FahrenNach` —
+/// dasselbe, das auch der Schieber der Detailansicht erzeugt.
+#[tokio::test]
+async fn eine_szene_faehrt_auf_eine_position() {
+    let mut aufbau = aufbauen();
+
+    for (kanal, name) in [(AUSGANG, "rollladen.auf"), (ANDERER_AUSGANG, "rollladen.ab")] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+    let (_, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "rollladen.auf", "ab": "rollladen.ab" },
+        })),
+    )
+    .await;
+    let id = geraet["id"].as_i64().expect("Nummer");
+
+    aufbau.antriebe_melden(
+        &[ha_kern::verteilung::Antriebsstand {
+            position: Some(0),
+            ziel: None,
+            bestromt_auf: std::time::Duration::ZERO,
+            bestromt_ab: std::time::Duration::ZERO,
+            faehrt: false,
+        }],
+        &["rollladen.auf"],
+    );
+
+    let szene = szene_mit(
+        &aufbau,
+        "Abend",
+        json!([{ "geraet_id": id, "art": "position", "wert": 80 }]),
+    )
+    .await;
+
+    let (kode, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/szenen/{szene}/abrufen"),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(antwort["gesendet"], json!(1));
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::FahrenNach {
+            datenpunkt: DatenpunktId::neu("rollladen.auf"),
+            // 80 % nach aussen, 800 Promille nach innen.
+            ziel: 800,
+        })
+    );
+}
+
+/// Ein Ziel außerhalb der Bahn wird beim **Eintragen** abgewiesen, nicht erst
+/// beim Abruf: was die Anlage nie ausführen wird, soll gar nicht erst entstehen.
+#[tokio::test]
+async fn ein_ziel_ausserhalb_der_bahn_kommt_nicht_in_die_szene() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+
+    let (_, szene) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/szenen",
+        Some(json!({ "name": "Abend" })),
+    )
+    .await;
+    let id = szene["id"].as_i64().expect("Nummer");
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/szenen/{id}/schritte"),
+        Some(json!({ "schritte": [
+            { "geraet_id": lichter[0], "art": "position", "wert": 150 },
+        ]})),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+}
+
+/// Ein Ziel, das zur Geräteart nicht passt, entsteht gar nicht erst.
+///
+/// Der Stimmigkeitstrichter fängt es: eine Position auf einem Licht wäre ein
+/// Schritt, der beim Abruf ins Leere ginge, und die Szene täte stillschweigend
+/// weniger als sie verspricht. Geprüft wird dabei der **Zustand** nach dem
+/// Schreiben und nicht der Vorgang — deshalb greift die Regel auch für den
+/// Import einer von Hand bearbeiteten Sicherung, für den sie niemand
+/// geschrieben hat.
+///
+/// Abgewiesen wird nur, weil der Verstoß **neu** ist. Eine Altlast aus einem
+/// älteren Stand bliebe stehen und stünde im Stimmigkeitsbericht; sonst käme
+/// der Nutzer aus seiner Konfiguration nicht mehr heraus.
+#[tokio::test]
+async fn ein_ziel_das_nicht_zur_geraeteart_passt_wird_abgewiesen() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+
+    let (_, szene) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/szenen",
+        Some(json!({ "name": "Abend" })),
+    )
+    .await;
+    let id = szene["id"].as_i64().expect("Nummer");
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/szenen/{id}/schritte"),
+        Some(json!({ "schritte": [
+            { "geraet_id": lichter[0], "art": "position", "wert": 80 },
+        ]})),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    let text = inhalt["fehler"].as_str().unwrap_or_default();
+    assert!(text.contains("Abend"), "unerwartet: {text}");
+    assert!(text.contains("gefahren"), "unerwartet: {text}");
+
+    // Und es ist wirklich nichts entstanden.
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/szenen", None).await;
+    assert!(inhalt["szenen"][0]["schritte"]
+        .as_array()
+        .expect("Liste")
+        .is_empty());
+}

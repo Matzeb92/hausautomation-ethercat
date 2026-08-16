@@ -50,6 +50,7 @@ let datenpunkte = [];
 let verknuepfungen = [];
 let antriebsverknuepfungen = [];
 let gruppen = [];
+let szenen = [];
 
 /** Wird nach jeder Aenderung gerufen, damit die Bedienseite nachzieht. */
 let nachAenderung = () => {};
@@ -383,24 +384,33 @@ export function zeichnen() {
 // ----- Raeume und Geraete ----------------------------------------------------
 
 async function listenLaden() {
-  const [antwortRaeume, antwortGeraete, antwortPunkte, antwortVerknuepfungen, antwortGruppen] =
-    await Promise.all([
-      api.raeume(),
-      api.geraete(),
-      api.datenpunkte(),
-      api.verknuepfungen(),
-      api.gruppen(),
-    ]);
+  const [
+    antwortRaeume,
+    antwortGeraete,
+    antwortPunkte,
+    antwortVerknuepfungen,
+    antwortGruppen,
+    antwortSzenen,
+  ] = await Promise.all([
+    api.raeume(),
+    api.geraete(),
+    api.datenpunkte(),
+    api.verknuepfungen(),
+    api.gruppen(),
+    api.szenen(),
+  ]);
   raeume = [...antwortRaeume.raeume].sort((a, b) => a.reihenfolge - b.reihenfolge);
   geraete = antwortGeraete.geraete;
   datenpunkte = antwortPunkte.datenpunkte;
   verknuepfungen = antwortVerknuepfungen.verknuepfungen;
   antriebsverknuepfungen = antwortVerknuepfungen.antriebsverknuepfungen;
   gruppen = antwortGruppen.gruppen;
+  szenen = antwortSzenen.szenen;
 
   raeumeZeichnen();
   geraeteZeichnen();
   gruppenZeichnen();
+  szenenZeichnen();
   verknuepfungenZeichnen();
   antriebsverknuepfungenZeichnen();
   formularFuellen();
@@ -751,6 +761,209 @@ function mitgliederwahl(gruppe) {
   kasten.append(uebernehmen);
 
   return kasten;
+}
+
+// ----- Szenen ----------------------------------------------------------------
+
+function szenenangabe(szene) {
+  const anzahl = szene.schritte.length;
+  if (anzahl === 0) return "keine Ziele";
+  return anzahl === 1 ? "1 Ziel" : `${anzahl} Ziele`;
+}
+
+function szenenZeichnen() {
+  const liste = document.getElementById("szenen-liste");
+  liste.replaceChildren();
+
+  for (const [stelle, szene] of szenen.entries()) {
+    const zeile = document.createElement("li");
+
+    const name = document.createElement("input");
+    name.className = "fuellt";
+    name.type = "text";
+    name.value = szene.name;
+    name.addEventListener("change", async () => {
+      const { ok } = await vorgang(`Szene ${szene.name}`, () =>
+        api.szeneUmbenennen(szene.id, name.value.trim())
+      );
+      if (!ok) name.value = szene.name;
+    });
+
+    const angabe = document.createElement("span");
+    angabe.className = "leise";
+    angabe.textContent = szenenangabe(szene);
+
+    const hoch = tasteKlein("▲", "Nach oben", stelle === 0, () => szeneVerschieben(stelle, -1));
+    const runter = tasteKlein("▼", "Nach unten", stelle === szenen.length - 1, () =>
+      szeneVerschieben(stelle, 1)
+    );
+
+    const loeschen = document.createElement("button");
+    loeschen.type = "button";
+    loeschen.className = "taste";
+    loeschen.textContent = "Löschen";
+    loeschen.addEventListener("click", async () => {
+      const weiter = await rueckfragen(
+        `Szene ${szene.name} löschen?`,
+        "Die Geräte bleiben erhalten — eine Szene hält nur Zielzustände fest.",
+        "Löschen"
+      );
+      if (!weiter) return;
+      await vorgang(`Szene ${szene.name}`, () => api.szeneLoeschen(szene.id));
+    });
+
+    zeile.append(name, angabe, hoch, runter, loeschen, zielwahl(szene));
+    liste.append(zeile);
+  }
+}
+
+async function szeneVerschieben(stelle, richtung) {
+  const ids = szenen.map((szene) => szene.id);
+  const ziel = stelle + richtung;
+  [ids[stelle], ids[ziel]] = [ids[ziel], ids[stelle]];
+
+  await vorgang("Reihenfolge", () => api.szenenSortieren(ids));
+}
+
+/**
+ * Die Ziele einer Szene, nach Räumen gegliedert.
+ *
+ * # Warum jedes Gerät drei Zustände hat und nicht zwei
+ *
+ * „Nicht in der Szene" ist etwas anderes als „aus". Eine Szene stellt her, was
+ * in ihr steht, und rührt den Rest nicht an — „Fernsehen" soll die Stehlampe
+ * anmachen und den Rollladen fahren, aber das Licht im Bad nicht anfassen.
+ * Ohne diesen dritten Zustand müsste jede Szene das ganze Haus beschreiben.
+ *
+ * Beim Licht ist die Wahl deshalb dreiteilig, beim Antrieb ein Haken plus
+ * Prozentfeld. Der Antrieb bekommt kein „an/aus": er kennt keins.
+ */
+function zielwahl(szene) {
+  const kasten = document.createElement("div");
+  kasten.className = "zielwahl";
+
+  const gesetzt = new Map(szene.schritte.map((schritt) => [schritt.geraet_id, schritt]));
+
+  const nachRaum = new Map();
+  for (const geraet of geraete) {
+    // Ein Sensor hat kein Ziel: er meldet, er wird nicht gestellt.
+    if (!geraet.schaltbar && !geraet.fahrbar) continue;
+    const schluessel = geraet.raum === null || geraet.raum === undefined ? "" : geraet.raum;
+    if (!nachRaum.has(schluessel)) nachRaum.set(schluessel, []);
+    nachRaum.get(schluessel).push(geraet);
+  }
+
+  const raumkasten = (titel, eigene) => {
+    const teil = document.createElement("fieldset");
+    teil.className = "mitgliedergruppe";
+    const beschriftung = document.createElement("legend");
+    beschriftung.textContent = titel;
+    teil.append(beschriftung);
+    for (const geraet of eigene) teil.append(zielzeile(geraet, gesetzt.get(geraet.id)));
+    return teil;
+  };
+
+  for (const raum of raeume) {
+    const eigene = nachRaum.get(raum.id);
+    if (eigene && eigene.length > 0) kasten.append(raumkasten(raum.name, eigene));
+  }
+  const ohneRaum = nachRaum.get("");
+  if (ohneRaum && ohneRaum.length > 0) kasten.append(raumkasten("Ohne Raum", ohneRaum));
+
+  if (nachRaum.size === 0) {
+    const leer = document.createElement("p");
+    leer.className = "leise";
+    leer.textContent = "Noch keine Geräte, für die sich ein Ziel setzen ließe.";
+    kasten.append(leer);
+    return kasten;
+  }
+
+  const uebernehmen = document.createElement("button");
+  uebernehmen.type = "button";
+  uebernehmen.className = "taste";
+  uebernehmen.textContent = "Übernehmen";
+  uebernehmen.addEventListener("click", async () => {
+    const schritte = [];
+    for (const zeile of kasten.querySelectorAll(".zielzeile")) {
+      const geraetId = Number(zeile.dataset.geraet);
+      const art = zeile.dataset.art;
+      if (art === "schalten") {
+        const wahl = zeile.querySelector("select").value;
+        if (wahl === "") continue;
+        schritte.push({ geraet_id: geraetId, art: "schalten", wert: wahl === "an" ? 1 : 0 });
+      } else {
+        if (!zeile.querySelector("input[type=checkbox]").checked) continue;
+        const prozent = Number(zeile.querySelector("input[type=number]").value);
+        if (!Number.isFinite(prozent) || prozent < 0 || prozent > 100) {
+          melden(`Szene ${szene.name}: die Position muss zwischen 0 und 100 % liegen.`, "fehler");
+          return;
+        }
+        schritte.push({ geraet_id: geraetId, art: "position", wert: Math.round(prozent) });
+      }
+    }
+    await vorgang(`Szene ${szene.name}`, () => api.szeneSchritte(szene.id, schritte));
+  });
+  kasten.append(uebernehmen);
+
+  return kasten;
+}
+
+function zielzeile(geraet, schritt) {
+  const zeile = document.createElement("div");
+  zeile.className = "zielzeile mitglied";
+  zeile.dataset.geraet = String(geraet.id);
+  zeile.dataset.art = geraet.fahrbar ? "position" : "schalten";
+
+  const name = document.createElement("span");
+  name.className = "fuellt";
+  name.textContent = geraet.name;
+
+  if (geraet.fahrbar) {
+    // Ein Haken statt eines dritten Eintrags in einer Liste: „in der Szene"
+    // und „auf welche Position" sind zwei Angaben, und beide gehören sichtbar.
+    const haken = document.createElement("input");
+    haken.type = "checkbox";
+    haken.checked = schritt !== undefined;
+    haken.setAttribute("aria-label", `${geraet.name} in dieser Szene`);
+
+    const feld = document.createElement("input");
+    feld.type = "number";
+    feld.min = "0";
+    feld.max = "100";
+    feld.step = "1";
+    feld.inputMode = "numeric";
+    feld.autocomplete = "off";
+    feld.className = "zielprozent";
+    // Der gespeicherte Wert steht in Promille; angezeigt wird Prozent, wie
+    // überall in der Oberfläche.
+    feld.value = schritt ? String(Math.round(schritt.wert / 10)) : "";
+    feld.placeholder = "0–100";
+    feld.setAttribute("aria-label", `${geraet.name}: Zielposition in Prozent`);
+
+    const einheit = document.createElement("span");
+    einheit.className = "leise";
+    einheit.textContent = "%";
+
+    zeile.append(haken, name, feld, einheit);
+    return zeile;
+  }
+
+  const wahl = document.createElement("select");
+  for (const [wert, text] of [
+    ["", "nicht in der Szene"],
+    ["an", "an"],
+    ["aus", "aus"],
+  ]) {
+    const eintrag = document.createElement("option");
+    eintrag.value = wert;
+    eintrag.textContent = text;
+    wahl.append(eintrag);
+  }
+  wahl.value = schritt === undefined ? "" : schritt.wert === 0 ? "aus" : "an";
+  wahl.setAttribute("aria-label", `${geraet.name}: Ziel in dieser Szene`);
+
+  zeile.append(name, wahl);
+  return zeile;
 }
 
 /**
@@ -1475,7 +1688,15 @@ async function sicherungEinspielen(datei) {
  * keine Geraete — er hat einen Bus und muss wissen, welcher Kanal welche Lampe
  * schaltet.
  */
-const ABSCHNITTE = ["klemmen", "raeume", "geraete", "gruppen", "verknuepfungen", "sicherung"];
+const ABSCHNITTE = [
+  "klemmen",
+  "raeume",
+  "geraete",
+  "gruppen",
+  "szenen",
+  "verknuepfungen",
+  "sicherung",
+];
 
 /**
  * Zeigt einen Abschnitt und gibt zurueck, welcher es wirklich wurde.
@@ -1582,6 +1803,15 @@ export function aufsetzen(beiAenderung) {
     const name = formular.elements.name.value.trim();
 
     const { ok } = await vorgang("Gruppe anlegen", () => api.gruppeAnlegen(name));
+    if (ok) formular.reset();
+  });
+
+  document.getElementById("szene-anlegen").addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    const formular = ereignis.target;
+    const name = formular.elements.name.value.trim();
+
+    const { ok } = await vorgang("Szene anlegen", () => api.szeneAnlegen(name));
     if (ok) formular.reset();
   });
 

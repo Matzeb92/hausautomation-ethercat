@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 
-use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle};
+use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle, Ziel};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_konfiguration::{Stand, StandGeraet, Verstoss};
 
@@ -46,8 +46,93 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     wandtaster_pruefen(stand, &mut verstoesse);
     fahrdaueren_pruefen(stand, &mut verstoesse);
+    szenenschritte_pruefen(stand, &mut verstoesse);
 
     verstoesse
+}
+
+/// Ein Szenenschritt muss zur Art seines Geräts passen.
+///
+/// # Warum das eine Stimmigkeitsregel ist und keine Pruefung beim Eintragen
+///
+/// Beim Eintragen passt es, sonst haette die Oberflaeche das Ziel gar nicht
+/// angeboten. Kaputtgehen kann es **danach**: wer aus einem Rollladen ein Licht
+/// macht oder ihm eine Richtung loest, laesst eine Positionsangabe zurueck, die
+/// beim naechsten Abruf ins Leere geht. Die Szene taete dann stillschweigend
+/// weniger als sie verspricht — und sie tut sonst ja etwas, also faellt es
+/// niemandem auf.
+///
+/// Dieselbe Bauart wie beim Wandtaster: geprueft wird der Zustand, nicht der
+/// Vorgang.
+fn szenenschritte_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+    let geraete: BTreeMap<i64, &StandGeraet> = stand
+        .geraete
+        .iter()
+        .map(|geraet| (geraet.id, geraet))
+        .collect();
+
+    for schritt in &stand.szenenschritte {
+        let Some(geraet) = geraete.get(&schritt.geraet_id) else {
+            // Ueber den Fremdschluessel nicht moeglich; geraten wird trotzdem
+            // nicht.
+            verstoesse.push(Verstoss {
+                kennung: format!("szenenschritt-ohne-geraet:{}:{}", schritt.szene_id, schritt.geraet_id),
+                meldung: format!(
+                    "die Szene „{}“ nennt ein Gerät, das es nicht gibt",
+                    schritt.szene
+                ),
+            });
+            continue;
+        };
+
+        // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
+        // statt geraten — sie kann nur aus einer neueren Konfiguration stammen.
+        let Ok(art) = Geraeteart::aus_text(&geraet.art) else {
+            continue;
+        };
+
+        let (moeglich, verlangt) = match Ziel::aus_teilen(&schritt.art, schritt.wert) {
+            Ok(Ziel::Schalten(_)) => (art.schaltbar(), "geschaltet"),
+            Ok(Ziel::Position(_)) => (art.fahrbar(), "auf eine Position gefahren"),
+            // Eine Zielart, die dieser Programmstand nicht kennt, oder ein Wert
+            // ausserhalb seiner Bahn. Beides kann nur von Hand oder aus einem
+            // neueren Stand hereingekommen sein, und beides bleibt liegen, bis
+            // es jemand sieht.
+            Err(fehler) => {
+                verstoesse.push(Verstoss {
+                    kennung: format!(
+                        "szenenziel-unlesbar:{}:{}",
+                        schritt.szene_id, schritt.geraet_id
+                    ),
+                    meldung: format!(
+                        "die Szene „{}“ gibt „{}“ ein Ziel, das dieser Programmstand nicht \
+                         deuten kann: {fehler}",
+                        schritt.szene, geraet.name
+                    ),
+                });
+                continue;
+            }
+        };
+        if moeglich {
+            continue;
+        }
+
+        verstoesse.push(Verstoss {
+            // Aus den Zeilennummern und nicht aus Namen: eine Umbenennung darf
+            // aus einer geduldeten Altlast keinen neuen Verstoss machen.
+            kennung: format!(
+                "szenenschritt-unpassend:{}:{}",
+                schritt.szene_id, schritt.geraet_id
+            ),
+            meldung: format!(
+                "die Szene „{}“ will, dass „{}“ {verlangt} wird, aber ein Gerät der Art {} \
+                 kann das nicht — dieser Schritt bliebe beim Abruf liegen",
+                schritt.szene,
+                geraet.name,
+                art.als_text()
+            ),
+        });
+    }
 }
 
 /// Ein Wandtaster muss auf einem Gerät liegen, das wirklich ein Antrieb ist.

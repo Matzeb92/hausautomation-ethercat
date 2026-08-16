@@ -37,6 +37,33 @@ pub struct Sicherung {
     /// Die Gruppen. `#[serde(default)]` aus demselben Grund wie oben.
     #[serde(default)]
     pub gruppen: Vec<GruppeSicherung>,
+    /// Die Szenen. Ebenso.
+    #[serde(default)]
+    pub szenen: Vec<SzeneSicherung>,
+}
+
+/// Eine Szene in der Sicherungsdatei.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SzeneSicherung {
+    pub name: String,
+    pub reihenfolge: i64,
+    pub schritte: Vec<SzenenschrittSicherung>,
+}
+
+/// Ein Zielzustand in der Sicherungsdatei.
+///
+/// Das Geraet steht wie ueberall hier als **Name im Raum** und nicht als
+/// Zaehlnummer — wer die Datei nach zwei Jahren oeffnet, soll
+/// `Rollladen Süd (Wohnzimmer) → 80 %` lesen koennen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SzenenschrittSicherung {
+    pub geraet: String,
+    /// Name des Raums — `None` heisst „ohne Raum".
+    pub raum: Option<String>,
+    /// `"schalten"` oder `"position"`.
+    pub art: String,
+    /// 0 oder 1 bei `schalten`, Promille bei `position`.
+    pub wert: i64,
 }
 
 /// Eine Gruppe in der Sicherungsdatei.

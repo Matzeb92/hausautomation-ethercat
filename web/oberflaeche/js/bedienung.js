@@ -1,10 +1,13 @@
 /**
- * Die Bedienseite: Raeume als Zeilen, darin die Geraete des Raums.
+ * Die Bedienseite, von weit nach eng: Szenen, Zentralbefehle, Gruppen, Raeume.
  *
- * Phase 1 kennt Licht und Sensor. Die Kachelzeile ist ein Raster — eine
- * Rollladenkachel ist dort spaeter ein weiteres Kind, keine Umstellung.
- * Zentralbefehle ("Alle Lichter") gehoeren zu Phase 3 und stehen bewusst noch
- * nicht hier.
+ * Die Kachelzeile ist ein Raster — jede neue Geraeteart ist dort ein weiteres
+ * Kind, keine Umstellung.
+ *
+ * Die vier Zeilen oben unterscheiden sich in dem, was sie bedienen, und darin,
+ * wie: eine **Szene** stellt einen benannten Zustand her und ist deshalb ein
+ * Knopf. Ein **Zentralbefehl** gilt dem ganzen Haus und verlangt eine
+ * Ziehgeste. Eine **Gruppe** ist der Ausschnitt, den der Nutzer gewaehlt hat.
  */
 
 import * as api from "./api.js";
@@ -45,6 +48,7 @@ const gruppenkacheln = new Map();
 let raeume = [];
 let geraete = [];
 let gruppen = [];
+let szenen = [];
 
 /** Der Datenpunkt, der den Zustand des Geraets traegt. */
 function hauptdatenpunkt(geraet) {
@@ -64,14 +68,16 @@ function lageVon(geraet) {
 }
 
 export async function laden() {
-  const [antwortRaeume, antwortGeraete, antwortGruppen] = await Promise.all([
+  const [antwortRaeume, antwortGeraete, antwortGruppen, antwortSzenen] = await Promise.all([
     api.raeume(),
     api.geraete(),
     api.gruppen(),
+    api.szenen(),
   ]);
   raeume = antwortRaeume.raeume;
   geraete = antwortGeraete.geraete;
   gruppen = antwortGruppen.gruppen;
+  szenen = antwortSzenen.szenen;
   bauen();
 }
 
@@ -80,6 +86,7 @@ function bauen() {
   const leer = document.getElementById("bedienung-leer");
   behaelter.replaceChildren();
   kacheln.clear();
+  szenenBauen();
   zentralBauen();
   gruppenBauen();
 
@@ -107,6 +114,89 @@ function bauen() {
   }
 
   zeichnen();
+}
+
+// ----- Szenen ----------------------------------------------------------------
+
+/**
+ * Die Szenenzeile, ganz oben.
+ *
+ * # Warum hier ein Knopf steht und beim Zentralbefehl nicht
+ *
+ * Weil eine Szene benannt und bestimmt ist. „Fernsehen" macht, was in ihm
+ * steht, und rührt den Rest nicht an; „Alle Rollladen ab" gilt dem ganzen Haus.
+ * Die Ziehgeste ist der Schutz gegen die große, versehentliche Handlung — eine
+ * Szene ist keine.
+ *
+ * Eine Szene **ohne Ziele** steht nicht da: der Knopf täte nichts.
+ */
+function szenenBauen() {
+  const zeile = document.getElementById("szenenzeile");
+  const raster = document.getElementById("szenen");
+  raster.replaceChildren();
+
+  const abrufbare = szenen.filter((szene) => szene.schritte.length > 0);
+  zeile.hidden = abrufbare.length === 0;
+
+  for (const szene of abrufbare) {
+    const knopf = document.createElement("button");
+    knopf.type = "button";
+    knopf.className = "kachel kachel-szene";
+    knopf.dataset.schaltbar = "ja";
+
+    const sinnbild = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    sinnbild.setAttribute("class", "sinnbild");
+    sinnbild.setAttribute("viewBox", "0 0 24 24");
+    sinnbild.setAttribute("aria-hidden", "true");
+    const zeichen = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    zeichen.setAttribute("href", "#sinnbild-szene");
+    sinnbild.append(zeichen);
+
+    const text = document.createElement("span");
+    text.className = "kachel-text";
+    const name = document.createElement("span");
+    name.className = "kachel-name";
+    name.textContent = szene.name;
+    name.title = szene.name;
+    const angabe = document.createElement("span");
+    angabe.className = "kachel-zustand";
+    const anzahl = szene.schritte.length;
+    angabe.textContent = anzahl === 1 ? "1 Ziel" : `${anzahl} Ziele`;
+    text.append(name, angabe);
+
+    knopf.append(sinnbild, text);
+    knopf.addEventListener("click", () => szeneAbrufen(szene));
+    raster.append(knopf);
+  }
+}
+
+/**
+ * Ruft eine Szene ab.
+ *
+ * Die Wartevermerke gehen je Schritt auf die Datenpunkte des Geräts — die
+ * Rückmeldung gehört an die Gerätekacheln, wo der Zustand wohnt. Ein Antrieb
+ * bekommt **keinen**: eine Fahrt auf eine Position ist kein Schaltvorgang mit
+ * einem Zielwert, den die Vermerk-Mechanik abgleichen könnte.
+ */
+async function szeneAbrufen(szene) {
+  if (!verbunden()) return;
+
+  const punkte = [];
+  for (const schritt of szene.schritte) {
+    if (schritt.art !== "schalten") continue;
+    const geraet = geraete.find((eintrag) => eintrag.id === schritt.geraet_id);
+    const datenpunkt = geraet ? hauptdatenpunkt(geraet) : null;
+    if (!datenpunkt) continue;
+    befehle.vermerken(datenpunkt, schritt.wert !== 0);
+    punkte.push(datenpunkt);
+  }
+
+  try {
+    uebersprungene_melden(szene, await api.szeneAbrufen(szene.id));
+  } catch (fehler) {
+    for (const datenpunkt of punkte) befehle.verwerfen(datenpunkt);
+    melden(`${szene.name}: ${fehler.message}`, "fehler");
+  }
 }
 
 // ----- Zentralbefehle --------------------------------------------------------

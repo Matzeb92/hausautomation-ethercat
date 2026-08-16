@@ -19,7 +19,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Gruppe, Rolle};
+use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Gruppe, Rolle, Szene, Ziel};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 use ha_kern::quelle::Scanergebnis;
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
@@ -65,6 +65,14 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         // derselben Eigenschaft, aus der auch der Filter unten liest. Ein
         // zweiter Weg dafuer waere eine zweite Stelle, an der entschieden wird,
         // was dazugehoert, und zwei solche Stellen laufen auseinander.
+        .route("/api/szenen", get(szenen).post(szene_anlegen))
+        .route("/api/szenen/reihenfolge", put(szenen_sortieren))
+        .route(
+            "/api/szenen/{id}",
+            patch(szene_umbenennen).delete(szene_loeschen),
+        )
+        .route("/api/szenen/{id}/schritte", put(szene_schritte_setzen))
+        .route("/api/szenen/{id}/abrufen", post(szene_abrufen))
         .route("/api/zentral/lichter/schalten", post(zentral_lichter))
         .route("/api/zentral/rollladen/fahren", post(zentral_rollladen))
         .route("/api/datenpunkte", get(datenpunkte))
@@ -1335,13 +1343,33 @@ fn gruppenbefehle_senden(
         .iter()
         .map(|geraet| (geraet.id, geraet.name.as_str()))
         .collect();
+    let posten = befehle
+        .into_iter()
+        .map(|(id, befehl)| (id, Ok(befehl)))
+        .collect();
+    befehle_faechern(welt, &namen, posten)
+}
 
+/// Der gemeinsame Fächer für Gruppen, Zentralbefehle und Szenen.
+///
+/// Ein Posten, der schon als `Err` hereinkommt, ist ein Schritt, den die
+/// Fachlogik gar nicht erst bauen konnte — eine Szene, deren Gerät die Art
+/// gewechselt hat. Er wird gemeldet wie ein Gerät ohne Kanal: der Unterschied
+/// interessiert den Bediener nicht, für ihn ist beides „das eine ging nicht".
+fn befehle_faechern(
+    welt: &Bedienwelt,
+    namen: &BTreeMap<i64, &str>,
+    posten: Vec<(i64, Result<ha_kern::befehl::Befehl, Geraetefehler>)>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
     let mut gesendet = 0usize;
     let mut uebersprungen = Vec::new();
     let mut letzter: Option<Fehler> = None;
 
-    for (geraet_id, befehl) in befehle {
-        match befehl_senden(welt, befehl) {
+    for (geraet_id, posten) in posten {
+        let ergebnis = posten
+            .map_err(Fehler::from)
+            .and_then(|befehl| befehl_senden(welt, befehl));
+        match ergebnis {
             Ok(_) => gesendet += 1,
             Err(fehler) => {
                 uebersprungen.push(json!({
@@ -1367,6 +1395,259 @@ fn gruppenbefehle_senden(
         StatusCode::ACCEPTED,
         Json(json!({ "gesendet": gesendet, "uebersprungen": uebersprungen })),
     ))
+}
+
+// ----- Szenen --------------------------------------------------------------
+
+/// Baut aus der gespeicherten Zeile die Szene, die Befehle erzeugen kann.
+///
+/// Ein Schritt, dessen Geraet oder Ziel sich nicht deuten laesst, faellt hier
+/// **nicht** heraus: er wird zum `Err`, das bis in die Antwort durchgereicht
+/// wird. Ein stillschweigend uebergangener Schritt waere genau das, was eine
+/// Szene so tueckisch macht — sie tut ja etwas, also faellt niemandem auf, dass
+/// sie weniger tut als sie verspricht.
+fn szene_laden(welt: &Bedienwelt, id: i64) -> Result<(Szene, Vec<(i64, Geraetefehler)>), Fehler> {
+    let konfiguration = sperren(&welt.konfiguration);
+    let zeile = konfiguration
+        .szene(id)?
+        .ok_or_else(|| Fehler::NichtGefunden(format!("keine Szene mit der Nummer {id}")))?;
+    let geraete: BTreeMap<i64, ha_konfiguration::GeraetZeile> = konfiguration
+        .geraete()?
+        .into_iter()
+        .map(|geraet| (geraet.id, geraet))
+        .collect();
+    drop(konfiguration);
+
+    let mut schritte = Vec::new();
+    let mut unlesbar = Vec::new();
+    for schritt in &zeile.schritte {
+        let ziel = match Ziel::aus_teilen(&schritt.art, schritt.wert) {
+            Ok(ziel) => ziel,
+            Err(fehler) => {
+                unlesbar.push((schritt.geraet_id, fehler));
+                continue;
+            }
+        };
+        let Some(gespeichert) = geraete.get(&schritt.geraet_id).cloned() else {
+            continue;
+        };
+        match geraet_deuten(gespeichert) {
+            Ok(geraet) => schritte.push((geraet, ziel)),
+            Err(Fehler::Geraet(fehler)) => unlesbar.push((schritt.geraet_id, fehler)),
+            Err(fehler) => return Err(fehler),
+        }
+    }
+
+    Ok((
+        Szene {
+            id: zeile.id,
+            name: zeile.name,
+            schritte,
+        },
+        unlesbar,
+    ))
+}
+
+async fn szenen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let zeilen = sperren(&welt.konfiguration).szenen()?;
+
+    let szenen: Vec<Value> = zeilen
+        .into_iter()
+        .map(|zeile| {
+            json!({
+                "id": zeile.id,
+                "name": zeile.name,
+                "reihenfolge": zeile.reihenfolge,
+                "schritte": zeile.schritte.iter().map(|schritt| json!({
+                    "geraet_id": schritt.geraet_id,
+                    "art": schritt.art,
+                    "wert": schritt.wert,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "szenen": szenen })))
+}
+
+#[derive(Debug, Deserialize)]
+struct SzeneWunsch {
+    name: String,
+}
+
+async fn szene_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<SzeneWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let id = sperren(&welt.konfiguration).szene_anlegen(&wunsch.name)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": wunsch.name.trim() })),
+    ))
+}
+
+async fn szene_umbenennen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<SzeneWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).szene_umbenennen(id, &wunsch.name)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "keine Szene mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn szene_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).szene_loeschen(id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "keine Szene mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn szenen_sortieren(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<Reihenfolge>,
+) -> Result<StatusCode, Fehler> {
+    sperren(&welt.konfiguration).szenen_sortieren(&wunsch.ids)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+struct SchrittWunsch {
+    geraet_id: i64,
+    /// `"schalten"` oder `"position"`.
+    art: String,
+    /// 0 oder 1 bei `schalten`, **Prozent** bei `position`.
+    ///
+    /// Nach aussen Prozent wie ueberall, nach innen Promille — dieselbe
+    /// Umrechnung wie beim Fahrziel.
+    wert: f64,
+}
+
+#[derive(Debug, Deserialize)]
+struct SchritteWunsch {
+    schritte: Vec<SchrittWunsch>,
+}
+
+/// Setzt die Schritte einer Szene auf **genau** diese.
+///
+/// Der ganze Satz, wie bei den Mitgliedern einer Gruppe: die Oberflaeche zeigt
+/// alle Geraete auf einmal, und der Nutzer bestaetigt, was danach gelten soll.
+///
+/// Gedeutet wird jedes Ziel **hier**, bevor es in die Datenbank geht. Die
+/// CHECK-Liste im Schema faengt nur die Art ab; ob 1500 Promille ein
+/// zulaessiger Wert ist, weiss allein `ha-geraete`.
+async fn szene_schritte_setzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<SchritteWunsch>,
+) -> Result<StatusCode, Fehler> {
+    let mut schritte = Vec::new();
+    for schritt in &wunsch.schritte {
+        let roh = match schritt.art.as_str() {
+            "position" => {
+                if !(0.0..=100.0).contains(&schritt.wert) {
+                    return Err(Fehler::Ungueltig(format!(
+                        "die Zielposition muss zwischen 0 % (ganz oben) und 100 % \
+                         (ganz unten) liegen, nicht {} %",
+                        schritt.wert
+                    )));
+                }
+                i64::from(promille(schritt.wert))
+            }
+            _ => i64::from(schritt.wert != 0.0),
+        };
+        // Ueber den Typ und nicht ueber ein `if`: eine dritte Zielart muss hier
+        // einen Uebersetzungsfehler ausloesen.
+        let ziel = Ziel::aus_teilen(&schritt.art, roh)?;
+
+        schritte.push(ha_konfiguration::SzenenschrittZeile {
+            geraet_id: schritt.geraet_id,
+            art: ziel.art_als_text().to_owned(),
+            wert: ziel.wert(),
+        });
+    }
+
+    if sperren(&welt.konfiguration).szene_schritte_setzen(id, &schritte)? {
+        // Kein `stand_erneuern`: eine Szene aendert weder Zuordnung noch
+        // Verknuepfungen noch Fahrpaare. Der Zyklus sieht nur die Befehle, die
+        // beim Abruf entstehen.
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "keine Szene mit der Nummer {id}"
+        )))
+    }
+}
+
+/// Ruft eine Szene ab: ein Befehl je Schritt, in dieselbe Queue.
+///
+/// # Warum die unbekannte Position hier vorher geprüft wird und beim einzelnen
+/// Gerät nicht
+///
+/// Ein `Befehl::FahrenNach` auf einen Antrieb ohne bekannte Position wird im
+/// Zyklus verworfen — dort, wo niemand hinsieht. Beim einzelnen Gerät ist das
+/// vertretbar, weil die **Oberflaeche** vorher sperrt und den Grund hinschreibt
+/// (`ziehbarkeit`): der Finger kommt gar nicht erst an den Schieber.
+///
+/// Eine Szene hat diesen Schutz nicht. Ein Knopf steht fuer N Geraete, und ein
+/// Schritt, der wortlos verschwindet, ist genau das, was eine Szene tueckisch
+/// macht — sie tut ja etwas. Der Preis ist, dass die Position hier aus dem
+/// Schnappschuss kommt und bis zu einen Abholtakt (20 ms) alt ist. Das ist die
+/// richtige Seite des Irrtums: im schlimmsten Fall steht „nicht ausgeführt" an
+/// einem Schritt, der gerade eben ausführbar geworden wäre — statt dass er
+/// stillschweigend ausbleibt.
+async fn szene_abrufen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let (szene, unlesbar) = szene_laden(&welt, id)?;
+
+    let namen: BTreeMap<i64, &str> = szene
+        .schritte
+        .iter()
+        .map(|(geraet, _)| (geraet.id, geraet.name.as_str()))
+        .collect();
+
+    let stand = welt.verteiler.lesen();
+    let mut posten: Vec<(i64, Result<ha_kern::befehl::Befehl, Geraetefehler>)> = Vec::new();
+    for (geraet_id, befehl) in szene.befehle() {
+        let ohne_position = match &befehl {
+            // Kein `is_none_or`: das gibt es erst seit Rust 1.82, und dieses
+            // Projekt steht auf 1.75.
+            Ok(ha_kern::befehl::Befehl::FahrenNach { datenpunkt, .. }) => stand
+                .antrieb_von(datenpunkt)
+                .map_or(true, |antrieb| antrieb.position.is_none()),
+            _ => false,
+        };
+        if ohne_position {
+            posten.push((
+                geraet_id,
+                // Kein eigener Fehlertyp: fuer den Bediener ist es dieselbe
+                // Lage wie ein Geraet ohne Kanal — dieser eine Schritt geht
+                // nicht, und hier steht warum.
+                Err(Geraetefehler::PositionUnbekannt),
+            ));
+            continue;
+        }
+        posten.push((geraet_id, befehl));
+    }
+    posten.extend(
+        unlesbar
+            .into_iter()
+            .map(|(geraet_id, fehler)| (geraet_id, Err(fehler))),
+    );
+
+    befehle_faechern(&welt, &namen, posten)
 }
 
 // ----- Zentralbefehle ------------------------------------------------------
@@ -1862,11 +2143,18 @@ fn geraete_kode(fehler: &Geraetefehler) -> StatusCode {
         | Geraetefehler::UnbekannteRolle(_)
         | Geraetefehler::RolleFehlt(_)
         | Geraetefehler::RolleUnpassend { .. }
-        | Geraetefehler::RichtungFalsch { .. } => StatusCode::BAD_REQUEST,
+        | Geraetefehler::RichtungFalsch { .. }
+        // Am Antrag: eine Zielart, die es nicht gibt, ein Prozentwert
+        // ausserhalb der Bahn.
+        | Geraetefehler::UnbekanntesZiel(_)
+        | Geraetefehler::ZielwertUngueltig { .. } => StatusCode::BAD_REQUEST,
         Geraetefehler::NichtSchaltbar(_)
         | Geraetefehler::NichtFahrbar(_)
         | Geraetefehler::GruppeLeer
-        | Geraetefehler::GruppeGemischt(_) => StatusCode::CONFLICT,
+        | Geraetefehler::GruppeGemischt(_)
+        // Am Antrag stimmt alles; entgegen steht der Zustand der Anlage —
+        // dieser Antrieb war seit dem Start in keiner Endlage.
+        | Geraetefehler::PositionUnbekannt => StatusCode::CONFLICT,
     }
 }
 
@@ -1890,6 +2178,7 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::HerkunftUnbekannt(_)
         | KonfigFehler::SortierungUnvollstaendig { .. }
         | KonfigFehler::GeraetDoppeltInGruppe(_)
+        | KonfigFehler::GeraetDoppeltInSzene(_)
         | KonfigFehler::SicherungVersion { .. }
         | KonfigFehler::SicherungUnschluessig(_)
         | KonfigFehler::EingangsartUnbekannt(_)

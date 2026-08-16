@@ -106,6 +106,26 @@ pub struct Stand {
     pub geraete: Vec<StandGeraet>,
     pub verknuepfungen: Vec<StandVerknuepfung>,
     pub antriebsverknuepfungen: Vec<StandAntriebsverknuepfung>,
+    /// Die Szenenschritte.
+    ///
+    /// **Gruppen stehen hier bewusst nicht**, Szenenschritte schon: eine Gruppe
+    /// erzeugt gewoehnliche Befehle auf gewoehnliche Geraete, und jeder davon
+    /// ist ueber sein Geraet schon abgedeckt. Ein Szenenschritt traegt dagegen
+    /// ein **Ziel**, und ob das zur Art seines Geraets passt, sagt niemand
+    /// sonst — wer aus einem Rollladen ein Licht macht, laesst eine
+    /// Positionsangabe zurueck, die nichts mehr tut.
+    pub szenenschritte: Vec<StandSzenenschritt>,
+}
+
+/// Ein Szenenschritt im [`Stand`]. Ziel wieder als Text und Zahl.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandSzenenschritt {
+    pub szene_id: i64,
+    pub szene: String,
+    pub geraet_id: i64,
+    /// `"schalten"` oder `"position"`.
+    pub art: String,
+    pub wert: i64,
 }
 
 /// Ein Datenpunkt im [`Stand`]: Nummer zum Vergleichen, Name zum Melden.
@@ -224,6 +244,28 @@ pub struct RaumZeile {
     pub id: i64,
     pub name: String,
     pub reihenfolge: i64,
+}
+
+/// Eine Szene, wie sie gespeichert ist.
+///
+/// Die Ziele stehen als **Text und Zahl**, wie `art` beim Geraet: dieses Crate
+/// deutet sie nicht. `ha-geraete` kennt die Bedeutung, `ha-api` uebersetzt an
+/// der Grenze.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SzeneZeile {
+    pub id: i64,
+    pub name: String,
+    pub reihenfolge: i64,
+    pub schritte: Vec<SzenenschrittZeile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SzenenschrittZeile {
+    pub geraet_id: i64,
+    /// `"schalten"` oder `"position"`.
+    pub art: String,
+    /// 0 oder 1 bei `schalten`, Promille bei `position`.
+    pub wert: i64,
 }
 
 /// Eine Gruppe, wie sie gespeichert ist.
@@ -468,10 +510,30 @@ impl Konfiguration {
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
+        let szenenschritte = self
+            .verbindung
+            .prepare(
+                "SELECT ss.szene_id, s.name, ss.geraet_id, ss.art, ss.wert
+                 FROM szene_schritt ss
+                 JOIN szene s ON s.id = ss.szene_id
+                 ORDER BY ss.szene_id, ss.geraet_id",
+            )?
+            .query_map([], |zeile| {
+                Ok(StandSzenenschritt {
+                    szene_id: zeile.get(0)?,
+                    szene: zeile.get(1)?,
+                    geraet_id: zeile.get(2)?,
+                    art: zeile.get(3)?,
+                    wert: zeile.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(Stand {
             geraete,
             verknuepfungen,
             antriebsverknuepfungen,
+            szenenschritte,
         })
     }
 
@@ -1710,6 +1772,179 @@ impl Konfiguration {
         })
     }
 
+    // ----- Szenen ----------------------------------------------------------
+
+    /// Alle Szenen samt ihren Schritten.
+    ///
+    /// Die Schritte stehen in der Reihenfolge, in der die Bedienseite die
+    /// Geraete zeigt — Raum, dann Stelle im Raum. Das ist zugleich die
+    /// Reihenfolge, in der die Befehle in die Queue gehen, und dieselbe Regel
+    /// wie bei den Gruppen: was auf der Seite oben steht, geht zuerst.
+    pub fn szenen(&self) -> Result<Vec<SzeneZeile>, KonfigFehler> {
+        let mut abfrage = self
+            .verbindung
+            .prepare("SELECT id, name, reihenfolge FROM szene ORDER BY reihenfolge, id")?;
+        let mut szenen: Vec<SzeneZeile> = abfrage
+            .query_map([], |zeile| {
+                Ok(SzeneZeile {
+                    id: zeile.get(0)?,
+                    name: zeile.get(1)?,
+                    reihenfolge: zeile.get(2)?,
+                    schritte: Vec::new(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut schritte = self.verbindung.prepare(
+            "SELECT ss.geraet_id, ss.art, ss.wert
+             FROM szene_schritt ss
+             JOIN geraet g ON g.id = ss.geraet_id
+             LEFT JOIN raum r ON r.id = g.raum_id
+             WHERE ss.szene_id = ?1
+             -- Wie bei den Gruppen: NULL sortiert in SQLite nach vorn, die
+             -- Geraete ohne Raum stehen auf der Bedienseite aber hinten.
+             ORDER BY (r.reihenfolge IS NULL), r.reihenfolge, g.reihenfolge, g.id",
+        )?;
+        for szene in &mut szenen {
+            szene.schritte = schritte
+                .query_map(params![szene.id], |zeile| {
+                    Ok(SzenenschrittZeile {
+                        geraet_id: zeile.get(0)?,
+                        art: zeile.get(1)?,
+                        wert: zeile.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+        }
+
+        Ok(szenen)
+    }
+
+    pub fn szene(&self, id: i64) -> Result<Option<SzeneZeile>, KonfigFehler> {
+        Ok(self.szenen()?.into_iter().find(|szene| szene.id == id))
+    }
+
+    pub fn szene_anlegen(&mut self, name: &str) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            let naechste: i64 = k.verbindung.query_row(
+                "SELECT COALESCE(MAX(reihenfolge) + 1, 0) FROM szene",
+                [],
+                |zeile| zeile.get(0),
+            )?;
+            k.verbindung
+                .execute(
+                    "INSERT INTO szene (name, reihenfolge) VALUES (?1, ?2)",
+                    params![name, naechste],
+                )
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(k.verbindung.last_insert_rowid())
+        })
+    }
+
+    pub fn szene_umbenennen(&mut self, id: i64, name: &str) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            let betroffen = k
+                .verbindung
+                .execute("UPDATE szene SET name = ?2 WHERE id = ?1", params![id, name])
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    /// Loescht eine Szene. Die Geraete bleiben — wie bei einer Gruppe.
+    pub fn szene_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let betroffen = k
+                .verbindung
+                .execute("DELETE FROM szene WHERE id = ?1", params![id])?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    pub fn szenen_sortieren(&mut self, ids: &[i64]) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| {
+            let vorhanden: Vec<i64> = k.szenen()?.into_iter().map(|szene| szene.id).collect();
+            let mut sortiert = ids.to_vec();
+            sortiert.sort_unstable();
+            sortiert.dedup();
+            let mut erwartet = vorhanden.clone();
+            erwartet.sort_unstable();
+            if sortiert != erwartet {
+                return Err(KonfigFehler::SortierungUnvollstaendig {
+                    was: "Szenen",
+                    genannt: ids.len(),
+                    vorhanden: vorhanden.len(),
+                });
+            }
+            for (rang, id) in ids.iter().enumerate() {
+                k.verbindung.execute(
+                    "UPDATE szene SET reihenfolge = ?2 WHERE id = ?1",
+                    params![id, rang as i64],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Setzt die Schritte einer Szene auf **genau** diese.
+    ///
+    /// Der ganze Satz, wie bei [`Konfiguration::gruppe_mitglieder_setzen`] und
+    /// aus demselben Grund: die Oberflaeche zeigt alle Geraete auf einmal, und
+    /// der Nutzer bestaetigt, was danach gelten soll.
+    ///
+    /// Die **Zielart** wird hier nicht gedeutet — das kann dieses Crate nicht,
+    /// es kennt `ha-geraete` nicht. Sie geht als Text durch, und die CHECK-Liste
+    /// im Schema faengt ab, was gar nicht vorkommen darf.
+    pub fn szene_schritte_setzen(
+        &mut self,
+        id: i64,
+        schritte: &[SzenenschrittZeile],
+    ) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            if k.szene(id)?.is_none() {
+                return Ok(false);
+            }
+
+            // Erst pruefen, dann schreiben — wie bei den Gruppen: der
+            // Fremdschluessel und der Primaerschluessel faengen beides ohnehin,
+            // aber als `ConstraintViolation`, und die sagt nicht, welche Regel
+            // griff.
+            let bekannt: BTreeSet<i64> = k.geraete()?.into_iter().map(|zeile| zeile.id).collect();
+            let mut gesehen = BTreeSet::new();
+            for schritt in schritte {
+                if !bekannt.contains(&schritt.geraet_id) {
+                    return Err(KonfigFehler::GeraetUnbekannt(schritt.geraet_id));
+                }
+                if !gesehen.insert(schritt.geraet_id) {
+                    return Err(KonfigFehler::GeraetDoppeltInSzene(schritt.geraet_id));
+                }
+            }
+
+            k.verbindung
+                .execute("DELETE FROM szene_schritt WHERE szene_id = ?1", params![id])?;
+            for schritt in schritte {
+                k.verbindung.execute(
+                    "INSERT INTO szene_schritt (szene_id, geraet_id, art, wert)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![id, schritt.geraet_id, schritt.art, schritt.wert],
+                )?;
+            }
+            Ok(true)
+        })
+    }
+
     // ----- Geraete ---------------------------------------------------------
 
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
@@ -2219,6 +2454,27 @@ impl Konfiguration {
             })
             .collect();
 
+        let szenen = self
+            .szenen()?
+            .into_iter()
+            .map(|szene| sicherung::SzeneSicherung {
+                name: szene.name,
+                reihenfolge: szene.reihenfolge,
+                schritte: szene
+                    .schritte
+                    .into_iter()
+                    .filter_map(|schritt| {
+                        Some(sicherung::SzenenschrittSicherung {
+                            geraet: geraetenamen.get(&schritt.geraet_id)?.clone(),
+                            raum: geraeteraeume.get(&schritt.geraet_id).cloned().flatten(),
+                            art: schritt.art,
+                            wert: schritt.wert,
+                        })
+                    })
+                    .collect(),
+            })
+            .collect();
+
         Ok(Sicherung {
             schema_version: SCHEMA_VERSION,
             busse,
@@ -2233,6 +2489,7 @@ impl Konfiguration {
             verknuepfungen,
             antriebsverknuepfungen,
             gruppen,
+            szenen,
         })
     }
 
@@ -2523,6 +2780,34 @@ impl Konfiguration {
             }
         }
 
+        // Die Szenen zuletzt, aus demselben Grund wie die Gruppen: sie
+        // verweisen auf Geraete, die es erst geben muss.
+        transaktion.execute("DELETE FROM szene", [])?;
+        for szene in &sicherung.szenen {
+            transaktion.execute(
+                "INSERT INTO szene (name, reihenfolge) VALUES (?1, ?2)",
+                params![szene.name, szene.reihenfolge],
+            )?;
+            let szene_id = transaktion.last_insert_rowid();
+
+            for schritt in &szene.schritte {
+                let geraet_id = *geraet_ids
+                    .get(&(schritt.raum.clone(), schritt.geraet.clone()))
+                    .ok_or_else(|| {
+                        KonfigFehler::SicherungUnschluessig(format!(
+                            "die Szene {:?} nennt das Gerät {:?}, das es in der Sicherung nicht \
+                             gibt",
+                            szene.name, schritt.geraet
+                        ))
+                    })?;
+                transaktion.execute(
+                    "INSERT INTO szene_schritt (szene_id, geraet_id, art, wert)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![szene_id, geraet_id, schritt.art, schritt.wert],
+                )?;
+            }
+        }
+
         Ok(())
     }
 }
@@ -2575,6 +2860,8 @@ pub enum KonfigFehler {
     DatenpunktUnbekannt(String),
     /// Dieselbe Geraetenummer steht zweimal in derselben Gruppe.
     GeraetDoppeltInGruppe(i64),
+    /// Dieselbe Geraetenummer steht zweimal in derselben Szene.
+    GeraetDoppeltInSzene(i64),
     NameLeer,
     /// Die Abschaltgrenze eines Antriebs ist null oder negativ.
     AbschaltgrenzeUngueltig(i64),
@@ -2683,6 +2970,11 @@ impl fmt::Display for KonfigFehler {
                 f,
                 "das Gerät mit der Nummer {id} steht zweimal in derselben Gruppe — \
                  der zweite Befehl täte nichts"
+            ),
+            Self::GeraetDoppeltInSzene(id) => write!(
+                f,
+                "das Gerät mit der Nummer {id} hat zweimal ein Ziel in derselben Szene — \
+                 welches gälte, entschiede die Reihenfolge"
             ),
             Self::NameLeer => write!(f, "der Name darf nicht leer sein"),
             Self::AbschaltgrenzeUngueltig(wert) => write!(

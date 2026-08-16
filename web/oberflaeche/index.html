@@ -84,6 +84,14 @@
   <main>
     <!-- ----- Bedienung ------------------------------------------------- -->
     <section id="ansicht-bedienung" class="ansicht">
+      <!-- Szenen zuerst: sie sind das, was der Bediener im Alltag am häufigsten
+           will — einen Zustand herstellen, nicht ein Gerät bedienen. Anders als
+           die Zentralbefehle sind sie per Knopf abrufbar: eine Szene ist benannt
+           und bestimmt, kein Befehl an alles. -->
+      <section id="szenenzeile" class="raumzeile" hidden>
+        <h2 class="raumname">Szenen</h2>
+        <div id="szenen" class="geraete"></div>
+      </section>
       <!-- Von weit nach eng: erst das ganze Haus, dann die Gruppen, dann die
            Räume. Die Zentralbefehle verlangen eine Ziehgeste und keinen
            Tastendruck — „Alle Rollladen ab" gilt dem ganzen Haus und darf nicht
@@ -182,6 +190,17 @@
                     <use href="#sinnbild-gruppe"></use>
                   </svg>
                   <span class="gliederungsname">Gruppen</span>
+                </button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="szenen"
+                        title="Szenen">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-szene"></use>
+                  </svg>
+                  <span class="gliederungsname">Szenen</span>
                 </button>
               </div>
             </li>
@@ -303,6 +322,25 @@
               <button class="taste" type="submit">Anlegen</button>
             </form>
             <ol id="gruppen-liste" class="liste"></ol>
+          </section>
+
+          <section class="block" id="abschnitt-szenen">
+            <h2>Szenen</h2>
+            <p class="leise">
+              Ein benannter Satz von Zielzuständen, am Panel per Knopf abrufbar.
+              Je Gerät ein Ziel: an oder aus beim Licht, eine Position beim
+              Antrieb. Was nicht angehakt ist, lässt die Szene in Ruhe — sie
+              stellt her, was in ihr steht, und rührt den Rest nicht an.
+            </p>
+            <form id="szene-anlegen" class="zeilenformular">
+              <label class="feld">
+                <span>Name</span>
+                <input name="name" type="text" required autocomplete="off"
+                       placeholder="Fernsehen">
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="szenen-liste" class="liste"></ol>
           </section>
 
           <section class="block" id="abschnitt-verknuepfungen">
@@ -429,7 +467,7 @@
         d="M3 3h18v2H3Zm0 4h18v2H3Zm0 4h18v2H3Zm0 4h18v2H3Zm2 4h14v2H5Z" />
 
       <!--
-        Die fünf Bereiche der Konfiguration, für die schmale Leiste im
+        Die Bereiche der Konfiguration, für die schmale Leiste im
         Hochformat. Jedes zeigt den Gegenstand des Bereichs und nicht eine
         Handlung: die Leiste sagt, wo man ist, nicht was man tut.
 
@@ -457,6 +495,12 @@
         <path fill="currentColor" d="M4 5h4v4H4Zm6 0h4v4h-4Zm6 0h4v4h-4Z" />
         <path fill="currentColor" d="M4 12h16v2H4Zm7 2h2v3h-2Z" />
         <path fill="currentColor" d="M8 18h8v3H8Z" />
+      </g>
+      <!-- Szene: ein Schieberegler mit drei Bahnen auf verschiedenen Ständen —
+           ein Satz Zielzustände, nebeneinander eingestellt. -->
+      <g id="sinnbild-szene">
+        <path fill="currentColor" d="M4 4h2v16H4Zm7 0h2v16h-2Zm7 0h2v16h-2Z" />
+        <path fill="currentColor" d="M2 7h6v3H2Zm7 8h6v3H9Zm7-5h6v3h-6Z" />
       </g>
       <!-- Verknüpfung: zwei Glieder einer Kette, ineinandergehängt. -->
       <path id="sinnbild-verknuepfung" fill="currentColor"

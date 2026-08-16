@@ -446,6 +446,81 @@ jemanden, der ihn nachschickt, endete nach 300 ms wie ein Wackelkontakt. Dass
 eine solche Fahrt sich anhalten lassen muss, trägt der zentrale Halt in
 `docs/gestaltung.md`.
 
+## Szenen: viele unabhängige Wünsche
+
+Eine **Szene** ist ein benannter Satz von Zielzuständen, per Knopf abrufbar —
+„Fernsehen": Deckenlicht aus, Stehlampe an, Rollladen auf 80 %. Ein Ziel je
+Gerät, erzwungen über den Primärschlüssel: zwei wären zwei Befehle in derselben
+Queue, und welcher gälte, entschiede ihre Reihenfolge.
+
+Der Weg nach unten ist derselbe wie bei Gruppen und Zentralbefehlen: ein Befehl
+je Schritt, dieselbe Queue, dasselbe `befehl_senden`. Neu ist nur, dass die
+Befehle **ungleichartig** sind — `Schalten` für ein Licht, `FahrenNach` für
+einen Antrieb. Welcher entsteht, entscheidet `ha_geraete::Ziel`.
+
+### Warum ein schadhafter Schritt nicht die ganze Szene kostet
+
+Das ist der Unterschied zur Gruppe, und er ist fachlich. Bei einer Gruppe ist
+**ein** Wunsch an viele gerichtet; ihn zur Hälfte auszuführen ließe die Anlage
+in einem Zustand stehen, den niemand befohlen hat, und deshalb setzt eine
+gemischte Gruppe gar nichts ab. Eine Szene ist eine Liste **unabhängiger**
+Wünsche: „Abend" soll die Lichter machen, auch wenn ein Rollladen darin
+inzwischen ein Licht geworden ist.
+
+`Szene::befehle` liefert deshalb je Schritt ein eigenes Ergebnis, und `ha-api`
+entscheidet über jedes einzeln — und meldet die übrigen, wie bei einem Gerät
+ohne Kanal.
+
+### Was nicht in der Szene steht, bleibt in Ruhe
+
+Eine Szene stellt her, was in ihr steht, und rührt den Rest nicht an. Ohne
+diesen dritten Zustand — „nicht in der Szene", neben „an" und „aus" — müsste
+jede Szene das ganze Haus beschreiben, und jedes neue Gerät müsste in jede
+Szene nachgetragen werden.
+
+### Die unbekannte Position wird hier vorher geprüft
+
+Ein `Befehl::FahrenNach` auf einen Antrieb ohne bekannte Position wird im Zyklus
+verworfen — dort, wo niemand hinsieht (siehe „Ein abgelehnter Befehl wird nur
+gezählt, nicht erklärt" in `docs/phasen.md`). Beim **einzelnen** Gerät ist das
+vertretbar, weil die Oberfläche vorher sperrt und den Grund hinschreibt: der
+Finger kommt gar nicht erst an den Schieber.
+
+Eine Szene hat diesen Schutz nicht. Ein Knopf steht für N Geräte, und ein
+Schritt, der wortlos verschwindet, ist genau das, was eine Szene tückisch macht
+— sie tut ja etwas, also fällt niemandem auf, dass sie weniger tut als sie
+verspricht. `szene_abrufen` prüft die Position deshalb vorher und meldet den
+Schritt als übersprungen.
+
+Der Preis ist, dass diese Position aus dem Schnappschuss kommt und bis zu einen
+Abholtakt (20 ms) alt ist. Das ist die richtige Seite des Irrtums: im
+schlimmsten Fall steht „nicht ausgeführt" an einem Schritt, der gerade eben
+ausführbar geworden wäre — statt dass er stillschweigend ausbleibt.
+
+### Die Stimmigkeitsregel dazu
+
+Ein Szenenschritt muss zur Art seines Geräts passen: eine Position auf einem
+Licht ginge beim Abruf ins Leere. Geprüft wird wie überall der **Zustand** nach
+dem Schreiben, nicht der Vorgang — deshalb greift die Regel auch für den Import
+einer von Hand bearbeiteten Sicherung, für den sie niemand geschrieben hat.
+
+Dafür stehen die Szenenschritte im `Stand`, Gruppen dagegen nicht. Der
+Unterschied ist nicht Willkür: eine Gruppe erzeugt gewöhnliche Befehle auf
+gewöhnliche Geräte, und jeder davon ist über sein Gerät schon abgedeckt. Ein
+Szenenschritt trägt ein **Ziel**, und ob das zur Art passt, sagt niemand sonst.
+
+### Was noch fehlt: die Prioritätenordnung
+
+`CLAUDE.md` stellt Szenen unter die Handbedienung. Einen Mechanismus dafür gibt
+es **noch nicht** — die Befehle einer Szene gehen in dieselbe Queue wie jeder
+andere und werden in ihrer Reihenfolge angewandt. Das ist heute richtig: eine
+Szene wird von einem Menschen abgerufen, und außer ihm befiehlt niemand.
+
+Mit Phase 4 kommt die Automatik, und dann wird die Ordnung real: ein Zeitplan
+darf nicht übersteuern, was jemand gerade von Hand gestellt hat. Der Ort dafür
+ist die Sicherheitsschicht oder ein Rang am Befehl — zu entscheiden, wenn es
+etwas zu ordnen gibt. Hier steht es, damit es nicht vergessen wird.
+
 ## Fahrpaare: woher die Sicherheitsschicht von zwei Richtungen weiß
 
 Die Richtungsverriegelung muss beim Schreiben ins Prozessabbild greifen, also
@@ -759,7 +834,8 @@ müsste.
   Fahrausgang gefahren und nicht geschaltet wird; eine Eingangsart gibt es
   dort nicht, die Geste *ist* die Tasterlogik. Derselbe Taster fährt denselben
   Antrieb in höchstens eine Richtung.
-- **Szene** — benannter Satz von Zielzuständen.
+- **Szene** — benannter Satz von Zielzuständen, ein Ziel je Gerät. Was nicht
+  darin steht, lässt sie in Ruhe. Siehe "Szenen: viele unabhängige Wünsche".
 
 Alles davon legt der **Nutzer in der Oberfläche** an. Nichts davon steht im
 Code.

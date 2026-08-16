@@ -124,6 +124,35 @@ export const raumUmbenennen = (id, name) => anfragen("PATCH", `/api/raeume/${id}
 export const raumLoeschen = (id) => anfragen("DELETE", `/api/raeume/${id}`);
 export const raeumeSortieren = (ids) => anfragen("PUT", "/api/raeume/reihenfolge", { ids });
 
+// ----- Szenen ----------------------------------------------------------------
+
+export const szenen = () => holen("/api/szenen");
+
+export const szeneAnlegen = (name) => anfragen("POST", "/api/szenen", { name });
+export const szeneUmbenennen = (id, name) => anfragen("PATCH", `/api/szenen/${id}`, { name });
+export const szeneLoeschen = (id) => anfragen("DELETE", `/api/szenen/${id}`);
+export const szenenSortieren = (ids) => anfragen("PUT", "/api/szenen/reihenfolge", { ids });
+
+/**
+ * Setzt die Schritte auf **genau** diese.
+ *
+ * Je Schritt `{ geraet_id, art, wert }`. `art` ist „schalten" oder „position";
+ * `wert` ist 0/1 beziehungsweise **Prozent** — nach außen Prozent wie überall,
+ * nach innen rechnet das Backend in Promille.
+ */
+export const szeneSchritte = (id, schritte) =>
+  anfragen("PUT", `/api/szenen/${id}/schritte`, { schritte });
+
+/**
+ * Ruft eine Szene ab.
+ *
+ * Was zurückkommt, sagt wie viele Befehle hinausgingen und welcher Schritt
+ * liegen blieb — ein Antrieb ohne bekannte Position etwa. Ein Schritt, der
+ * wortlos verschwindet, ist genau das, was eine Szene tückisch macht.
+ */
+export const szeneAbrufen = (id) =>
+  anfragen("POST", `/api/szenen/${id}/abrufen`, undefined, ZEITGRENZE_BEFEHL);
+
 // ----- Zentralbefehle --------------------------------------------------------
 
 /**

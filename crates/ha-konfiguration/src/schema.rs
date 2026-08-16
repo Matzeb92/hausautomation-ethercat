@@ -45,6 +45,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_7,
     MIGRATION_8,
     MIGRATION_9,
+    MIGRATION_10,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -443,6 +444,64 @@ CREATE TABLE gruppe_geraet (
 );
 
 CREATE INDEX gruppe_geraet_nach_geraet ON gruppe_geraet (geraet_id);
+"#;
+
+/// Szenen: ein benannter Satz von Zielzustaenden, per Knopf abrufbar.
+const MIGRATION_10: &str = r#"
+-- „Fernsehen", „Abend", „Kommen" — ein Name ueber einem Satz von Zielen.
+--
+-- Wie bei `gruppe` ist der Name global eindeutig: eine Szene steht in keinem
+-- Raum, und zwei gleichnamige Knoepfe waeren am Panel nicht zu unterscheiden.
+CREATE TABLE szene (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL UNIQUE,
+    reihenfolge INTEGER NOT NULL
+);
+
+-- Ein Ziel je Geraet.
+--
+-- # Warum je Geraet und nicht je Datenpunkt
+--
+-- Weil der Nutzer in Geraeten denkt: „Rollladen Süd auf 80 %". Ein Antrieb hat
+-- zwei Ausgaenge und trotzdem **ein** Ziel — dieselbe Ueberlegung, aus der
+-- schon `Befehl::Fahren` das Paar benennt und nicht die Richtung. Je Datenpunkt
+-- liesse sich ausserdem ein Ziel hinschreiben, das beide Richtungen zugleich
+-- bestromt.
+--
+-- # Warum der Primaerschluessel beide Spalten nimmt
+--
+-- Ein Geraet hat hoechstens **ein** Ziel je Szene. Zwei waeren zwei Befehle in
+-- derselben Queue, und welcher gilt, entschiede ihre Reihenfolge. Das darf nie
+-- eine Frage der Reihenfolge sein.
+--
+-- # Warum `art` eine CHECK-Liste hat und `geraet.art` nicht
+--
+-- Dieselbe Unterscheidung wie bei `verknuepfung.art`: eine neue Geraeteart ist
+-- nur ein neuer Wert, eine neue **Zielart** dagegen eine Regel, die jemand
+-- ausfuehren muss. Ohne Code in `ha-geraete` gibt es sie nicht, und dann ist die
+-- Migration, die sie erlaubt, der kleinere Teil der Arbeit. Die Liste faengt
+-- dafuer ab, dass ein von Hand geaenderter Wert lautlos in einer Anlage landet,
+-- die ihn nicht kennt.
+--
+-- Phase 5 bringt Analogwerte; sie werden hier eine dritte Art, keine neue
+-- Spalte.
+--
+-- # Warum ein Zahlenfeld fuer beide Arten
+--
+-- `wert` traegt bei `schalten` 0 oder 1 und bei `position` Promille von der
+-- oberen Endlage — dieselbe Einheit, in der `antriebsposition` rechnet und aus
+-- demselben Grund: sie bleibt richtig, wenn jemand die Fahrdauer nachmisst.
+-- Zwei nullbare Spalten samt CHECK, welche davon gerade gilt, waeren zwei
+-- Tabellen in einer.
+CREATE TABLE szene_schritt (
+    szene_id  INTEGER NOT NULL REFERENCES szene(id)  ON DELETE CASCADE,
+    geraet_id INTEGER NOT NULL REFERENCES geraet(id) ON DELETE CASCADE,
+    art       TEXT    NOT NULL CHECK (art IN ('schalten', 'position')),
+    wert      INTEGER NOT NULL,
+    PRIMARY KEY (szene_id, geraet_id)
+);
+
+CREATE INDEX szene_schritt_nach_geraet ON szene_schritt (geraet_id);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

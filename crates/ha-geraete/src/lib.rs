@@ -370,6 +370,98 @@ impl Gruppe {
     }
 }
 
+/// Der Zielzustand eines Geraets in einer Szene.
+///
+/// Bewusst **nicht** `non_exhaustive`, wie [`Geraeteart`] und [`Rolle`]: eine
+/// dritte Zielart — Phase 5 bringt die Analogwerte — muss ueberall dort einen
+/// Uebersetzungsfehler ausloesen, wo heute nur zwei bedacht sind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ziel {
+    /// An oder aus. Fuer alles, was sich schalten laesst.
+    Schalten(bool),
+    /// Eine Position in **Promille** von der oberen Endlage.
+    ///
+    /// Dieselbe Einheit wie `antriebsposition` und aus demselben Grund: sie
+    /// bleibt richtig, wenn jemand die Fahrdauer nachmisst.
+    Position(u16),
+}
+
+impl Ziel {
+    /// Wie die Art in der Spalte `szene_schritt.art` steht.
+    pub fn art_als_text(self) -> &'static str {
+        match self {
+            Self::Schalten(_) => "schalten",
+            Self::Position(_) => "position",
+        }
+    }
+
+    /// Der Wert, wie er in der Spalte `szene_schritt.wert` steht.
+    pub fn wert(self) -> i64 {
+        match self {
+            Self::Schalten(an) => i64::from(an),
+            Self::Position(promille) => i64::from(promille),
+        }
+    }
+
+    /// Deutet, was aus der Datenbank oder von aussen kommt.
+    ///
+    /// Eine Position ausserhalb von 0..=1000 wird abgewiesen und nicht
+    /// zurechtgebogen: sie waere eine Zielangabe, die kein Behang erreichen
+    /// kann, und ein stillschweigend gekappter Wert saehe hinterher aus, als
+    /// haette der Nutzer ihn so gemeint.
+    pub fn aus_teilen(art: &str, wert: i64) -> Result<Self, Geraetefehler> {
+        match art {
+            "schalten" => Ok(Self::Schalten(wert != 0)),
+            "position" => match u16::try_from(wert) {
+                Ok(promille) if promille <= 1000 => Ok(Self::Position(promille)),
+                _ => Err(Geraetefehler::ZielwertUngueltig { art: "position", wert }),
+            },
+            sonst => Err(Geraetefehler::UnbekanntesZiel(sonst.to_owned())),
+        }
+    }
+}
+
+/// Ein benannter Satz von Zielzustaenden, per Knopf abrufbar.
+///
+/// # Warum ein schadhafter Schritt nicht die ganze Szene kostet
+///
+/// Anders als bei einer [`Gruppe`]. Dort ist **ein** Wunsch an viele gerichtet,
+/// und ihn zur Haelfte auszufuehren liesse die Anlage in einem Zustand stehen,
+/// den niemand befohlen hat. Eine Szene dagegen ist eine Liste **unabhaengiger**
+/// Wuensche: „Abend" soll die Lichter machen, auch wenn ein Rollladen darin
+/// inzwischen ein Licht geworden ist.
+///
+/// [`Szene::befehle`] liefert deshalb je Schritt ein eigenes Ergebnis, und wer
+/// es absetzt, entscheidet ueber jeden einzeln — und meldet die uebrigen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Szene {
+    pub id: i64,
+    pub name: String,
+    /// Geraet und sein Ziel, in der Reihenfolge, in der die Befehle abgehen.
+    pub schritte: Vec<(Geraet, Ziel)>,
+}
+
+impl Szene {
+    /// Ein Befehl je Schritt, samt der Geraetenummer — oder der Grund, warum
+    /// dieser eine Schritt nicht geht.
+    ///
+    /// Erzeugt **nur** Befehle. Sie gehen in dieselbe Queue wie ein Tastendruck
+    /// aufs Panel und von dort durch die Sicherheitsschicht; eine Szene ist
+    /// damit eine Befehlsquelle wie eine Gruppe und kein zweiter Weg.
+    pub fn befehle(&self) -> Vec<(i64, Result<Befehl, Geraetefehler>)> {
+        self.schritte
+            .iter()
+            .map(|(geraet, ziel)| {
+                let befehl = match ziel {
+                    Ziel::Schalten(an) => geraet.schaltbefehl(*an),
+                    Ziel::Position(promille) => geraet.fahrzielbefehl(*promille),
+                };
+                (geraet.id, befehl)
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Geraetefehler {
     /// Die Konfiguration nennt eine Geraeteart, die es (noch) nicht gibt.
@@ -399,6 +491,15 @@ pub enum Geraetefehler {
     /// Genannt wird die Art des ersten, das nicht mitmacht — damit der Nutzer
     /// weiss, welches Mitglied er sucht.
     GruppeGemischt(Geraeteart),
+    /// Ein Szenenschritt nennt eine Zielart, die es (noch) nicht gibt.
+    UnbekanntesZiel(String),
+    /// Der Zielwert liegt ausserhalb dessen, was seine Art zulaesst.
+    ZielwertUngueltig { art: &'static str, wert: i64 },
+    /// Ein Ziel verlangt eine Position, und die des Antriebs ist unbekannt.
+    ///
+    /// Sie wird nach einer Referenzfahrt wieder bekannt; bis dahin gibt es
+    /// keine Richtung zum Ziel.
+    PositionUnbekannt,
 }
 
 impl fmt::Display for Geraetefehler {
@@ -429,6 +530,17 @@ impl fmt::Display for Geraetefehler {
                 };
                 write!(f, "die Rolle {rolle} verlangt einen {richtung}")
             }
+            Self::UnbekanntesZiel(art) => write!(f, "unbekannte Zielart: {art}"),
+            Self::PositionUnbekannt => write!(
+                f,
+                "die Position dieses Antriebs ist unbekannt — ohne sie gibt es keine Richtung \
+                 zum Ziel. Einmal ganz auf oder ganz zu fahren stellt sie wieder her."
+            ),
+            Self::ZielwertUngueltig { art, wert } => write!(
+                f,
+                "{wert} ist kein gültiger Wert für ein Ziel der Art {art} — \
+                 eine Position liegt zwischen 0 und 1000 Promille"
+            ),
             Self::GruppeLeer => write!(f, "die Gruppe hat kein Gerät, das sie bedienen könnte"),
             Self::GruppeGemischt(art) => write!(
                 f,
@@ -710,5 +822,86 @@ mod tests {
             leer.fahrbefehle(Fahrt::Halt, Hoechstdauer::Voll),
             Err(Geraetefehler::GruppeLeer)
         );
+    }
+
+    /// Eine Szene erzeugt je Schritt einen gewoehnlichen Befehl — schalten fuer
+    /// das Licht, eine Zielposition fuer den Antrieb.
+    #[test]
+    fn eine_szene_erzeugt_je_schritt_einen_befehl() {
+        let szene = Szene {
+            id: 1,
+            name: String::from("Fernsehen"),
+            schritte: vec![
+                (licht(), Ziel::Schalten(false)),
+                (rollladen(), Ziel::Position(800)),
+            ],
+        };
+
+        assert_eq!(
+            szene.befehle(),
+            vec![
+                (1, licht().schaltbefehl(false)),
+                (2, rollladen().fahrzielbefehl(800)),
+            ]
+        );
+    }
+
+    /// **Ein schadhafter Schritt kostet nicht die ganze Szene.** Anders als bei
+    /// einer Gruppe: dort ist ein Wunsch an viele gerichtet, hier sind es viele
+    /// unabhaengige Wuensche.
+    #[test]
+    fn ein_schadhafter_schritt_laesst_die_uebrigen_stehen() {
+        // Jemand hat aus dem Rollladen ein Licht gemacht; sein Ziel ist eine
+        // Position und passt nicht mehr.
+        let szene = Szene {
+            id: 1,
+            name: String::from("Abend"),
+            schritte: vec![
+                (licht(), Ziel::Schalten(true)),
+                (licht(), Ziel::Position(500)),
+            ],
+        };
+
+        let ergebnisse = szene.befehle();
+        assert!(ergebnisse[0].1.is_ok());
+        assert_eq!(
+            ergebnisse[1].1,
+            Err(Geraetefehler::NichtFahrbar(Geraeteart::Licht))
+        );
+    }
+
+    /// Jedes Ziel muss den Weg durch die Datenbank hin und zurueck ueberstehen.
+    #[test]
+    fn ziele_ueberstehen_die_datenbank() {
+        for ziel in [
+            Ziel::Schalten(true),
+            Ziel::Schalten(false),
+            Ziel::Position(0),
+            Ziel::Position(1000),
+        ] {
+            assert_eq!(
+                Ziel::aus_teilen(ziel.art_als_text(), ziel.wert()),
+                Ok(ziel)
+            );
+        }
+    }
+
+    /// Eine Position ausserhalb der Bahn wird abgewiesen und nicht gekappt: ein
+    /// stillschweigend zurechtgebogener Wert saehe hinterher aus, als haette
+    /// der Nutzer ihn so gemeint.
+    #[test]
+    fn ein_ziel_ausserhalb_der_bahn_wird_abgewiesen() {
+        assert!(matches!(
+            Ziel::aus_teilen("position", 1001),
+            Err(Geraetefehler::ZielwertUngueltig { .. })
+        ));
+        assert!(matches!(
+            Ziel::aus_teilen("position", -1),
+            Err(Geraetefehler::ZielwertUngueltig { .. })
+        ));
+        assert!(matches!(
+            Ziel::aus_teilen("dimmen", 50),
+            Err(Geraetefehler::UnbekanntesZiel(_))
+        ));
     }
 }
