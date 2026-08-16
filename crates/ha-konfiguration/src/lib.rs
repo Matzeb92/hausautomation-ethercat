@@ -1504,6 +1504,7 @@ impl Konfiguration {
         erwartet.sort_unstable();
         if sortiert != erwartet {
             return Err(KonfigFehler::SortierungUnvollstaendig {
+                was: "Räumen",
                 genannt: ids.len(),
                 vorhanden: vorhanden.len(),
             });
@@ -1597,11 +1598,7 @@ impl Konfiguration {
             return Err(KonfigFehler::NameLeer);
         }
 
-        let naechste: i64 = self.verbindung.query_row(
-            "SELECT COALESCE(MAX(reihenfolge) + 1, 0) FROM geraet WHERE raum_id IS ?1",
-            params![raum],
-            |zeile| zeile.get(0),
-        )?;
+        let naechste = self.naechste_stelle_im_raum(raum)?;
 
         // Keine eigene Transaktion: `schreiben` haelt bereits einen
         // Sicherungspunkt.
@@ -1698,7 +1695,16 @@ impl Konfiguration {
             None => vorhanden.name,
         };
         let raum = raum.unwrap_or(vorhanden.raum);
-        let reihenfolge = reihenfolge.unwrap_or(vorhanden.reihenfolge);
+        // Die Reihenfolge zaehlt **je Raum**. Wandert ein Geraet in einen
+        // anderen Raum, ohne dass jemand eine Stelle nennt, waere seine alte
+        // Zahl dort eine fremde Zahl: sie kann eine belegen, die schon steht,
+        // und dann entschiede die Zeilennummer, wer vorn ist. Es stellt sich
+        // deshalb hinten an — dieselbe Regel wie beim Anlegen.
+        let reihenfolge = match (reihenfolge, raum == vorhanden.raum) {
+            (Some(gewuenscht), _) => gewuenscht,
+            (None, true) => vorhanden.reihenfolge,
+            (None, false) => self.naechste_stelle_im_raum(raum)?,
+        };
         let abschaltgrenze_ms = match abschaltgrenze_ms {
             Some(neu) if neu <= 0 => return Err(KonfigFehler::AbschaltgrenzeUngueltig(neu)),
             Some(neu) => neu,
@@ -1769,6 +1775,79 @@ impl Konfiguration {
             )?;
         }
         Ok(true)
+    }
+
+    /// Die naechste freie Stelle in der Geraetereihenfolge **dieses** Raums.
+    ///
+    /// `raum` ist `Option`, weil „Ohne Raum" auf der Bedienseite eine eigene
+    /// Zeile ist und damit eine eigene Reihenfolge hat. `IS` statt `=`: SQL
+    /// vergleicht `NULL` sonst mit sich selbst als unwahr, und jedes raumlose
+    /// Geraet begaenne wieder bei null.
+    fn naechste_stelle_im_raum(&self, raum: Option<i64>) -> Result<i64, KonfigFehler> {
+        Ok(self.verbindung.query_row(
+            "SELECT COALESCE(MAX(reihenfolge) + 1, 0) FROM geraet WHERE raum_id IS ?1",
+            params![raum],
+            |zeile| zeile.get(0),
+        )?)
+    }
+
+    /// Bringt die Geraete **eines Raums** in die angegebene Reihenfolge.
+    ///
+    /// # Warum je Raum und nicht ueber alle Geraete
+    ///
+    /// Weil `geraet.reihenfolge` je Raum zaehlt — `geraet_anlegen` setzt sie so,
+    /// und `geraete()` sortiert nach Raumreihenfolge und dann nach ihr. Eine
+    /// Liste ueber alle Raeume hinweg muesste die Raumgrenzen mitfuehren und
+    /// koennte ein Geraet nebenbei in einen anderen Raum schieben; das ist eine
+    /// andere Handlung und hat mit `geraet_aendern` ihren eigenen Weg.
+    ///
+    /// Die Liste muss **alle** Geraete dieses Raums genau einmal nennen —
+    /// dieselbe Regel wie bei [`Konfiguration::raeume_sortieren`] und aus
+    /// demselben Grund: was nicht genannt ist, haette eine Reihenfolge, die
+    /// niemand bestimmt hat.
+    pub fn geraete_sortieren(
+        &mut self,
+        raum: Option<i64>,
+        ids: &[i64],
+    ) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| k.geraete_sortieren_ungeprueft(raum, ids))
+    }
+
+    fn geraete_sortieren_ungeprueft(
+        &mut self,
+        raum: Option<i64>,
+        ids: &[i64],
+    ) -> Result<(), KonfigFehler> {
+        let vorhanden: Vec<i64> = self
+            .geraete()?
+            .into_iter()
+            .filter(|geraet| geraet.raum == raum)
+            .map(|geraet| geraet.id)
+            .collect();
+        let mut sortiert = ids.to_vec();
+        sortiert.sort_unstable();
+        sortiert.dedup();
+        let mut erwartet = vorhanden.clone();
+        erwartet.sort_unstable();
+        if sortiert != erwartet {
+            return Err(KonfigFehler::SortierungUnvollstaendig {
+                was: "Geräten in diesem Raum",
+                genannt: ids.len(),
+                vorhanden: vorhanden.len(),
+            });
+        }
+
+        // Keine eigene Transaktion: `schreiben` haelt bereits einen
+        // Sicherungspunkt. Der Raum steht trotzdem in der Bedingung — er ist
+        // oben geprueft, und eine Zuweisung, die ihn nicht mitnennt, waere die
+        // Sorte Anweisung, die nach der naechsten Aenderung zu viel trifft.
+        for (rang, id) in ids.iter().enumerate() {
+            self.verbindung.execute(
+                "UPDATE geraet SET reihenfolge = ?2 WHERE id = ?1 AND raum_id IS ?3",
+                params![id, rang as i64, raum],
+            )?;
+        }
+        Ok(())
     }
 
     // ----- Antriebspositionen ----------------------------------------------
@@ -2278,6 +2357,11 @@ pub enum KonfigFehler {
         adresse: String,
     },
     SortierungUnvollstaendig {
+        /// Was sortiert werden sollte, fuer die Meldung: `"Räume"` oder
+        /// `"Geräten in diesem Raum"`. Es sind zwei Listen mit derselben Regel,
+        /// und eine Meldung, die immer von Räumen spricht, schickt den Nutzer
+        /// in den falschen Abschnitt.
+        was: &'static str,
         genannt: usize,
         vorhanden: usize,
     },
@@ -2370,10 +2454,14 @@ impl fmt::Display for KonfigFehler {
                 "der Name {name} ist die Adresse des Kanals {adresse}; er würde diesen Kanal \
                  unbedienbar machen"
             ),
-            Self::SortierungUnvollstaendig { genannt, vorhanden } => write!(
+            Self::SortierungUnvollstaendig {
+                was,
+                genannt,
+                vorhanden,
+            } => write!(
                 f,
-                "die Sortierung nennt {genannt} Räume, es gibt aber {vorhanden} — sie muss \
-                 alle genau einmal nennen"
+                "die Sortierung nennt {genannt} von {vorhanden} {was} — sie muss alle \
+                 genau einmal nennen"
             ),
             Self::SicherungVersion { gefunden, erwartet } => write!(
                 f,

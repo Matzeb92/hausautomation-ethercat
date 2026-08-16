@@ -464,68 +464,140 @@ async function verschieben(stelle, richtung) {
   await vorgang("Reihenfolge", () => api.raeumeSortieren(ids));
 }
 
+/**
+ * Die Geraeteliste, nach Raeumen gegliedert.
+ *
+ * # Warum gegliedert und nicht flach
+ *
+ * Weil `geraet.reihenfolge` **je Raum** zaehlt und die Auf/Ab-Tasten deshalb
+ * nur innerhalb eines Raums etwas bedeuten. Eine flache Liste mit Pfeilen
+ * daran haette an jeder Raumgrenze eine Taste, die nichts tut oder etwas
+ * anderes tut als sie verspricht. Nebenbei steht die Liste damit so da wie die
+ * Bedienseite — und genau die wird hier eingerichtet.
+ *
+ * „Ohne Raum" ist eine eigene Gruppe und steht zuletzt, wie dort.
+ */
 function geraeteZeichnen() {
-  const liste = document.getElementById("geraete-liste");
-  liste.replaceChildren();
+  const behaelter = document.getElementById("geraete-liste");
+  behaelter.replaceChildren();
 
+  const nachRaum = new Map();
   for (const geraet of geraete) {
-    const zeile = document.createElement("li");
-
-    const name = document.createElement("input");
-    name.className = "fuellt";
-    name.type = "text";
-    name.value = geraet.name;
-    name.addEventListener("change", async () => {
-      const { ok } = await vorgang(geraet.name, () =>
-        api.geraetAendern(geraet.id, { name: name.value.trim() })
-      );
-      if (!ok) name.value = geraet.name;
-    });
-
-    const raumwahl = raumauswahl(geraet.raum);
-    const vorherigerRaum = raumwahl.value;
-    raumwahl.addEventListener("change", async () => {
-      const gewaehlt = raumwahl.value === "" ? null : Number(raumwahl.value);
-      const { ok } = await vorgang(geraet.name, () =>
-        api.geraetAendern(geraet.id, { raum: gewaehlt })
-      );
-      if (!ok) raumwahl.value = vorherigerRaum;
-    });
-
-    const angabe = document.createElement("span");
-    angabe.className = "leise";
-    angabe.textContent = geraeteangabe(geraet);
-
-    // Die Fahrdauer lässt sich erst **nach** dem Anlegen kennen: man misst sie,
-    // indem man den Antrieb einmal von Endlage zu Endlage laufen lässt. Ein
-    // Feld, das es nur im Anlegen-Formular gäbe, wäre deshalb keins — man
-    // müsste das Gerät löschen und neu anlegen, um eine Messung nachzutragen.
-    const grenze = geraet.fahrbar ? abschaltgrenzefeld(geraet) : null;
-    const zusatz = geraet.fahrbar ? fahrdauerfeld(geraet) : null;
-    const handbetrieb = geraet.fahrbar ? handfeld(geraet) : null;
-
-    const loeschen = document.createElement("button");
-    loeschen.type = "button";
-    loeschen.className = "taste";
-    loeschen.textContent = "Löschen";
-    loeschen.addEventListener("click", async () => {
-      const weiter = await rueckfragen(
-        `${geraet.name} löschen?`,
-        "Die Benennung des Kanals bleibt erhalten. Nur das Gerät verschwindet " +
-          "von der Bedienseite.",
-        "Löschen"
-      );
-      if (!weiter) return;
-      await vorgang(geraet.name, () => api.geraetLoeschen(geraet.id));
-    });
-
-    zeile.append(name, raumwahl, angabe);
-    if (grenze) zeile.append(grenze);
-    if (zusatz) zeile.append(zusatz);
-    if (handbetrieb) zeile.append(handbetrieb);
-    zeile.append(loeschen);
-    liste.append(zeile);
+    const schluessel = geraet.raum === null || geraet.raum === undefined ? "" : geraet.raum;
+    if (!nachRaum.has(schluessel)) nachRaum.set(schluessel, []);
+    nachRaum.get(schluessel).push(geraet);
   }
+
+  for (const raum of raeume) {
+    const eigene = nachRaum.get(raum.id);
+    if (eigene && eigene.length > 0) behaelter.append(raumgruppe(raum.name, raum.id, eigene));
+  }
+  const ohneRaum = nachRaum.get("");
+  if (ohneRaum && ohneRaum.length > 0) {
+    behaelter.append(raumgruppe("Ohne Raum", null, ohneRaum));
+  }
+}
+
+function raumgruppe(name, raumId, eigene) {
+  const gruppe = document.createElement("section");
+  gruppe.className = "raumgruppe";
+
+  const titel = document.createElement("h3");
+  titel.className = "raumgruppen-titel";
+  titel.textContent = name;
+
+  const liste = document.createElement("ol");
+  liste.className = "liste";
+  for (const [stelle, geraet] of eigene.entries()) {
+    liste.append(geraetezeile(geraet, raumId, stelle, eigene));
+  }
+
+  gruppe.append(titel, liste);
+  return gruppe;
+}
+
+/**
+ * Verschiebt ein Geraet um eine Stelle innerhalb seines Raums.
+ *
+ * Geschickt wird die **ganze** Reihenfolge des Raums und nicht der eine neue
+ * Platz: so gibt es keinen Zwischenstand, in dem zwei Geraete dieselbe Stelle
+ * haben — dieselbe Regel wie bei den Raeumen.
+ */
+async function geraetVerschieben(raumId, eigene, stelle, richtung) {
+  const ids = eigene.map((geraet) => geraet.id);
+  const ziel = stelle + richtung;
+  [ids[stelle], ids[ziel]] = [ids[ziel], ids[stelle]];
+
+  await vorgang("Reihenfolge", () => api.geraeteSortieren(raumId, ids));
+}
+
+function geraetezeile(geraet, raumId, stelle, eigene) {
+  const zeile = document.createElement("li");
+
+  const name = document.createElement("input");
+  name.className = "fuellt";
+  name.type = "text";
+  name.value = geraet.name;
+  name.addEventListener("change", async () => {
+    const { ok } = await vorgang(geraet.name, () =>
+      api.geraetAendern(geraet.id, { name: name.value.trim() })
+    );
+    if (!ok) name.value = geraet.name;
+  });
+
+  const raumwahl = raumauswahl(geraet.raum);
+  const vorherigerRaum = raumwahl.value;
+  raumwahl.addEventListener("change", async () => {
+    const gewaehlt = raumwahl.value === "" ? null : Number(raumwahl.value);
+    const { ok } = await vorgang(geraet.name, () =>
+      api.geraetAendern(geraet.id, { raum: gewaehlt })
+    );
+    if (!ok) raumwahl.value = vorherigerRaum;
+  });
+
+  const angabe = document.createElement("span");
+  angabe.className = "leise";
+  angabe.textContent = geraeteangabe(geraet);
+
+  // Die Fahrdauer lässt sich erst **nach** dem Anlegen kennen: man misst sie,
+  // indem man den Antrieb einmal von Endlage zu Endlage laufen lässt. Ein
+  // Feld, das es nur im Anlegen-Formular gäbe, wäre deshalb keins — man
+  // müsste das Gerät löschen und neu anlegen, um eine Messung nachzutragen.
+  const grenze = geraet.fahrbar ? abschaltgrenzefeld(geraet) : null;
+  const zusatz = geraet.fahrbar ? fahrdauerfeld(geraet) : null;
+  const handbetrieb = geraet.fahrbar ? handfeld(geraet) : null;
+
+  // Auf/Ab wie bei den Räumen — und wie dort gesperrt, wo es nicht weitergeht.
+  // Die Reihenfolge zählt je Raum: über die Raumgrenze schiebt nicht dieser
+  // Pfeil, sondern die Raumauswahl daneben.
+  const hoch = tasteKlein("▲", "Nach oben", stelle === 0, () =>
+    geraetVerschieben(raumId, eigene, stelle, -1)
+  );
+  const runter = tasteKlein("▼", "Nach unten", stelle === eigene.length - 1, () =>
+    geraetVerschieben(raumId, eigene, stelle, 1)
+  );
+
+  const loeschen = document.createElement("button");
+  loeschen.type = "button";
+  loeschen.className = "taste";
+  loeschen.textContent = "Löschen";
+  loeschen.addEventListener("click", async () => {
+    const weiter = await rueckfragen(
+      `${geraet.name} löschen?`,
+      "Die Benennung des Kanals bleibt erhalten. Nur das Gerät verschwindet " +
+        "von der Bedienseite.",
+      "Löschen"
+    );
+    if (!weiter) return;
+    await vorgang(geraet.name, () => api.geraetLoeschen(geraet.id));
+  });
+
+  zeile.append(name, raumwahl, angabe);
+  if (grenze) zeile.append(grenze);
+  if (zusatz) zeile.append(zusatz);
+  if (handbetrieb) zeile.append(handbetrieb);
+  zeile.append(hoch, runter, loeschen);
+  return zeile;
 }
 
 /**

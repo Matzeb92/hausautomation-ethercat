@@ -43,6 +43,7 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
             patch(raum_umbenennen).delete(raum_loeschen),
         )
         .route("/api/geraete", get(geraete).post(geraet_anlegen))
+        .route("/api/geraete/reihenfolge", put(geraete_sortieren))
         .route(
             "/api/geraete/{id}",
             patch(geraet_aendern).delete(geraet_loeschen),
@@ -798,6 +799,32 @@ async fn geraet_aendern(
             "kein Gerät mit der Nummer {id}"
         )))
     }
+}
+
+/// Die Geraete **eines** Raums in eine Reihenfolge bringen.
+///
+/// # Warum der Raum im Rumpf steht und nicht im Weg
+///
+/// Weil „ohne Raum" dazugehoert: auf der Bedienseite ist es eine eigene Zeile
+/// mit eigener Reihenfolge, und `null` laesst sich nicht als Wegabschnitt
+/// schreiben. Ein zweiter Weg nur fuer diesen einen Fall waere dieselbe
+/// Handlung an zwei Stellen.
+#[derive(Debug, Deserialize)]
+struct GeraeteReihenfolge {
+    #[serde(default)]
+    raum: Option<i64>,
+    ids: Vec<i64>,
+}
+
+async fn geraete_sortieren(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<GeraeteReihenfolge>,
+) -> Result<StatusCode, Fehler> {
+    sperren(&welt.konfiguration).geraete_sortieren(wunsch.raum, &wunsch.ids)?;
+    // Kein `stand_erneuern`: die Reihenfolge ist Anzeige. Zuordnung,
+    // Verknuepfungen und Fahrpaare bleiben, wie sie sind — der Zyklus hat von
+    // dieser Aenderung nichts zu erfahren.
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn geraet_loeschen(

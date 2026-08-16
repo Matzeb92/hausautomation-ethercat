@@ -398,6 +398,76 @@ async fn raeume_anlegen_sortieren_loeschen() {
     assert_eq!(kode, StatusCode::NOT_FOUND);
 }
 
+/// Die Reihenfolge der Geraete zaehlt je Raum, und „ohne Raum" ist einer davon.
+///
+/// Deshalb steht der Raum im Rumpf und nicht im Weg: `null` laesst sich nicht
+/// als Wegabschnitt schreiben, und ein zweiter Endpunkt nur fuer diesen Fall
+/// waere dieselbe Handlung an zwei Stellen.
+#[tokio::test]
+async fn geraete_lassen_sich_je_raum_sortieren() {
+    let aufbau = aufbauen();
+
+    let mut ids = Vec::new();
+    for (adresse, name) in [(AUSGANG, "Eins"), (ANDERER_AUSGANG, "Zwei")] {
+        let punkt = format!("licht.{name}");
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{adresse}/zuordnung"),
+            Some(json!({ "datenpunkt": punkt })),
+        )
+        .await;
+        let (kode, geraet) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": name,
+                "art": "licht",
+                "datenpunkte": { "schalten": punkt },
+            })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CREATED);
+        ids.push(geraet["id"].as_i64().expect("Nummer"));
+    }
+
+    let namen = |inhalt: &serde_json::Value| -> Vec<String> {
+        inhalt["geraete"]
+            .as_array()
+            .expect("Liste")
+            .iter()
+            .filter_map(|geraet| geraet["name"].as_str().map(ToOwned::to_owned))
+            .collect()
+    };
+
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+    assert_eq!(namen(&inhalt), ["Eins", "Zwei"]);
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/geraete/reihenfolge",
+        Some(json!({ "raum": null, "ids": [ids[1], ids[0]] })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+    assert_eq!(namen(&inhalt), ["Zwei", "Eins"]);
+
+    // Eine Teilliste liesse das uebrige Geraet an einer Stelle zurueck, die
+    // niemand bestimmt hat. Das ist ein Fehler am Antrag selbst, also 400.
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/geraete/reihenfolge",
+        Some(json!({ "raum": null, "ids": [ids[0]] })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn ein_licht_laesst_sich_anlegen_und_schalten() {
     let mut aufbau = aufbauen();

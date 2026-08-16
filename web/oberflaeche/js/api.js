@@ -134,6 +134,16 @@ export const geraetAnlegen = (name, art, raum, datenpunkte) =>
 export const geraetAendern = (id, aenderung) => anfragen("PATCH", `/api/geraete/${id}`, aenderung);
 export const geraetLoeschen = (id) => anfragen("DELETE", `/api/geraete/${id}`);
 
+/**
+ * Bringt die Geraete **eines** Raums in eine Reihenfolge.
+ *
+ * `raum` ist `null` fuer die Geraete ohne Raum — auf der Bedienseite eine
+ * eigene Zeile mit eigener Reihenfolge. Die Liste muss alle Geraete dieses
+ * Raums genau einmal nennen.
+ */
+export const geraeteSortieren = (raum, ids) =>
+  anfragen("PUT", "/api/geraete/reihenfolge", { raum, ids });
+
 export const geraetSchalten = (id, an) => anfragen("POST", `/api/geraete/${id}/schalten`, { an });
 
 /**

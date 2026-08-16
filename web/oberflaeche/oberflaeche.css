@@ -590,6 +590,23 @@ body[data-verbindung="getrennt"] .kanalschalter {
   border-top: 1px solid var(--flaeche-rand);
 }
 
+/*
+ * Die Geraeteliste, nach Raeumen gegliedert.
+ *
+ * Der Titel traegt den Raumnamen und ist zugleich die Grenze, an der die
+ * Auf/Ab-Tasten aufhoeren zu wirken — die Reihenfolge zaehlt je Raum. Er ist
+ * deshalb sichtbar abgesetzt und nicht nur eine fettere Zeile.
+ */
+.raumgruppe + .raumgruppe {
+  margin-top: var(--abstand-gross);
+}
+
+.raumgruppen-titel {
+  margin: 0;
+  font-size: var(--schrift);
+  color: var(--text-leise);
+}
+
 .liste .fuellt {
   flex: 1 1 200px;
   min-width: 0;

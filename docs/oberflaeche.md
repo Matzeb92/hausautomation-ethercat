@@ -11,7 +11,10 @@ Drei klar getrennte Bereiche.
 - **Raumweises Layout**: pro Raum eine Zeile oder Kachel mit allen Geräten
   dieses Raums (Licht, Rollladen, …)
 - Reihenfolge der Räume und Zusammenstellung der Geräte **frei
-  konfigurierbar**
+  konfigurierbar** — beides über Auf/Ab in der Konfiguration. Die Reihenfolge
+  der Geräte zählt dabei **je Raum**: über die Raumgrenze schiebt kein Pfeil,
+  sondern die Raumauswahl an der Gerätezeile. „Ohne Raum" ist eine Zeile wie
+  jede andere und hat eine eigene Reihenfolge
 - Große Bedienflächen, für Finger ausgelegt
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
@@ -57,6 +60,13 @@ Der Ort, an dem der Nutzer seine Installation einpflegt:
 7. **Layout des Touch-Panels** festlegen (Reihenfolge, Zusammenstellung)
 8. **Konfiguration exportieren/importieren** (Backup als Datei)
 
+Punkt 7 hat **keinen eigenen Abschnitt**. Das Layout der Bedienseite ist die
+Reihenfolge der Räume und die Reihenfolge der Geräte darin, und beides steht
+dort, wo es ohnehin bearbeitet wird: die Räume unter „Räume", die Geräte unter
+„Lichter, Schalter, Geräte". Ein dritter Ort dafür hieße, die Raumreihenfolge
+an zwei Stellen zu führen — und wer ein Gerät verschiebt, wählt in derselben
+Zeile auch seinen Raum.
+
 Beim Zuordnen hilfreich: einzelne Ausgänge direkt schalten können, um beim
 Einmessen zu sehen, welche Lampe an welchem Kanal hängt.
 
@@ -72,7 +82,7 @@ Abschnitt zur Zeit, der auf einen Blick passt.
 |---|---|
 | Klemmen und Kanäle | die Bestückung; einklappbar, darunter die Positionen als Sprungziel |
 | Räume | anlegen, umbenennen, sortieren |
-| Lichter, Schalter, Geräte | Geräte samt Abschaltgrenze, Fahrdauer und „von Hand verstellbar" |
+| Lichter, Schalter, Geräte | Geräte samt Abschaltgrenze, Fahrdauer und „von Hand verstellbar"; nach Räumen gegliedert und darin sortierbar |
 | Verknüpfungen | Eingang auf Ausgang, und Wandtaster auf Antriebe |
 | Sicherung | Konfiguration als Datei sichern und einspielen |
 

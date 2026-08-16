@@ -282,6 +282,127 @@ fn raeume_lassen_sich_anlegen_und_sortieren() {
     ));
 }
 
+/// Benennt einen Ausgang und haengt ein Licht daran. Liefert die Geraetenummer.
+fn licht_anlegen(
+    konfiguration: &mut Konfiguration,
+    kanal: u16,
+    name: &str,
+    raum: Option<i64>,
+) -> i64 {
+    let adresse = format!("mock.p2.k{kanal}");
+    let punkt = format!("licht.{kanal}");
+    konfiguration
+        .zuordnung_setzen(&adresse, &punkt, None)
+        .expect("benennen");
+    konfiguration
+        .geraet_anlegen(
+            name,
+            "licht",
+            raum,
+            &BTreeMap::from([(String::from("schalten"), punkt)]),
+        )
+        .expect("Geraet anlegen")
+}
+
+/// Die Namen der Geraete eines Raums, in der Reihenfolge, in der die
+/// Bedienseite sie zeigt.
+fn geraetenamen(konfiguration: &Konfiguration, raum: Option<i64>) -> Vec<String> {
+    konfiguration
+        .geraete()
+        .expect("Geraete")
+        .into_iter()
+        .filter(|geraet| geraet.raum == raum)
+        .map(|geraet| geraet.name)
+        .collect()
+}
+
+/// Die Reihenfolge der Geraete zaehlt **je Raum** — Auf/Ab wirkt nur innerhalb
+/// eines Raums, und „ohne Raum" ist dabei einer.
+#[test]
+fn geraete_lassen_sich_je_raum_sortieren() {
+    let (mut konfiguration, _) = frisch_gescannt();
+    let kueche = konfiguration.raum_anlegen("Kueche").expect("Raum");
+    let eins = licht_anlegen(&mut konfiguration, 1, "Eins", Some(kueche));
+    let zwei = licht_anlegen(&mut konfiguration, 2, "Zwei", Some(kueche));
+
+    assert_eq!(geraetenamen(&konfiguration, Some(kueche)), ["Eins", "Zwei"]);
+
+    konfiguration
+        .geraete_sortieren(Some(kueche), &[zwei, eins])
+        .expect("sortieren");
+    assert_eq!(geraetenamen(&konfiguration, Some(kueche)), ["Zwei", "Eins"]);
+
+    // Eine Teilliste liesse das uebrige Geraet an einer Stelle zurueck, die
+    // niemand bestimmt hat — dieselbe Regel wie bei den Raeumen.
+    assert!(matches!(
+        konfiguration.geraete_sortieren(Some(kueche), &[eins]),
+        Err(KonfigFehler::SortierungUnvollstaendig { .. })
+    ));
+
+    // Und ein Geraet aus einem **anderen** Raum gehoert nicht in diese Liste.
+    assert!(matches!(
+        konfiguration.geraete_sortieren(None, &[eins, zwei]),
+        Err(KonfigFehler::SortierungUnvollstaendig { .. })
+    ));
+}
+
+/// „Ohne Raum" ist auf der Bedienseite eine eigene Zeile und hat deshalb eine
+/// eigene Reihenfolge. `raum_id IS NULL` faellt in SQL sonst durch jeden
+/// Vergleich.
+#[test]
+fn auch_die_geraete_ohne_raum_lassen_sich_sortieren() {
+    let (mut konfiguration, _) = frisch_gescannt();
+    let eins = licht_anlegen(&mut konfiguration, 1, "Eins", None);
+    let zwei = licht_anlegen(&mut konfiguration, 2, "Zwei", None);
+
+    konfiguration
+        .geraete_sortieren(None, &[zwei, eins])
+        .expect("sortieren");
+
+    assert_eq!(geraetenamen(&konfiguration, None), ["Zwei", "Eins"]);
+}
+
+/// Wandert ein Geraet in einen anderen Raum, stellt es sich dort **hinten** an.
+///
+/// Naehme es seine alte Stelle mit, koennte sie im neuen Raum schon belegt
+/// sein, und dann entschiede die Zeilennummer, wer vorn steht.
+#[test]
+fn ein_geraet_stellt_sich_im_neuen_raum_hinten_an() {
+    let (mut konfiguration, bus_id) = frisch_gescannt();
+    // Ein dritter Ausgang: die Standardbestueckung hat nur zwei.
+    let mut breiter = bestueckung();
+    breiter.push(fund(2, 3, "EL2008", Leserichtung::Ausgang));
+    konfiguration
+        .scan_sichern(bus_id, &breiter, JETZT)
+        .expect("Scan sichern");
+
+    let kueche = konfiguration.raum_anlegen("Kueche").expect("Raum");
+    licht_anlegen(&mut konfiguration, 1, "Eins", Some(kueche));
+    licht_anlegen(&mut konfiguration, 2, "Zwei", Some(kueche));
+
+    // „Drei" steht ohne Raum an Stelle 0 — genau der Wert, den „Eins" in der
+    // Kueche schon hat. Naehme es ihn mit, entschiede die Zeilennummer.
+    let drei = licht_anlegen(&mut konfiguration, 3, "Drei", None);
+
+    konfiguration
+        .geraet_aendern(
+            drei,
+            None,
+            Some(Some(kueche)),
+            None,
+            None,
+            None,
+            Herkunft::Hand,
+            None,
+        )
+        .expect("Raum wechseln");
+
+    assert_eq!(
+        geraetenamen(&konfiguration, Some(kueche)),
+        ["Eins", "Zwei", "Drei"]
+    );
+}
+
 #[test]
 fn ein_geraet_haengt_ueber_seine_rolle_am_datenpunkt() {
     let (mut konfiguration, _) = frisch_gescannt();
