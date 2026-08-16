@@ -314,6 +314,98 @@ gibt. Da sind die Ausgänge über den Klemmen-Watchdog ohnehin abgefallen. Ein
 Schalter, der wirklich immer geht, müsste an der Steuerung vorbei verdrahtet
 sein.
 
+## Gruppen: ein Befehl je Gerät, und kein zweiter Weg
+
+Eine **Gruppe** ist ein Name über mehreren Geräten, gemeinsam bedienbar. n:m —
+ein Gerät darf in mehreren Gruppen stehen. Der Nutzer legt sie in der
+Oberfläche an.
+
+Was eine Gruppenbedienung erzeugt, sind **gewöhnliche Befehle, einer je
+Mitglied**, und sie gehen durch dieselbe Befehlsqueue wie ein Druck aufs Panel.
+Eine Gruppe ist damit eine Befehlsquelle wie eine Verknüpfung oder die
+Positionsschätzung, und kein zweiter Weg: es gibt weiterhin genau eine
+Einmündung in die Sicherheitsschicht.
+
+**`ha-kern`, `ha-sicherheit` und `ha-laufzeit` wissen von Gruppen nichts.** Sie
+mussten für diesen Auftrag nicht angefasst werden, und das ist der Punkt.
+
+### Warum es keinen Sammelbefehl gibt
+
+Der naheliegende Gegenentwurf wäre ein `Befehl::Gruppe`, den die
+Sicherheitsschicht auffächert. Der ginge genau falsch herum. `Befehl` ist
+bewusst nicht `non_exhaustive`, damit eine neue Variante dort eine Entscheidung
+erzwingt — und die Entscheidung wäre, dass `ha-sicherheit` Mitgliedschaften
+auflöst. Damit wäre „diese fünf Rollladen heißen Südseite" eine Angelegenheit
+der Sicherheitsschicht geworden. Sie kennt `DatenpunktId` und `Fahrpaar` und
+soll nichts weiter kennen; sie erzwingt Grenzen, sie steuert nicht.
+
+Aufgefächert wird deshalb in `ha-geraete` (`Gruppe`), abgesetzt in `ha-api` über
+**dieselbe** Funktion, die auch ein einzelnes Gerät absetzt (`befehl_senden`) —
+mit denselben drei Vorprüfungen: am Bus, kein Eingang, kein Fahrausgang. Kein
+Weg, den es nicht schon gab.
+
+Dass sich ein zweiter Weg auch gar nicht **hinschreiben** ließe, steht unter
+„Warum das Schreibrecht nur über ha-sicherheit geht": `ha-api` und `ha-geraete`
+können kein `Schreibrecht` herstellen. Zu vermeiden war allein, dass die
+Sicherheitsschicht von Gruppen erfährt.
+
+### Gleichzeitigkeit kostet nichts
+
+`Zyklus::schritt_um` leert die Queue mit `while let Some(...)` — **alle**
+anliegenden Befehle im selben Takt, vor demselben Schreiben ins Prozessabbild.
+Zehn Rollladen sind zehn `anwenden`-Aufrufe in einem 5-ms-Fenster und gehen in
+einem Rahmen auf den Bus. Ein Sammelbefehl könnte das nicht besser. Nach oben
+begrenzt die Anlage selbst: mehr Mitglieder als Kanäle am Bus gibt es nicht.
+
+Nachgewiesen wird das in
+`crates/ha-dienst/tests/rollladen.rs`, `mehrere_befehle_im_selben_takt_bestromen_nie_beide_richtungen`
+— im schlimmsten Fall, den eine Gruppe erzeugen könnte: zwei gegenläufige
+Befehle auf denselben Antrieb ohne einen Takt dazwischen. Es gilt der letzte,
+und beide Richtungen sind nie zugleich bestromt.
+
+Das **Totmannprinzip** übersteht das Auffächern unverändert: jedes Mitglied
+bekommt seine eigene `Hoechstdauer`, und die Frist gilt je Fahrpaar in
+`ha-sicherheit`. Bleibt der Nachschub aus, stehen alle.
+
+### Gemeinsam bedienbar ist nur, was alle Mitglieder können
+
+`Gruppe::schaltbar` verlangt, dass **jedes** Mitglied schaltbar ist,
+`Gruppe::fahrbar` dasselbe für fahrbar. Eine gemischte Gruppe bietet damit
+nichts an. Die Alternative — jeder Befehl wirkt auf die passenden Mitglieder,
+der Rest wird übersprungen — wäre eine Taste, die für die Hälfte der Gruppe
+lautlos nichts tut, und das ist schlechter als keine Taste. Wer beides will,
+legt zwei Gruppen an.
+
+Geprüft wird das **vor** der Schleife: eine gemischte Gruppe setzt gar nichts
+ab statt die Hälfte. Ein halb ausgeführter Gruppenbefehl ließe die Anlage in
+einem Zustand stehen, den niemand befohlen hat.
+
+Nach außen ist das ein **409**: der Antrag ist wohlgeformt, und was ihm
+entgegensteht, ist die Konfiguration — dieselbe Sorte Antwort wie beim
+Stimmigkeitstrichter.
+
+### Ein Mitglied hält die übrigen nicht auf
+
+Fehlt die Klemme eines Mitglieds, geht der Befehl trotzdem an alle übrigen, und
+die Antwort nennt die Ausgelassenen samt Grund. Nur wenn **nichts** hinausging,
+ist es ein Fehler. Sonst täte „Alle Rollladen ab" gar nichts, weil im Keller
+eine Klemme aus ist.
+
+Übersprungen wird dabei nie aus einem Sicherheitsgrund. Was die
+Sicherheitsschicht ablehnt, lehnt sie später im Zyklus ab, für jedes Mitglied
+einzeln — genauso wie bei einem einzelnen Gerät.
+
+### Keine eigene Stimmigkeitsregel
+
+Der Trichter prüft Zustände, die die Sicherheitsschicht später ablehnen würde.
+Eine Gruppe erzeugt gewöhnliche Befehle auf gewöhnliche Geräte, und jeder davon
+ist über sein Gerät schon abgedeckt. Gruppen stehen deshalb **nicht** im
+`Stand` — der entsteht bei jedem Schreibvorgang zweimal, und was niemand liest,
+soll auch niemand laden.
+
+Aus demselben Grund braucht eine Gruppenänderung kein `stand_erneuern`:
+Zuordnung, Verknüpfungen und Fahrpaare ändern sich dabei nicht.
+
 ## Fahrpaare: woher die Sicherheitsschicht von zwei Richtungen weiß
 
 Die Richtungsverriegelung muss beim Schreiben ins Prozessabbild greifen, also
@@ -597,7 +689,9 @@ müsste.
   Lampe (1 Ausgang), Rollladen (2 Ausgänge + Abschaltgrenzen), Markise,
   Tor (1 Impulsausgang), Sensor (1 Eingang).
 - **Raum** — Gruppierung für die Anzeige, frei benennbar und sortierbar.
-- **Gruppe** — geräteübergreifend, z. B. "alle Rollladen Südseite".
+- **Gruppe** — geräteübergreifend, z. B. "alle Rollladen Südseite". n:m; der
+  Name ist global eindeutig, denn eine Gruppe steht in keinem Raum. Siehe
+  "Gruppen: ein Befehl je Gerät".
 - **Verknüpfung** — ein Eingang schaltet einen Ausgang, n:m. Je Verknüpfung
   wählbar: **Taster** (schaltet bei der steigenden Flanke um) oder **Schalter**
   (schaltet bei jeder Änderung um, in beide Richtungen). Verknüpft wird nur,

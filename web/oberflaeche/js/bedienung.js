@@ -37,8 +37,12 @@ const FAHRTASTEN = [
 /** Geraete-Nummer auf die Teile ihrer Kachel. */
 const kacheln = new Map();
 
+/** Gruppen-Nummer auf die Teile ihrer Kachel. */
+const gruppenkacheln = new Map();
+
 let raeume = [];
 let geraete = [];
+let gruppen = [];
 
 /** Der Datenpunkt, der den Zustand des Geraets traegt. */
 function hauptdatenpunkt(geraet) {
@@ -58,9 +62,14 @@ function lageVon(geraet) {
 }
 
 export async function laden() {
-  const [antwortRaeume, antwortGeraete] = await Promise.all([api.raeume(), api.geraete()]);
+  const [antwortRaeume, antwortGeraete, antwortGruppen] = await Promise.all([
+    api.raeume(),
+    api.geraete(),
+    api.gruppen(),
+  ]);
   raeume = antwortRaeume.raeume;
   geraete = antwortGeraete.geraete;
+  gruppen = antwortGruppen.gruppen;
   bauen();
 }
 
@@ -69,6 +78,7 @@ function bauen() {
   const leer = document.getElementById("bedienung-leer");
   behaelter.replaceChildren();
   kacheln.clear();
+  gruppenBauen();
 
   leer.hidden = geraete.length > 0;
 
@@ -94,6 +104,195 @@ function bauen() {
   }
 
   zeichnen();
+}
+
+// ----- Gruppen ---------------------------------------------------------------
+
+/**
+ * Die Gruppenzeile über den Räumen.
+ *
+ * # Warum eine Gruppenkachel keinen Zustand zeigt
+ *
+ * Die fünf Zustände aus `docs/gestaltung.md` gelten je **Gerät**. Fünf
+ * Mitglieder können sich uneinig sein, und dann gibt es keinen einen Zustand,
+ * den die Kachel zeigen könnte — „an" wäre eine Behauptung über die Anlage, die
+ * nicht stimmt. Was die Kachel stattdessen zeigt, ist eine **Auszählung**, und
+ * sie ist als solche beschriftet.
+ *
+ * Daraus folgt auch, dass die Fläche keine Taste ist: ohne einen Zustand gibt
+ * es kein Gegenteil, in das ein Antippen umschalten könnte. Also zwei getrennte
+ * Tasten — dasselbe Argument wie bei der Rollladenkachel, wo eine Fläche raten
+ * müsste, was gemeint war.
+ *
+ * Eine gemischte Gruppe steht **nicht** auf der Bedienseite: dort gäbe es
+ * nichts zu drücken. Sie steht in der Konfiguration, samt Grund.
+ */
+function gruppenBauen() {
+  const zeile = document.getElementById("gruppenzeile");
+  const raster = document.getElementById("gruppen");
+  raster.replaceChildren();
+  gruppenkacheln.clear();
+
+  const bedienbare = gruppen.filter((gruppe) => gruppe.schaltbar || gruppe.fahrbar);
+  zeile.hidden = bedienbare.length === 0;
+
+  for (const gruppe of bedienbare) {
+    raster.append(gruppenkachel(gruppe));
+  }
+}
+
+function gruppenkachel(gruppe) {
+  const element = document.createElement("div");
+  element.className = "kachel kachel-gruppe";
+  element.dataset.schaltbar = "nein";
+
+  const kopf = document.createElement("div");
+  kopf.className = "kachel-text";
+  const name = document.createElement("span");
+  name.className = "kachel-name";
+  name.textContent = gruppe.name;
+  name.title = gruppe.name;
+  const zaehlung = document.createElement("span");
+  zaehlung.className = "kachel-zustand";
+  kopf.append(name, zaehlung);
+
+  const tasten = document.createElement("div");
+  tasten.className = "fahrtasten";
+  if (gruppe.fahrbar) {
+    // Dieselben drei Tasten wie an einer Antriebskachel, samt Tippen und
+    // Gedrückthalten: gehalten wird je Mitglied nachgeschickt, und die
+    // Totmannfrist gilt je Fahrpaar im Backend.
+    for (const { fahrt, beschriftung, zeichen } of FAHRTASTEN) {
+      const taste = document.createElement("button");
+      taste.type = "button";
+      taste.className = "fahrtaste";
+      taste.dataset.fahrt = fahrt;
+      taste.textContent = zeichen;
+      taste.setAttribute("aria-label", `${gruppe.name}: ${beschriftung}`);
+      taste.title = beschriftung;
+
+      if (fahrt === "halt") {
+        taste.addEventListener("click", () => gruppeFahren(gruppe, fahrt));
+      } else {
+        haltbar(taste, {
+          getastet: () => gruppeFahren(gruppe, fahrt, true),
+          durchfahren: () => gruppeFahren(gruppe, fahrt),
+          anhalten: () => gruppeFahren(gruppe, "halt"),
+          verbunden,
+        });
+      }
+      tasten.append(taste);
+    }
+  } else {
+    for (const [an, beschriftung] of [
+      [true, "Ein"],
+      [false, "Aus"],
+    ]) {
+      const taste = document.createElement("button");
+      taste.type = "button";
+      taste.className = "fahrtaste gruppentaste";
+      taste.textContent = beschriftung;
+      taste.setAttribute("aria-label", `${gruppe.name}: ${beschriftung}`);
+      taste.addEventListener("click", () => gruppeSchalten(gruppe, an));
+      tasten.append(taste);
+    }
+  }
+
+  element.append(kopf, tasten);
+  gruppenkacheln.set(gruppe.id, { element, zaehlung, gruppe });
+  return element;
+}
+
+/**
+ * Wie viele Mitglieder gerade an sind — eine **Auszählung**, kein Zustand.
+ *
+ * Bei Antrieben zählt nichts: „an" gibt es dort nicht, und eine Zahl über halb
+ * gefahrene Rollladen wäre erfunden. Dann steht die Zahl der Mitglieder da und
+ * sonst nichts.
+ */
+function gruppenzaehlung(gruppe) {
+  const anzahl = gruppe.mitglieder.length;
+  if (gruppe.fahrbar) return anzahl === 1 ? "1 Antrieb" : `${anzahl} Antriebe`;
+
+  let an = 0;
+  let bekannt = 0;
+  for (const mitglied of gruppe.mitglieder) {
+    const geraet = geraete.find((eintrag) => eintrag.id === mitglied.id);
+    if (!geraet) continue;
+    const datenpunkt = hauptdatenpunkt(geraet);
+    const gemeldet = datenpunkt ? wert(datenpunkt) : null;
+    if (typeof gemeldet !== "boolean") continue;
+    bekannt += 1;
+    if (gemeldet) an += 1;
+  }
+
+  // Weiß die Seite von keinem Mitglied etwas, behauptet sie auch nichts.
+  if (bekannt === 0) return `${anzahl} Geräte`;
+  return `${an} von ${bekannt} an`;
+}
+
+async function gruppeSchalten(gruppe, an) {
+  if (!verbunden()) return;
+
+  // Der Wartevermerk geht auf die Datenpunkte der Mitglieder: die Rückmeldung
+  // gehört an die Gerätekacheln, wo der Zustand wohnt. Die Gruppenkachel hat
+  // keinen eigenen.
+  const punkte = [];
+  for (const mitglied of gruppe.mitglieder) {
+    const geraet = geraete.find((eintrag) => eintrag.id === mitglied.id);
+    const datenpunkt = geraet ? hauptdatenpunkt(geraet) : null;
+    if (datenpunkt) {
+      befehle.vermerken(datenpunkt, an);
+      punkte.push(datenpunkt);
+    }
+  }
+
+  try {
+    const antwort = await api.gruppeSchalten(gruppe.id, an);
+    uebersprungene_melden(gruppe, antwort);
+  } catch (fehler) {
+    for (const datenpunkt of punkte) befehle.verwerfen(datenpunkt);
+    melden(`${gruppe.name}: ${fehler.message}`, "fehler");
+  }
+}
+
+async function gruppeFahren(gruppe, fahrt, gehalten = false) {
+  if (!verbunden()) return;
+
+  const ziele = fahrziele(fahrt);
+  const punkte = [];
+  for (const mitglied of gruppe.mitglieder) {
+    const geraet = geraete.find((eintrag) => eintrag.id === mitglied.id);
+    const eigene = geraet?.datenpunkte || {};
+    if (!eigene.auf || !eigene.ab) continue;
+    befehle.vermerken(eigene.auf, ziele.auf);
+    befehle.vermerken(eigene.ab, ziele.ab);
+    punkte.push(eigene.auf, eigene.ab);
+  }
+
+  try {
+    const antwort = await api.gruppeFahren(gruppe.id, fahrt, gehalten);
+    uebersprungene_melden(gruppe, antwort);
+  } catch (fehler) {
+    for (const datenpunkt of punkte) befehle.verwerfen(datenpunkt);
+    melden(`${gruppe.name}: ${fehler.message}`, "fehler");
+  }
+}
+
+/**
+ * Sagt, wer nichts abbekommen hat.
+ *
+ * Ein Mitglied, dessen Klemme fehlt, hält die übrigen nicht auf — aber es
+ * stillschweigend zu übergehen hieße, dass ein Rollladen stehen bleibt und
+ * niemand weiß warum. Beim Gedrückthalten wird das jede Nachschubrunde gemeldet;
+ * das ist hingenommen, weil der Meldungsstapel begrenzt ist und die Auskunft
+ * jedes Mal stimmt.
+ */
+function uebersprungene_melden(gruppe, antwort) {
+  const uebersprungen = antwort?.uebersprungen || [];
+  if (uebersprungen.length === 0) return;
+  const namen = uebersprungen.map((eintrag) => eintrag.geraet || eintrag.geraet_id).join(", ");
+  melden(`${gruppe.name}: ${namen} nicht erreicht — ${uebersprungen[0].grund}`, "fehler");
 }
 
 function raumzeile(name, eigene) {
@@ -336,6 +535,12 @@ export function zeichnen() {
     // Der Name allein sagt nichts ueber den Zustand — fuer die Sprachausgabe
     // gehoert er dazu.
     teile.element.setAttribute("aria-label", beschriftung);
+  }
+
+  for (const teile of gruppenkacheln.values()) {
+    const zaehlung = gruppenzaehlung(teile.gruppe);
+    teile.zaehlung.textContent = zaehlung;
+    teile.element.setAttribute("aria-label", `${teile.gruppe.name}: ${zaehlung}`);
   }
 
   detailZeichnen();

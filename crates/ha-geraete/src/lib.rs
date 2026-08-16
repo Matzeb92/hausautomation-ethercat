@@ -258,6 +258,118 @@ impl Geraet {
     }
 }
 
+/// Mehrere Geraete unter einem Namen, gemeinsam bedienbar.
+///
+/// # Warum eine Gruppe **ein Befehl je Geraet** ist und kein Sammelbefehl
+///
+/// Naheliegend waere ein `Befehl::Gruppe`, den die Sicherheitsschicht
+/// auffaechert. Das ginge genau falsch herum: [`Befehl`] ist bewusst nicht
+/// `non_exhaustive`, damit eine neue Variante dort eine Entscheidung erzwingt —
+/// und die Entscheidung waere, dass `ha-sicherheit` Mitgliedschaften aufloest.
+/// Damit waere „diese fuenf Rollladen heissen Suedseite" eine Angelegenheit der
+/// Sicherheitsschicht geworden. Sie kennt `DatenpunktId` und `Fahrpaar` und
+/// soll nichts weiter kennen.
+///
+/// Stattdessen entstehen hier **gewoehnliche Befehle**, einer je Mitglied, und
+/// sie gehen durch dieselbe Queue wie ein Tastendruck aufs Panel. Eine Gruppe
+/// ist damit eine Befehlsquelle wie eine Verknuepfung und kein zweiter Weg: es
+/// gibt weiterhin genau eine Einmuendung in die Sicherheitsschicht. Der Zyklus
+/// leert die Queue in **einem** Takt, also wirken alle Mitglieder im selben
+/// 5-ms-Fenster und gehen in einem Rahmen auf den Bus.
+///
+/// # Warum eine Gruppe keine Geraeteart ist
+///
+/// Weil sie keine eigenen Datenpunkte hat und keine Rollen — `rollen_pruefen`
+/// haette nichts zu pruefen. Und weil [`Geraet::schaltbefehl`] genau **einen**
+/// Befehl liefert; die ganze befehlserzeugende Schnittstelle von [`Geraet`] ist
+/// auf eins zu eins gebaut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gruppe {
+    pub id: i64,
+    pub name: String,
+    pub mitglieder: Vec<Geraet>,
+}
+
+impl Gruppe {
+    /// Ob sich diese Gruppe als Ganzes schalten laesst.
+    ///
+    /// Verlangt wird, dass **jedes** Mitglied es kann. Eine gemischte Gruppe
+    /// bietet damit nichts an, statt eine Taste zu zeigen, die fuer die Haelfte
+    /// der Mitglieder lautlos nichts tut. Wer beides will, legt zwei Gruppen an.
+    ///
+    /// Eine leere Gruppe kann nichts: sie ist im Entstehen und hat noch keinen
+    /// Adressaten.
+    pub fn schaltbar(&self) -> bool {
+        !self.mitglieder.is_empty() && self.mitglieder.iter().all(|geraet| geraet.art.schaltbar())
+    }
+
+    /// Ob sich diese Gruppe als Ganzes fahren laesst. Dieselbe Regel wie bei
+    /// [`Gruppe::schaltbar`].
+    pub fn fahrbar(&self) -> bool {
+        !self.mitglieder.is_empty() && self.mitglieder.iter().all(|geraet| geraet.art.fahrbar())
+    }
+
+    /// Ein Schaltbefehl je Mitglied, samt der Geraetenummer, zu der er gehoert.
+    ///
+    /// Die Nummer reist mit, damit der Aufrufer benennen kann, wessen Befehl
+    /// nicht abgesetzt werden konnte — ein Mitglied, dessen Klemme gerade nicht
+    /// am Bus ist, darf die uebrigen nicht aufhalten.
+    pub fn schaltbefehle(&self, an: bool) -> Result<Vec<(i64, Befehl)>, Geraetefehler> {
+        self.befehle(Gruppe::schaltbar, |geraet| geraet.schaltbefehl(an))
+    }
+
+    /// Ein Fahrbefehl je Mitglied.
+    ///
+    /// Jedes Mitglied bekommt seine **eigene** [`Hoechstdauer`]. Das
+    /// Totmannprinzip ueberlebt das Auffaechern damit unveraendert: die Frist
+    /// gilt je Fahrpaar in `ha-sicherheit`, und bleibt der Nachschub aus,
+    /// stehen alle.
+    pub fn fahrbefehle(
+        &self,
+        fahrt: Fahrt,
+        dauer: Hoechstdauer,
+    ) -> Result<Vec<(i64, Befehl)>, Geraetefehler> {
+        self.befehle(Gruppe::fahrbar, |geraet| geraet.fahrbefehl(fahrt, dauer))
+    }
+
+    /// Der gemeinsame Teil: erst die Gruppe als Ganzes, dann Mitglied fuer
+    /// Mitglied.
+    ///
+    /// Die Vorpruefung steht **vor** der Schleife, damit eine gemischte Gruppe
+    /// gar nichts absetzt statt die Haelfte. Ein halb ausgefuehrter
+    /// Gruppenbefehl waere der schlechteste Ausgang: die Anlage staende danach
+    /// in einem Zustand, den niemand befohlen hat.
+    fn befehle(
+        &self,
+        moeglich: fn(&Self) -> bool,
+        bauen: impl Fn(&Geraet) -> Result<Befehl, Geraetefehler>,
+    ) -> Result<Vec<(i64, Befehl)>, Geraetefehler> {
+        if self.mitglieder.is_empty() {
+            return Err(Geraetefehler::GruppeLeer);
+        }
+        if !moeglich(self) {
+            // Die Art des ersten Mitglieds, das nicht mitmacht — sie steht in
+            // der Meldung und sagt dem Nutzer, welches Mitglied er sucht.
+            let sperrig = self
+                .mitglieder
+                .iter()
+                .find(|geraet| bauen(geraet).is_err())
+                .map(|geraet| geraet.art);
+            return Err(match sperrig {
+                Some(art) => Geraetefehler::GruppeGemischt(art),
+                // Kann nicht vorkommen: `moeglich` ist falsch, also scheitert
+                // mindestens ein Mitglied. Geraten wird trotzdem nicht.
+                None => Geraetefehler::GruppeLeer,
+            });
+        }
+
+        self.mitglieder
+            .iter()
+            .map(|geraet| bauen(geraet).map(|befehl| (geraet.id, befehl)))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Geraetefehler {
     /// Die Konfiguration nennt eine Geraeteart, die es (noch) nicht gibt.
@@ -280,6 +392,13 @@ pub enum Geraetefehler {
         rolle: Rolle,
         erwartet: Leserichtung,
     },
+    /// Eine Gruppe ohne Mitglieder. Es gibt niemanden, an den der Befehl ginge.
+    GruppeLeer,
+    /// Nicht alle Mitglieder der Gruppe koennen diesen Befehl annehmen.
+    ///
+    /// Genannt wird die Art des ersten, das nicht mitmacht — damit der Nutzer
+    /// weiss, welches Mitglied er sucht.
+    GruppeGemischt(Geraeteart),
 }
 
 impl fmt::Display for Geraetefehler {
@@ -310,6 +429,13 @@ impl fmt::Display for Geraetefehler {
                 };
                 write!(f, "die Rolle {rolle} verlangt einen {richtung}")
             }
+            Self::GruppeLeer => write!(f, "die Gruppe hat kein Gerät, das sie bedienen könnte"),
+            Self::GruppeGemischt(art) => write!(
+                f,
+                "die Gruppe enthält ein Gerät der Art {} — gemeinsam bedienbar ist nur, \
+                 was alle Mitglieder können",
+                art.als_text()
+            ),
         }
     }
 }
@@ -490,5 +616,99 @@ mod tests {
     fn beide_fahrrichtungen_verlangen_einen_ausgang() {
         assert_eq!(Rolle::Auf.richtung(), Leserichtung::Ausgang);
         assert_eq!(Rolle::Ab.richtung(), Leserichtung::Ausgang);
+    }
+
+    fn zweites_licht() -> Geraet {
+        Geraet {
+            id: 3,
+            name: String::from("Wandlampe"),
+            datenpunkte: BTreeMap::from([(Rolle::Schalten, DatenpunktId::neu("licht.wand"))]),
+            ..licht()
+        }
+    }
+
+    fn gruppe(mitglieder: Vec<Geraet>) -> Gruppe {
+        Gruppe {
+            id: 1,
+            name: String::from("Erdgeschoss"),
+            mitglieder,
+        }
+    }
+
+    /// **Die Kernzusage der Gruppe:** ein gewoehnlicher Befehl je Mitglied,
+    /// derselbe, den auch ein Tastendruck auf das einzelne Geraet erzeugt. Kein
+    /// Sammelbefehl, den die Sicherheitsschicht auffaechern muesste.
+    #[test]
+    fn eine_gruppe_erzeugt_einen_gewoehnlichen_befehl_je_mitglied() {
+        let beide = gruppe(vec![licht(), zweites_licht()]);
+        assert!(beide.schaltbar());
+
+        assert_eq!(
+            beide.schaltbefehle(true),
+            Ok(vec![
+                (1, licht().schaltbefehl(true).expect("Befehl")),
+                (3, zweites_licht().schaltbefehl(true).expect("Befehl")),
+            ])
+        );
+    }
+
+    /// Jedes Mitglied bekommt seine eigene Hoechstdauer — das Totmannprinzip
+    /// ueberlebt das Auffaechern unveraendert.
+    #[test]
+    fn eine_fahrgruppe_faechert_getastet_wie_voll_auf() {
+        let zweiter = Geraet {
+            id: 4,
+            name: String::from("Nordfenster"),
+            datenpunkte: BTreeMap::from([
+                (Rolle::Auf, DatenpunktId::neu("rollladen.nord.auf")),
+                (Rolle::Ab, DatenpunktId::neu("rollladen.nord.ab")),
+            ]),
+            ..rollladen()
+        };
+        let beide = gruppe(vec![rollladen(), zweiter.clone()]);
+        assert!(beide.fahrbar());
+        assert!(!beide.schaltbar());
+
+        for dauer in [Hoechstdauer::Voll, Hoechstdauer::Getastet] {
+            assert_eq!(
+                beide.fahrbefehle(Fahrt::Ab, dauer),
+                Ok(vec![
+                    (2, rollladen().fahrbefehl(Fahrt::Ab, dauer).expect("Befehl")),
+                    (4, zweiter.fahrbefehl(Fahrt::Ab, dauer).expect("Befehl")),
+                ])
+            );
+        }
+    }
+
+    /// Eine gemischte Gruppe setzt **gar nichts** ab statt die Haelfte. Ein halb
+    /// ausgefuehrter Gruppenbefehl liesse die Anlage in einem Zustand stehen,
+    /// den niemand befohlen hat.
+    #[test]
+    fn eine_gemischte_gruppe_setzt_nichts_ab() {
+        let gemischt = gruppe(vec![licht(), rollladen()]);
+        assert!(!gemischt.schaltbar());
+        assert!(!gemischt.fahrbar());
+
+        assert_eq!(
+            gemischt.schaltbefehle(true),
+            Err(Geraetefehler::GruppeGemischt(Geraeteart::Rollladen))
+        );
+        assert_eq!(
+            gemischt.fahrbefehle(Fahrt::Auf, Hoechstdauer::Voll),
+            Err(Geraetefehler::GruppeGemischt(Geraeteart::Licht))
+        );
+    }
+
+    /// Eine Gruppe im Entstehen hat noch keinen Adressaten.
+    #[test]
+    fn eine_leere_gruppe_kann_nichts() {
+        let leer = gruppe(Vec::new());
+        assert!(!leer.schaltbar());
+        assert!(!leer.fahrbar());
+        assert_eq!(leer.schaltbefehle(true), Err(Geraetefehler::GruppeLeer));
+        assert_eq!(
+            leer.fahrbefehle(Fahrt::Halt, Hoechstdauer::Voll),
+            Err(Geraetefehler::GruppeLeer)
+        );
     }
 }

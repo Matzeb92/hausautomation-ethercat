@@ -385,6 +385,40 @@ main {
 }
 
 /*
+ * Die Gruppenkachel.
+ *
+ * Sie traegt **keinen** Zustand: die fuenf Zustaende gelten je Geraet, und fuenf
+ * Mitglieder koennen sich uneinig sein. Also bleibt sie neutral wie eine Kachel
+ * im Zustand aus, und was sie sagt, ist eine Auszaehlung.
+ *
+ * Der Name steht ueber den Tasten und nicht daneben: „Alle Rollladen Suedseite"
+ * ist laenger als ein Geraetename, und die Tasten brauchen ihre volle Breite.
+ */
+.kachel-gruppe {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--abstand);
+  background: var(--aus-grund);
+  border-color: var(--aus-rand);
+}
+
+.kachel-gruppe .fahrtasten {
+  display: flex;
+  gap: var(--abstand-klein);
+}
+
+/*
+ * „Ein" und „Aus" statt eines Umschalters — ohne einen Zustand gibt es kein
+ * Gegenteil. Sie tragen Text statt eines Zeichens und brauchen deshalb Platz,
+ * teilen sich die Breite aber gleichmaessig: zwei verschieden breite Tasten
+ * nebeneinander sehen aus, als waere die eine wichtiger.
+ */
+.gruppentaste {
+  flex: 1 1 0;
+  font-size: var(--schrift);
+}
+
+/*
  * Faehrt gerade: die Kachel traegt die Rollladenfarbe, damit aus zwei Metern
  * erkennbar ist, dass sich etwas bewegt. Welche Richtung, sagt der Text.
  */
@@ -599,6 +633,43 @@ body[data-verbindung="getrennt"] .kanalschalter {
  */
 .raumgruppe + .raumgruppe {
   margin-top: var(--abstand-gross);
+}
+
+/*
+ * Die Mitglieder einer Gruppe als Ankreuzliste, nach Raeumen gegliedert.
+ *
+ * Sie steht **unter** der Gruppenzeile und nicht daneben: eine Anlage kann
+ * dreissig Geraete haben, und die passen nicht in eine Zeile. `flex-basis: 100%`
+ * bricht sie deshalb im Zeilenraster der Liste um.
+ */
+.mitgliederwahl {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--abstand);
+}
+
+.mitgliedergruppe {
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+  padding: var(--abstand-klein) var(--abstand);
+  margin: 0;
+}
+
+.mitgliedergruppe > legend {
+  padding: 0 var(--abstand-klein);
+  color: var(--text-leise);
+  font-size: var(--schrift-klein);
+}
+
+/* Die Trefferflaeche ist die ganze Zeile, nicht nur das Kaestchen. */
+.mitglied {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand-klein);
+  min-height: var(--tastenmass);
+  cursor: pointer;
 }
 
 .raumgruppen-titel {

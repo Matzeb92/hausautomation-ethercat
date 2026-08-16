@@ -19,6 +19,25 @@ Drei klar getrennte Bereiche.
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
 
+### Gruppen am Panel
+
+Über den Räumen steht eine Zeile mit den Gruppen — sie fassen zusammen, was
+darunter einzeln steht. Eine Gruppenkachel zeigt **keinen Zustand**: die fünf
+Zustände aus `docs/gestaltung.md` gelten je Gerät, und fünf Mitglieder können
+sich uneinig sein. Was sie zeigt, ist eine **Auszählung** („3 von 5 an"), und
+sie ist als solche beschriftet.
+
+Daraus folgt, dass die Fläche keine Taste ist: ohne einen Zustand gibt es kein
+Gegenteil, in das ein Antippen umschalten könnte. Eine schaltbare Gruppe trägt
+deshalb zwei Tasten — **Ein** und **Aus** —, eine fahrbare dieselben drei wie
+eine Rollladenkachel, samt Antippen und Gedrückthalten.
+
+Gemischte Gruppen stehen hier **nicht**: dort gäbe es nichts zu drücken. Sie
+stehen in der Konfiguration, samt Grund.
+
+Ein Mitglied, dessen Klemme fehlt, hält die übrigen nicht auf — es wird
+gemeldet, und der Rest fährt.
+
 ### Rollladen am Panel
 
 Die Rollladenkachel zeigt **drei Tasten — Auf, Stop, Ab** — und darunter
@@ -83,6 +102,7 @@ Abschnitt zur Zeit, der auf einen Blick passt.
 | Klemmen und Kanäle | die Bestückung; einklappbar, darunter die Positionen als Sprungziel |
 | Räume | anlegen, umbenennen, sortieren |
 | Lichter, Schalter, Geräte | Geräte samt Abschaltgrenze, Fahrdauer und „von Hand verstellbar"; nach Räumen gegliedert und darin sortierbar |
+| Gruppen | mehrere Geräte unter einem Namen, Mitglieder als Ankreuzliste |
 | Verknüpfungen | Eingang auf Ausgang, und Wandtaster auf Antriebe |
 | Sicherung | Konfiguration als Datei sichern und einspielen |
 
@@ -109,6 +129,23 @@ Schirmleser und als Text unter dem Finger.
 
 **Die Bedienseite bleibt flach.** Sie hat keine Leiste: dort sind Räume und
 Kacheln der Inhalt, und wer das Licht anmachen will, soll nicht erst navigieren.
+
+### Gruppen
+
+Mehrere Geräte unter einem Namen, gemeinsam bedienbar — „Alle Rollladen
+Südseite". Ein Gerät darf in mehreren Gruppen stehen; die Mitglieder stehen als
+Ankreuzliste, nach Räumen gegliedert, und werden als **ganzer Satz**
+übernommen. Ein Haken je Vorgang hieße, dass ein abgebrochenes Umhaken die
+Gruppe halb geändert stehen ließe.
+
+**Gemeinsam bedienbar ist nur, was alle Mitglieder können.** Eine Gruppe aus
+Licht und Rollladen bietet deshalb nichts an — eine Taste, die für die Hälfte
+der Gruppe lautlos nichts tut, ist schlechter als keine. Was eine Gruppe kann,
+steht an ihrer Zeile („4 Geräte · fahrbar", „gemischt, gemeinsam bedienbar ist
+nichts"), damit eine gemischte Gruppe nicht wie eine kaputte aussieht.
+
+Eine Gruppe zu löschen löscht kein Gerät: sie ist eine Zusammenstellung und
+kein Besitz.
 
 ### Verknüpfungen
 

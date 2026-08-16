@@ -843,7 +843,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 8);
+    assert_eq!(SCHEMA_VERSION, 9);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -1455,4 +1455,131 @@ fn neben_einer_altlast_faellt_ein_neuer_verstoss_trotzdem_auf() {
         }
         sonst => panic!("unerwarteter Fehler: {sonst:?}"),
     }
+}
+
+/// Gruppen sind n:m, und die Sicherung bezeichnet ihre Mitglieder ueber Namen
+/// statt ueber Zaehlnummern — sonst waere die Datei nach zwei Jahren nicht mehr
+/// zu lesen und nach einem Import nicht mehr richtig.
+#[test]
+fn gruppen_ueberstehen_export_und_import() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let kueche = konfiguration.raum_anlegen("Kueche").expect("Raum");
+
+    // Zweimal derselbe Geraetename, in verschiedenen Raeumen: genau der Fall,
+    // an dem eine Sicherung ohne Raumangabe zerbraeche.
+    let mut ids = Vec::new();
+    for (raum, punkt) in [(Some(kueche), "licht.flur"), (None, "licht.treppe")] {
+        ids.push(
+            konfiguration
+                .geraet_anlegen(
+                    "Deckenlicht",
+                    "licht",
+                    raum,
+                    &BTreeMap::from([(String::from("schalten"), String::from(punkt))]),
+                )
+                .expect("Geraet anlegen"),
+        );
+    }
+
+    let alle = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    let eines = konfiguration.gruppe_anlegen("Nur Küche").expect("Gruppe");
+    konfiguration
+        .gruppe_mitglieder_setzen(alle, &ids)
+        .expect("Mitglieder");
+    konfiguration
+        .gruppe_mitglieder_setzen(eines, &ids[..1])
+        .expect("Mitglieder");
+
+    // n:m: dasselbe Geraet steht in beiden Gruppen.
+    let vorher = konfiguration.gruppen().expect("Gruppen");
+    assert_eq!(vorher.len(), 2);
+    assert_eq!(vorher[0].mitglieder.len(), 2);
+    assert_eq!(vorher[1].mitglieder.len(), 1);
+
+    let sicherung = konfiguration.exportieren().expect("exportieren");
+    // Namen statt Nummern — und der Raum steht dabei, weil erst „Name im Raum"
+    // ein Geraet eindeutig macht.
+    let mitglieder = &sicherung.gruppen[0].mitglieder;
+    assert_eq!(mitglieder[0].geraet, "Deckenlicht");
+    assert_eq!(mitglieder[0].raum.as_deref(), Some("Kueche"));
+    assert_eq!(mitglieder[1].raum, None);
+
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    andere.importieren(&sicherung).expect("importieren");
+
+    let nachher = andere.gruppen().expect("Gruppen");
+    assert_eq!(nachher.len(), 2);
+    assert_eq!(nachher[0].name, "Alle Lichter");
+    assert_eq!(nachher[0].mitglieder.len(), 2);
+    assert_eq!(nachher[1].name, "Nur Küche");
+    assert_eq!(nachher[1].mitglieder.len(), 1);
+    // Das eine Mitglied ist das Kuechengeraet und nicht das raumlose.
+    let geraete = andere.geraete().expect("Geraete");
+    let kuechengeraet = geraete
+        .iter()
+        .find(|geraet| geraet.raum.is_some())
+        .expect("Kuechengeraet");
+    assert_eq!(nachher[1].mitglieder, vec![kuechengeraet.id]);
+}
+
+/// Eine geloeschte Gruppe nimmt kein Geraet mit, ein geloeschtes Geraet faellt
+/// aus seinen Gruppen. Eine Gruppe ist eine Zusammenstellung und kein Besitz.
+#[test]
+fn eine_gruppe_besitzt_ihre_geraete_nicht() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let geraet = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht",
+            "licht",
+            None,
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
+        )
+        .expect("Geraet anlegen");
+    let gruppe = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    konfiguration
+        .gruppe_mitglieder_setzen(gruppe, &[geraet])
+        .expect("Mitglieder");
+
+    assert!(konfiguration.gruppe_loeschen(gruppe).expect("loeschen"));
+    assert_eq!(konfiguration.geraete().expect("Geraete").len(), 1);
+
+    let wieder = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    konfiguration
+        .gruppe_mitglieder_setzen(wieder, &[geraet])
+        .expect("Mitglieder");
+    assert!(konfiguration.geraet_loeschen(geraet).expect("loeschen"));
+    assert!(konfiguration.gruppen().expect("Gruppen")[0]
+        .mitglieder
+        .is_empty());
+}
+
+/// Ein Geraet, das es nicht gibt, und dasselbe Geraet zweimal: beides wird
+/// abgewiesen und nicht stillschweigend bereinigt.
+#[test]
+fn eine_gruppe_nimmt_kein_unbekanntes_und_kein_doppeltes_mitglied() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let geraet = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht",
+            "licht",
+            None,
+            &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
+        )
+        .expect("Geraet anlegen");
+    let gruppe = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+
+    assert!(matches!(
+        konfiguration.gruppe_mitglieder_setzen(gruppe, &[9999]),
+        Err(KonfigFehler::GeraetUnbekannt(9999))
+    ));
+    assert!(matches!(
+        konfiguration.gruppe_mitglieder_setzen(gruppe, &[geraet, geraet]),
+        Err(KonfigFehler::GeraetDoppeltInGruppe(_))
+    ));
+    // Und die Gruppe steht unveraendert da: der Sicherungspunkt hat
+    // zurueckgenommen, was angefangen war.
+    assert!(konfiguration.gruppen().expect("Gruppen")[0]
+        .mitglieder
+        .is_empty());
 }

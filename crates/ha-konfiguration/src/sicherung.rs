@@ -34,6 +34,29 @@ pub struct Sicherung {
     /// Tabelle lesbar bleibt — sie hat dann eben keine.
     #[serde(default)]
     pub antriebsverknuepfungen: Vec<AntriebsverknuepfungSicherung>,
+    /// Die Gruppen. `#[serde(default)]` aus demselben Grund wie oben.
+    #[serde(default)]
+    pub gruppen: Vec<GruppeSicherung>,
+}
+
+/// Eine Gruppe in der Sicherungsdatei.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GruppeSicherung {
+    pub name: String,
+    pub reihenfolge: i64,
+    pub mitglieder: Vec<MitgliedSicherung>,
+}
+
+/// Ein Mitglied einer Gruppe — bezeichnet wie ueberall hier ueber Namen.
+///
+/// Der Geraetename ist je Raum eindeutig, also gehoert der Raum dazu. Dieselbe
+/// Bezeichnung wie bei [`AntriebsverknuepfungSicherung`]: wer die Datei
+/// oeffnet, soll „Rollladen Süd (Wohnzimmer)" lesen und nicht `42`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MitgliedSicherung {
+    pub geraet: String,
+    /// Name des Raums — `None` heisst „ohne Raum".
+    pub raum: Option<String>,
 }
 
 /// Ein Wandtaster auf einem Antrieb in der Sicherungsdatei.

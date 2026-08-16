@@ -193,6 +193,23 @@ Antippen schaltet um. Mehr nicht.
 Antippen schaltet an/aus. Auf der Kachel ein Füllstand mit Prozentwert.
 Der Schieber zum Dimmen sitzt in der Detailansicht.
 
+### Gruppen
+
+Eine Gruppenkachel trägt **keinen** der fünf Zustände. Die gelten je Gerät, und
+die Mitglieder einer Gruppe können sich uneinig sein — „an" wäre dann eine
+Behauptung über die Anlage, die nicht stimmt. Die Kachel bleibt neutral wie eine
+im Zustand aus, und was sie sagt, ist eine **Auszählung**: „3 von 5 an". Weiß
+die Seite von keinem Mitglied etwas, steht nur die Zahl der Mitglieder da.
+
+Weil es keinen Zustand gibt, gibt es auch kein Gegenteil: die Fläche ist keine
+Taste. Eine schaltbare Gruppe trägt **Ein** und **Aus** als zwei getrennte
+Tasten, gleich breit — zwei verschieden breite Tasten nebeneinander sehen aus,
+als wäre die eine wichtiger. Eine fahrbare Gruppe trägt dieselbe Tastenreihe wie
+eine Rollladenkachel.
+
+Bei Antrieben zählt nichts: „an" gibt es dort nicht, und eine Zahl über halb
+gefahrene Rollladen wäre erfunden.
+
 ### Rollladen
 
 > **Stand heute: gebaut** — Backend in Phase 2b, Oberfläche in Phase 2c.

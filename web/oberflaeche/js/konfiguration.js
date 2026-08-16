@@ -49,6 +49,7 @@ let geraete = [];
 let datenpunkte = [];
 let verknuepfungen = [];
 let antriebsverknuepfungen = [];
+let gruppen = [];
 
 /** Wird nach jeder Aenderung gerufen, damit die Bedienseite nachzieht. */
 let nachAenderung = () => {};
@@ -382,20 +383,24 @@ export function zeichnen() {
 // ----- Raeume und Geraete ----------------------------------------------------
 
 async function listenLaden() {
-  const [antwortRaeume, antwortGeraete, antwortPunkte, antwortVerknuepfungen] = await Promise.all([
-    api.raeume(),
-    api.geraete(),
-    api.datenpunkte(),
-    api.verknuepfungen(),
-  ]);
+  const [antwortRaeume, antwortGeraete, antwortPunkte, antwortVerknuepfungen, antwortGruppen] =
+    await Promise.all([
+      api.raeume(),
+      api.geraete(),
+      api.datenpunkte(),
+      api.verknuepfungen(),
+      api.gruppen(),
+    ]);
   raeume = [...antwortRaeume.raeume].sort((a, b) => a.reihenfolge - b.reihenfolge);
   geraete = antwortGeraete.geraete;
   datenpunkte = antwortPunkte.datenpunkte;
   verknuepfungen = antwortVerknuepfungen.verknuepfungen;
   antriebsverknuepfungen = antwortVerknuepfungen.antriebsverknuepfungen;
+  gruppen = antwortGruppen.gruppen;
 
   raeumeZeichnen();
   geraeteZeichnen();
+  gruppenZeichnen();
   verknuepfungenZeichnen();
   antriebsverknuepfungenZeichnen();
   formularFuellen();
@@ -598,6 +603,154 @@ function geraetezeile(geraet, raumId, stelle, eigene) {
   if (handbetrieb) zeile.append(handbetrieb);
   zeile.append(hoch, runter, loeschen);
   return zeile;
+}
+
+// ----- Gruppen ---------------------------------------------------------------
+
+/**
+ * Sagt, was eine Gruppe gemeinsam kann — und wenn nichts, warum nicht.
+ *
+ * Gemeinsam bedienbar ist nur, was **alle** Mitglieder können. Die Alternative
+ * wäre eine Taste, die für die Hälfte der Gruppe lautlos nichts tut, und das
+ * ist schlechter als keine Taste. Der Satz steht deshalb an der Zeile: eine
+ * gemischte Gruppe sieht sonst aus wie eine kaputte.
+ */
+function gruppenangabe(gruppe) {
+  const anzahl = gruppe.mitglieder.length;
+  if (anzahl === 0) return "keine Mitglieder";
+  const geraete = anzahl === 1 ? "1 Gerät" : `${anzahl} Geräte`;
+  if (gruppe.schaltbar) return `${geraete} · schaltbar`;
+  if (gruppe.fahrbar) return `${geraete} · fahrbar`;
+  return `${geraete} · gemischt, gemeinsam bedienbar ist nichts`;
+}
+
+function gruppenZeichnen() {
+  const liste = document.getElementById("gruppen-liste");
+  liste.replaceChildren();
+
+  for (const [stelle, gruppe] of gruppen.entries()) {
+    const zeile = document.createElement("li");
+
+    const name = document.createElement("input");
+    name.className = "fuellt";
+    name.type = "text";
+    name.value = gruppe.name;
+    name.addEventListener("change", async () => {
+      const { ok } = await vorgang(`Gruppe ${gruppe.name}`, () =>
+        api.gruppeUmbenennen(gruppe.id, name.value.trim())
+      );
+      if (!ok) name.value = gruppe.name;
+    });
+
+    const angabe = document.createElement("span");
+    angabe.className = "leise";
+    angabe.textContent = gruppenangabe(gruppe);
+
+    const hoch = tasteKlein("▲", "Nach oben", stelle === 0, () => gruppeVerschieben(stelle, -1));
+    const runter = tasteKlein("▼", "Nach unten", stelle === gruppen.length - 1, () =>
+      gruppeVerschieben(stelle, 1)
+    );
+
+    const loeschen = document.createElement("button");
+    loeschen.type = "button";
+    loeschen.className = "taste";
+    loeschen.textContent = "Löschen";
+    loeschen.addEventListener("click", async () => {
+      const weiter = await rueckfragen(
+        `Gruppe ${gruppe.name} löschen?`,
+        "Die Geräte bleiben erhalten — eine Gruppe ist eine Zusammenstellung " +
+          "und kein Besitz.",
+        "Löschen"
+      );
+      if (!weiter) return;
+      await vorgang(`Gruppe ${gruppe.name}`, () => api.gruppeLoeschen(gruppe.id));
+    });
+
+    zeile.append(name, angabe, hoch, runter, loeschen, mitgliederwahl(gruppe));
+    liste.append(zeile);
+  }
+}
+
+async function gruppeVerschieben(stelle, richtung) {
+  const ids = gruppen.map((gruppe) => gruppe.id);
+  const ziel = stelle + richtung;
+  [ids[stelle], ids[ziel]] = [ids[ziel], ids[stelle]];
+
+  await vorgang("Reihenfolge", () => api.gruppenSortieren(ids));
+}
+
+/**
+ * Die Mitglieder als Ankreuzliste, nach Räumen gegliedert.
+ *
+ * # Warum der ganze Satz auf einmal geht
+ *
+ * Weil der Nutzer den ganzen Satz sieht und ihn bestätigt. Ein Haken je Vorgang
+ * hieße, dass ein abgebrochenes Umhaken die Gruppe halb geändert stehen ließe —
+ * und wer fünf Geräte umhängt, hätte fünf Meldungen im Stapel.
+ */
+function mitgliederwahl(gruppe) {
+  const kasten = document.createElement("div");
+  kasten.className = "mitgliederwahl";
+
+  const drin = new Set(gruppe.mitglieder.map((mitglied) => mitglied.id));
+
+  const nachRaum = new Map();
+  for (const geraet of geraete) {
+    const schluessel = geraet.raum === null || geraet.raum === undefined ? "" : geraet.raum;
+    if (!nachRaum.has(schluessel)) nachRaum.set(schluessel, []);
+    nachRaum.get(schluessel).push(geraet);
+  }
+
+  const gruppenkasten = (titel, eigene) => {
+    const teil = document.createElement("fieldset");
+    teil.className = "mitgliedergruppe";
+    const beschriftung = document.createElement("legend");
+    beschriftung.textContent = titel;
+    teil.append(beschriftung);
+
+    for (const geraet of eigene) {
+      const haken = document.createElement("label");
+      haken.className = "mitglied";
+      const kasten = document.createElement("input");
+      kasten.type = "checkbox";
+      kasten.value = String(geraet.id);
+      kasten.checked = drin.has(geraet.id);
+      const text = document.createElement("span");
+      text.textContent = geraet.name;
+      haken.append(kasten, text);
+      teil.append(haken);
+    }
+    return teil;
+  };
+
+  for (const raum of raeume) {
+    const eigene = nachRaum.get(raum.id);
+    if (eigene && eigene.length > 0) kasten.append(gruppenkasten(raum.name, eigene));
+  }
+  const ohneRaum = nachRaum.get("");
+  if (ohneRaum && ohneRaum.length > 0) kasten.append(gruppenkasten("Ohne Raum", ohneRaum));
+
+  if (geraete.length === 0) {
+    const leer = document.createElement("p");
+    leer.className = "leise";
+    leer.textContent = "Noch keine Geräte, die sich zusammenfassen ließen.";
+    kasten.append(leer);
+    return kasten;
+  }
+
+  const uebernehmen = document.createElement("button");
+  uebernehmen.type = "button";
+  uebernehmen.className = "taste";
+  uebernehmen.textContent = "Übernehmen";
+  uebernehmen.addEventListener("click", async () => {
+    const gewaehlt = [...kasten.querySelectorAll("input:checked")].map((feld) =>
+      Number(feld.value)
+    );
+    await vorgang(`Gruppe ${gruppe.name}`, () => api.gruppeMitglieder(gruppe.id, gewaehlt));
+  });
+  kasten.append(uebernehmen);
+
+  return kasten;
 }
 
 /**
@@ -1322,7 +1475,7 @@ async function sicherungEinspielen(datei) {
  * keine Geraete — er hat einen Bus und muss wissen, welcher Kanal welche Lampe
  * schaltet.
  */
-const ABSCHNITTE = ["klemmen", "raeume", "geraete", "verknuepfungen", "sicherung"];
+const ABSCHNITTE = ["klemmen", "raeume", "geraete", "gruppen", "verknuepfungen", "sicherung"];
 
 /**
  * Zeigt einen Abschnitt und gibt zurueck, welcher es wirklich wurde.
@@ -1420,6 +1573,15 @@ export function aufsetzen(beiAenderung) {
     const { ok } = await vorgang("Raum anlegen", () => api.raumAnlegen(name));
     // Das Feld nur leeren, wenn der Raum wirklich angelegt wurde — sonst muesste
     // der Nutzer nach einer Ablehnung alles neu tippen.
+    if (ok) formular.reset();
+  });
+
+  document.getElementById("gruppe-anlegen").addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    const formular = ereignis.target;
+    const name = formular.elements.name.value.trim();
+
+    const { ok } = await vorgang("Gruppe anlegen", () => api.gruppeAnlegen(name));
     if (ok) formular.reset();
   });
 

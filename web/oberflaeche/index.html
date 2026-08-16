@@ -84,6 +84,12 @@
   <main>
     <!-- ----- Bedienung ------------------------------------------------- -->
     <section id="ansicht-bedienung" class="ansicht">
+      <!-- Die Gruppen stehen über den Räumen: sie fassen zusammen, was
+           darunter einzeln steht. -->
+      <section id="gruppenzeile" class="raumzeile" hidden>
+        <h2 class="raumname">Gruppen</h2>
+        <div id="gruppen" class="geraete"></div>
+      </section>
       <div id="raeume"></div>
       <p id="bedienung-leer" class="hinweis" hidden>
         Noch keine Geräte eingerichtet.
@@ -157,6 +163,17 @@
                     <use href="#sinnbild-geraet"></use>
                   </svg>
                   <span class="gliederungsname">Lichter, Schalter, Geräte</span>
+                </button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="gruppen"
+                        title="Gruppen">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-gruppe"></use>
+                  </svg>
+                  <span class="gliederungsname">Gruppen</span>
                 </button>
               </div>
             </li>
@@ -258,6 +275,26 @@
                  Reihenfolge der Geräte zählt je Raum, und so steht die Liste da
                  wie die Bedienseite. -->
             <div id="geraete-liste" class="raumgruppen"></div>
+          </section>
+
+          <section class="block" id="abschnitt-gruppen">
+            <h2>Gruppen</h2>
+            <p class="leise">
+              Mehrere Geräte unter einem Namen, gemeinsam bedienbar. Ein Gerät
+              darf in mehreren Gruppen stehen. Gemeinsam bedienbar ist nur, was
+              <strong>alle</strong> Mitglieder können — eine Gruppe aus Licht und
+              Rollladen bietet deshalb nichts an. Wer beides will, legt zwei
+              Gruppen an.
+            </p>
+            <form id="gruppe-anlegen" class="zeilenformular">
+              <label class="feld">
+                <span>Name</span>
+                <input name="name" type="text" required autocomplete="off"
+                       placeholder="Alle Rollladen Südseite">
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="gruppen-liste" class="liste"></ol>
           </section>
 
           <section class="block" id="abschnitt-verknuepfungen">
@@ -406,6 +443,12 @@
         <path fill="currentColor"
           d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h14V5Z" />
         <path fill="currentColor" d="M8 7h8v5H8Zm0 7h8v3H8Z" />
+      </g>
+      <!-- Gruppe: drei Gegenstände, von einer Klammer zusammengefasst. -->
+      <g id="sinnbild-gruppe">
+        <path fill="currentColor" d="M4 5h4v4H4Zm6 0h4v4h-4Zm6 0h4v4h-4Z" />
+        <path fill="currentColor" d="M4 12h16v2H4Zm7 2h2v3h-2Z" />
+        <path fill="currentColor" d="M8 18h8v3H8Z" />
       </g>
       <!-- Verknüpfung: zwei Glieder einer Kette, ineinandergehängt. -->
       <path id="sinnbild-verknuepfung" fill="currentColor"

@@ -124,6 +124,38 @@ export const raumUmbenennen = (id, name) => anfragen("PATCH", `/api/raeume/${id}
 export const raumLoeschen = (id) => anfragen("DELETE", `/api/raeume/${id}`);
 export const raeumeSortieren = (ids) => anfragen("PUT", "/api/raeume/reihenfolge", { ids });
 
+// ----- Gruppen ---------------------------------------------------------------
+
+export const gruppen = () => holen("/api/gruppen");
+
+export const gruppeAnlegen = (name) => anfragen("POST", "/api/gruppen", { name });
+export const gruppeUmbenennen = (id, name) => anfragen("PATCH", `/api/gruppen/${id}`, { name });
+export const gruppeLoeschen = (id) => anfragen("DELETE", `/api/gruppen/${id}`);
+export const gruppenSortieren = (ids) => anfragen("PUT", "/api/gruppen/reihenfolge", { ids });
+
+/**
+ * Setzt die Mitgliedschaft auf **genau** diese Geraete.
+ *
+ * Der ganze Satz und nicht ein Haken: die Ankreuzliste zeigt den ganzen Satz,
+ * und der Nutzer bestaetigt ihn. Zwei Wege waeren zwei Vorgaenge fuer eine
+ * Handlung.
+ */
+export const gruppeMitglieder = (id, geraetIds) =>
+  anfragen("PUT", `/api/gruppen/${id}/mitglieder`, { geraet_ids: geraetIds });
+
+/**
+ * Schaltet alle Mitglieder.
+ *
+ * Was zurueckkommt, sagt **wie viele** Befehle hinausgingen und wer
+ * uebersprungen wurde — ein Mitglied, dessen Klemme fehlt, haelt die uebrigen
+ * nicht auf.
+ */
+export const gruppeSchalten = (id, an) =>
+  anfragen("POST", `/api/gruppen/${id}/schalten`, { an }, ZEITGRENZE_BEFEHL);
+
+export const gruppeFahren = (id, fahrt, gehalten = false) =>
+  anfragen("POST", `/api/gruppen/${id}/fahren`, { fahrt, gehalten }, ZEITGRENZE_BEFEHL);
+
 // ----- Geraete ---------------------------------------------------------------
 
 export const geraete = () => holen("/api/geraete");

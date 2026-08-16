@@ -44,6 +44,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_6,
     MIGRATION_7,
     MIGRATION_8,
+    MIGRATION_9,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -402,6 +403,46 @@ const MIGRATION_8: &str = r#"
 ALTER TABLE geraet ADD COLUMN fahrdauer_herkunft TEXT
     CHECK (fahrdauer_herkunft IS NULL OR fahrdauer_herkunft IN ('gemessen', 'hand'));
 ALTER TABLE geraet ADD COLUMN fahrdauer_seit TEXT;
+"#;
+
+/// Gruppen: mehrere Geraete unter einem Namen, gemeinsam bedienbar.
+const MIGRATION_9: &str = r#"
+-- Ein Name, unter dem mehrere Geraete zugleich bedient werden.
+--
+-- # Warum der Name hier global eindeutig ist und bei `geraet` nur je Raum
+--
+-- Weil eine Gruppe in keinem Raum steht. „Deckenlicht" darf es in jedem Zimmer
+-- geben, „Alle Rollladen Südseite" gibt es einmal — zwei Gruppen desselben
+-- Namens waeren an der Bedienseite nicht auseinanderzuhalten, und dort steht
+-- nichts daneben, was sie unterscheiden koennte.
+CREATE TABLE gruppe (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL UNIQUE,
+    reihenfolge INTEGER NOT NULL
+);
+
+-- Welches Geraet in welcher Gruppe ist. n:m — ein Geraet darf in mehreren
+-- Gruppen sein, eine Gruppe haelt mehrere Geraete.
+--
+-- # Warum der Primaerschluessel beide Spalten nimmt
+--
+-- Damit „ein Geraet hoechstens einmal je Gruppe" nicht als Regel irgendwo
+-- steht, sondern sich gar nicht hinschreiben laesst. Zweimal dasselbe Mitglied
+-- waeren zwei gleiche Befehle in derselben Queue: der zweite taete nichts,
+-- und niemand saehe der Zeile an, warum sie doppelt dasteht.
+--
+-- # Was das Loeschen mitnimmt
+--
+-- Ein geloeschtes Geraet faellt aus seinen Gruppen, eine geloeschte Gruppe
+-- nimmt nur ihre Mitgliedschaften mit — nie ein Geraet. Eine Gruppe ist eine
+-- Zusammenstellung und kein Besitz.
+CREATE TABLE gruppe_geraet (
+    gruppe_id INTEGER NOT NULL REFERENCES gruppe(id) ON DELETE CASCADE,
+    geraet_id INTEGER NOT NULL REFERENCES geraet(id) ON DELETE CASCADE,
+    PRIMARY KEY (gruppe_id, geraet_id)
+);
+
+CREATE INDEX gruppe_geraet_nach_geraet ON gruppe_geraet (geraet_id);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

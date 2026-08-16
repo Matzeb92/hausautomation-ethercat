@@ -24,7 +24,7 @@ pub mod abgleich;
 pub mod schema;
 pub mod sicherung;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
@@ -224,6 +224,19 @@ pub struct RaumZeile {
     pub id: i64,
     pub name: String,
     pub reihenfolge: i64,
+}
+
+/// Eine Gruppe, wie sie gespeichert ist.
+///
+/// Die Mitglieder stehen als **Geraetenummern**. Ob sie sich gemeinsam bedienen
+/// lassen, deutet erst `ha-api`: dazu gehoert die Geraeteart, und dieses Crate
+/// fuehrt sie nur als Text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GruppeZeile {
+    pub id: i64,
+    pub name: String,
+    pub reihenfolge: i64,
+    pub mitglieder: Vec<i64>,
 }
 
 /// Auf welchem Weg eine Fahrdauer hereinkam.
@@ -1521,6 +1534,182 @@ impl Konfiguration {
         Ok(())
     }
 
+    // ----- Gruppen ---------------------------------------------------------
+
+    /// Alle Gruppen samt ihren Mitgliedern.
+    ///
+    /// Die Mitglieder stehen in der Reihenfolge, in der die Bedienseite die
+    /// Geraete zeigt — Raum, dann Stelle im Raum. Das ist zugleich die
+    /// Reihenfolge, in der die Befehle in die Queue gehen: was auf der Seite
+    /// oben steht, faehrt zuerst los. Eine Reihenfolge nach Zeilennummer waere
+    /// die Folge der Anlage und saehe von aussen zufaellig aus.
+    pub fn gruppen(&self) -> Result<Vec<GruppeZeile>, KonfigFehler> {
+        let mut abfrage = self
+            .verbindung
+            .prepare("SELECT id, name, reihenfolge FROM gruppe ORDER BY reihenfolge, id")?;
+        let mut gruppen: Vec<GruppeZeile> = abfrage
+            .query_map([], |zeile| {
+                Ok(GruppeZeile {
+                    id: zeile.get(0)?,
+                    name: zeile.get(1)?,
+                    reihenfolge: zeile.get(2)?,
+                    mitglieder: Vec::new(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut mitglieder = self.verbindung.prepare(
+            "SELECT gg.geraet_id
+             FROM gruppe_geraet gg
+             JOIN geraet g ON g.id = gg.geraet_id
+             LEFT JOIN raum r ON r.id = g.raum_id
+             WHERE gg.gruppe_id = ?1
+             -- `r.reihenfolge IS NULL` zuerst: SQLite sortiert NULL sonst nach
+             -- vorn, und die Geraete ohne Raum stehen auf der Bedienseite
+             -- hinten.
+             ORDER BY (r.reihenfolge IS NULL), r.reihenfolge, g.reihenfolge, g.id",
+        )?;
+        for gruppe in &mut gruppen {
+            gruppe.mitglieder = mitglieder
+                .query_map(params![gruppe.id], |zeile| zeile.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+        }
+
+        Ok(gruppen)
+    }
+
+    pub fn gruppe(&self, id: i64) -> Result<Option<GruppeZeile>, KonfigFehler> {
+        Ok(self.gruppen()?.into_iter().find(|gruppe| gruppe.id == id))
+    }
+
+    pub fn gruppe_anlegen(&mut self, name: &str) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            let naechste: i64 = k.verbindung.query_row(
+                "SELECT COALESCE(MAX(reihenfolge) + 1, 0) FROM gruppe",
+                [],
+                |zeile| zeile.get(0),
+            )?;
+            k.verbindung
+                .execute(
+                    "INSERT INTO gruppe (name, reihenfolge) VALUES (?1, ?2)",
+                    params![name, naechste],
+                )
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(k.verbindung.last_insert_rowid())
+        })
+    }
+
+    pub fn gruppe_umbenennen(&mut self, id: i64, name: &str) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            let betroffen = k
+                .verbindung
+                .execute(
+                    "UPDATE gruppe SET name = ?2 WHERE id = ?1",
+                    params![id, name],
+                )
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    /// Loescht eine Gruppe. Die Geraete bleiben — eine Gruppe ist eine
+    /// Zusammenstellung und kein Besitz.
+    pub fn gruppe_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let betroffen = k
+                .verbindung
+                .execute("DELETE FROM gruppe WHERE id = ?1", params![id])?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    pub fn gruppen_sortieren(&mut self, ids: &[i64]) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| {
+            let vorhanden: Vec<i64> = k.gruppen()?.into_iter().map(|gruppe| gruppe.id).collect();
+            let mut sortiert = ids.to_vec();
+            sortiert.sort_unstable();
+            sortiert.dedup();
+            let mut erwartet = vorhanden.clone();
+            erwartet.sort_unstable();
+            if sortiert != erwartet {
+                return Err(KonfigFehler::SortierungUnvollstaendig {
+                    was: "Gruppen",
+                    genannt: ids.len(),
+                    vorhanden: vorhanden.len(),
+                });
+            }
+            for (rang, id) in ids.iter().enumerate() {
+                k.verbindung.execute(
+                    "UPDATE gruppe SET reihenfolge = ?2 WHERE id = ?1",
+                    params![id, rang as i64],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Setzt die Mitgliedschaft einer Gruppe auf **genau** diese Geraete.
+    ///
+    /// # Warum der ganze Satz und nicht einzeln hinzufuegen und entfernen
+    ///
+    /// Weil die Oberflaeche eine Ankreuzliste ist: der Nutzer sieht den ganzen
+    /// Satz und bestaetigt ihn. Zwei Wege — einer je Haken — waeren zwei
+    /// Vorgaenge fuer eine Handlung, und ein abgebrochenes Umhaken liesse die
+    /// Gruppe halb geaendert stehen. Wie bei [`Konfiguration::raeume_sortieren`]
+    /// ist die ganze Liste die Angabe.
+    ///
+    /// Eine unbekannte Geraetenummer wird abgewiesen und nicht uebergangen: sie
+    /// waere ein Mitglied, das die Oberflaeche zeigt und das es nicht gibt.
+    pub fn gruppe_mitglieder_setzen(
+        &mut self,
+        id: i64,
+        geraete: &[i64],
+    ) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            if k.gruppe(id)?.is_none() {
+                return Ok(false);
+            }
+            // Erst pruefen, dann schreiben. Der Fremdschluessel und der
+            // Primaerschluessel faengen beides ohnehin ab — aber als
+            // `ConstraintViolation`, und die sagt nicht, welche der beiden
+            // Regeln griff. Der Nutzer soll lesen, was los ist.
+            let bekannt: BTreeSet<i64> = k.geraete()?.into_iter().map(|zeile| zeile.id).collect();
+            let mut gesehen = BTreeSet::new();
+            for geraet in geraete {
+                if !bekannt.contains(geraet) {
+                    return Err(KonfigFehler::GeraetUnbekannt(*geraet));
+                }
+                if !gesehen.insert(*geraet) {
+                    return Err(KonfigFehler::GeraetDoppeltInGruppe(*geraet));
+                }
+            }
+
+            k.verbindung.execute(
+                "DELETE FROM gruppe_geraet WHERE gruppe_id = ?1",
+                params![id],
+            )?;
+            for geraet in geraete {
+                k.verbindung.execute(
+                    "INSERT INTO gruppe_geraet (gruppe_id, geraet_id) VALUES (?1, ?2)",
+                    params![id, geraet],
+                )?;
+            }
+            Ok(true)
+        })
+    }
+
     // ----- Geraete ---------------------------------------------------------
 
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
@@ -2000,6 +2189,36 @@ impl Konfiguration {
             })
             .collect();
 
+        // Die Geraetenamen je Nummer — zusammen mit `geraeteraeume` reicht das,
+        // um ein Mitglied so zu bezeichnen, wie ein Mensch es liest.
+        let geraetenamen: BTreeMap<i64, String> = self
+            .geraete()?
+            .into_iter()
+            .map(|geraet| (geraet.id, geraet.name))
+            .collect();
+
+        let gruppen = self
+            .gruppen()?
+            .into_iter()
+            .map(|gruppe| sicherung::GruppeSicherung {
+                name: gruppe.name,
+                reihenfolge: gruppe.reihenfolge,
+                mitglieder: gruppe
+                    .mitglieder
+                    .into_iter()
+                    .filter_map(|id| {
+                        // Ein Mitglied ohne Geraet kann es ueber den
+                        // Fremdschluessel nicht geben; geraten wird trotzdem
+                        // nicht.
+                        Some(sicherung::MitgliedSicherung {
+                            geraet: geraetenamen.get(&id)?.clone(),
+                            raum: geraeteraeume.get(&id).cloned().flatten(),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect();
+
         Ok(Sicherung {
             schema_version: SCHEMA_VERSION,
             busse,
@@ -2013,6 +2232,7 @@ impl Konfiguration {
             geraete,
             verknuepfungen,
             antriebsverknuepfungen,
+            gruppen,
         })
     }
 
@@ -2274,6 +2494,35 @@ impl Konfiguration {
             )?;
         }
 
+        // Die Gruppen zuletzt: sie verweisen auf Geraete, die es erst geben
+        // muss. `DELETE FROM geraet` oben hat `gruppe_geraet` ueber den
+        // Fremdschluessel mitgeraeumt, die Gruppen selbst nicht — sie haengen
+        // an nichts.
+        transaktion.execute("DELETE FROM gruppe", [])?;
+        for gruppe in &sicherung.gruppen {
+            transaktion.execute(
+                "INSERT INTO gruppe (name, reihenfolge) VALUES (?1, ?2)",
+                params![gruppe.name, gruppe.reihenfolge],
+            )?;
+            let gruppe_id = transaktion.last_insert_rowid();
+
+            for mitglied in &gruppe.mitglieder {
+                let geraet_id = *geraet_ids
+                    .get(&(mitglied.raum.clone(), mitglied.geraet.clone()))
+                    .ok_or_else(|| {
+                        KonfigFehler::SicherungUnschluessig(format!(
+                            "die Gruppe {:?} nennt das Gerät {:?}, das es in der Sicherung nicht \
+                             gibt",
+                            gruppe.name, mitglied.geraet
+                        ))
+                    })?;
+                transaktion.execute(
+                    "INSERT INTO gruppe_geraet (gruppe_id, geraet_id) VALUES (?1, ?2)",
+                    params![gruppe_id, geraet_id],
+                )?;
+            }
+        }
+
         Ok(())
     }
 }
@@ -2324,6 +2573,8 @@ pub enum KonfigFehler {
     BusUnbekannt(String),
     KanalUnbekannt(String),
     DatenpunktUnbekannt(String),
+    /// Dieselbe Geraetenummer steht zweimal in derselben Gruppe.
+    GeraetDoppeltInGruppe(i64),
     NameLeer,
     /// Die Abschaltgrenze eines Antriebs ist null oder negativ.
     AbschaltgrenzeUngueltig(i64),
@@ -2427,6 +2678,11 @@ impl fmt::Display for KonfigFehler {
             Self::DatenpunktUnbekannt(name) => write!(
                 f,
                 "der Datenpunkt {name} ist nicht vergeben — der Kanal muss erst benannt werden"
+            ),
+            Self::GeraetDoppeltInGruppe(id) => write!(
+                f,
+                "das Gerät mit der Nummer {id} steht zweimal in derselben Gruppe — \
+                 der zweite Befehl täte nichts"
             ),
             Self::NameLeer => write!(f, "der Name darf nicht leer sein"),
             Self::AbschaltgrenzeUngueltig(wert) => write!(

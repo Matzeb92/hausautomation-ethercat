@@ -17,8 +17,10 @@ use tower::ServiceExt;
 
 use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
-
-use gemeinsam::{aufbauen, ANDERER_AUSGANG, AUSGANG, EINGANG};
+use gemeinsam::{
+    aufbauen, aufbauen_mit, bestueckung_mit_zwei_antrieben, Aufbau, ANDERER_AUSGANG, AUSGANG,
+    EINGANG,
+};
 
 async fn anfragen(
     router: &Router,
@@ -1898,4 +1900,250 @@ async fn antriebsschluessel(router: &Router, name: &str) -> Value {
         .find(|geraet| geraet["name"] == name)
         .expect("Gerät vorhanden")["antrieb"]
         .clone()
+}
+
+// ----- Gruppen -------------------------------------------------------------
+
+/// Legt zwei Lichter an und liefert ihre Nummern.
+async fn zwei_lichter(aufbau: &Aufbau) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for (adresse, name) in [(AUSGANG, "Eins"), (ANDERER_AUSGANG, "Zwei")] {
+        let punkt = format!("licht.{name}");
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{adresse}/zuordnung"),
+            Some(json!({ "datenpunkt": punkt })),
+        )
+        .await;
+        let (_, geraet) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": name,
+                "art": "licht",
+                "datenpunkte": { "schalten": punkt },
+            })),
+        )
+        .await;
+        ids.push(geraet["id"].as_i64().expect("Nummer"));
+    }
+    ids
+}
+
+async fn gruppe_mit(aufbau: &Aufbau, name: &str, mitglieder: &[i64]) -> i64 {
+    let (kode, gruppe) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/gruppen",
+        Some(json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+    let id = gruppe["id"].as_i64().expect("Nummer");
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        &format!("/api/gruppen/{id}/mitglieder"),
+        Some(json!({ "geraet_ids": mitglieder })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+    id
+}
+
+/// **Die Kernzusage der Gruppe:** in der Queue liegen hinterher genau die
+/// Befehle, die auch ein Druck auf jede einzelne Kachel erzeugt hätte. Kein
+/// Sammelbefehl, den die Sicherheitsschicht auffächern müsste — es gibt
+/// weiterhin genau eine Einmündung in sie.
+#[tokio::test]
+async fn eine_gruppe_legt_einen_gewoehnlichen_befehl_je_mitglied_in_die_queue() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    let gruppe = gruppe_mit(&aufbau, "Erdgeschoss", &lichter).await;
+
+    let (kode, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/gruppen/{gruppe}/schalten"),
+        Some(json!({ "an": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(antwort["gesendet"], json!(2));
+    assert_eq!(antwort["uebersprungen"], json!([]));
+
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.Eins"),
+            wert: Wert::Digital(true),
+        })
+    );
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.Zwei"),
+            wert: Wert::Digital(true),
+        })
+    );
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Eine gemischte Gruppe bietet nichts an und setzt nichts ab. Der Antrag ist
+/// wohlgeformt, die Konfiguration steht ihm entgegen — also 409.
+#[tokio::test]
+async fn eine_gemischte_gruppe_ist_nicht_gemeinsam_bedienbar() {
+    let aufbau = aufbauen_mit(bestueckung_mit_zwei_antrieben());
+
+    let (_, licht) = {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+            Some(json!({ "datenpunkt": "licht.kueche" })),
+        )
+        .await;
+        anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Deckenlicht",
+                "art": "licht",
+                "datenpunkte": { "schalten": "licht.kueche" },
+            })),
+        )
+        .await
+    };
+
+    for (kanal, name) in [("mock.p2.k3", "rollladen.auf"), ("mock.p2.k4", "rollladen.ab")] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+    let (_, rollladen) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "rollladen.auf", "ab": "rollladen.ab" },
+        })),
+    )
+    .await;
+
+    let gemischt = gruppe_mit(
+        &aufbau,
+        "Erdgeschoss",
+        &[
+            licht["id"].as_i64().expect("Nummer"),
+            rollladen["id"].as_i64().expect("Nummer"),
+        ],
+    )
+    .await;
+
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/gruppen", None).await;
+    let gruppen = inhalt["gruppen"].as_array().expect("Liste");
+    assert_eq!(gruppen[0]["schaltbar"], json!(false));
+    assert_eq!(gruppen[0]["fahrbar"], json!(false));
+
+    for (weg, rumpf) in [
+        ("schalten", json!({ "an": true })),
+        ("fahren", json!({ "fahrt": "ab" })),
+    ] {
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "POST",
+            &format!("/api/gruppen/{gemischt}/{weg}"),
+            Some(rumpf),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CONFLICT);
+    }
+
+    // Und nichts ist unterwegs: eine halb ausgeführte Gruppe ließe die Anlage
+    // in einem Zustand stehen, den niemand befohlen hat.
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Ein Mitglied, dessen Kanal nicht am Bus ist, hält die übrigen nicht auf —
+/// sonst täte „Alle Lichter aus" gar nichts, weil im Keller eine Klemme fehlt.
+/// Übersprungen wird dabei nie aus einem Sicherheitsgrund: geprüft wird
+/// dasselbe wie beim einzelnen Gerät.
+#[tokio::test]
+async fn ein_mitglied_ohne_kanal_haelt_die_uebrigen_nicht_auf() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    let gruppe = gruppe_mit(&aufbau, "Alle Lichter", &lichter).await;
+
+    // Die Klemme des zweiten Lichts fällt aus: der Zyklus meldet einen Scan
+    // ohne sie. Der Name bleibt gespeichert, der Datenpunkt ist aber nicht mehr
+    // am Bus — genau die Lage, in der ein einzelner Befehl abgewiesen würde.
+    let ohne_zweiten: Vec<_> = gemeinsam::bestueckung()
+        .into_iter()
+        .filter(|fund| fund.adresse.text() != ANDERER_AUSGANG)
+        .collect();
+    aufbau.scanauftrag.ergebnis_melden(ohne_zweiten, None);
+    assert!(ha_api::scanergebnis_aufnehmen(&aufbau.bedienwelt));
+
+    let (kode, antwort) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/gruppen/{gruppe}/schalten"),
+        Some(json!({ "an": false })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::ACCEPTED);
+    assert_eq!(antwort["gesendet"], json!(1));
+    assert_eq!(
+        antwort["uebersprungen"].as_array().expect("Liste").len(),
+        1
+    );
+
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.Eins"),
+            wert: Wert::Digital(false),
+        })
+    );
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// n:m — dasselbe Gerät darf in mehreren Gruppen stehen, und eine gelöschte
+/// Gruppe nimmt kein Gerät mit.
+#[tokio::test]
+async fn gruppen_sind_n_zu_m_und_besitzen_ihre_geraete_nicht() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+
+    let beide = gruppe_mit(&aufbau, "Alle Lichter", &lichter).await;
+    gruppe_mit(&aufbau, "Nur Eins", &lichter[..1]).await;
+
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "DELETE",
+        &format!("/api/gruppen/{beide}"),
+        None,
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/gruppen", None).await;
+    let gruppen = inhalt["gruppen"].as_array().expect("Liste");
+    assert_eq!(gruppen.len(), 1);
+    assert_eq!(gruppen[0]["name"], json!("Nur Eins"));
+
+    // Die Geräte stehen unverändert da: eine Gruppe ist eine Zusammenstellung
+    // und kein Besitz.
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+    assert_eq!(inhalt["geraete"].as_array().expect("Liste").len(), 2);
 }

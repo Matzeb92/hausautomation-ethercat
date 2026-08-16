@@ -19,7 +19,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle};
+use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Gruppe, Rolle};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 use ha_kern::quelle::Scanergebnis;
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
@@ -51,6 +51,15 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/geraete/{id}/schalten", post(geraet_schalten))
         .route("/api/geraete/{id}/fahren", post(geraet_fahren))
         .route("/api/geraete/{id}/fahrziel", post(geraet_fahrziel))
+        .route("/api/gruppen", get(gruppen).post(gruppe_anlegen))
+        .route("/api/gruppen/reihenfolge", put(gruppen_sortieren))
+        .route(
+            "/api/gruppen/{id}",
+            patch(gruppe_umbenennen).delete(gruppe_loeschen),
+        )
+        .route("/api/gruppen/{id}/mitglieder", put(gruppe_mitglieder_setzen))
+        .route("/api/gruppen/{id}/schalten", post(gruppe_schalten))
+        .route("/api/gruppen/{id}/fahren", post(gruppe_fahren))
         .route("/api/datenpunkte", get(datenpunkte))
         .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
         .route(
@@ -856,7 +865,11 @@ fn geraet_laden(welt: &Bedienwelt, id: i64) -> Result<Geraet, Fehler> {
     let zeile = sperren(&welt.konfiguration)
         .geraet(id)?
         .ok_or_else(|| Fehler::NichtGefunden(format!("kein Gerät mit der Nummer {id}")))?;
+    geraet_deuten(zeile)
+}
 
+/// Uebersetzt eine gespeicherte Zeile in das Geraet der Fachlogik.
+fn geraet_deuten(zeile: ha_konfiguration::GeraetZeile) -> Result<Geraet, Fehler> {
     let mut datenpunkte = BTreeMap::new();
     for (rolle, name) in &zeile.rollen {
         datenpunkte.insert(Rolle::aus_text(rolle)?, DatenpunktId::neu(name.as_str()));
@@ -933,12 +946,7 @@ async fn geraet_fahren(
     Path(id): Path<i64>,
     Json(wunsch): Json<FahrWunsch>,
 ) -> Result<StatusCode, Fehler> {
-    let fahrt = ha_kern::befehl::Fahrt::aus_text(&wunsch.fahrt).ok_or_else(|| {
-        Fehler::Ungueltig(format!(
-            "unbekannte Fahrt: {} — möglich sind „auf“, „ab“ und „halt“",
-            wunsch.fahrt
-        ))
-    })?;
+    let fahrt = fahrt_deuten(&wunsch.fahrt)?;
     let dauer = if wunsch.gehalten {
         ha_kern::befehl::Hoechstdauer::Getastet
     } else {
@@ -975,6 +983,18 @@ async fn geraet_fahrziel(
 
     let geraet = geraet_laden(&welt, id)?;
     befehl_senden(&welt, geraet.fahrzielbefehl(promille(wunsch.prozent))?)
+}
+
+/// Der Wortlaut, mit dem die Oberflaeche eine Fahrt anfordert.
+///
+/// Gedeutet wird er in `ha_kern::befehl` und nicht hier — wer eine vierte
+/// Moeglichkeit einfuehrt, soll sie dort benennen muessen, wo er sie erfindet.
+fn fahrt_deuten(text: &str) -> Result<ha_kern::befehl::Fahrt, Fehler> {
+    ha_kern::befehl::Fahrt::aus_text(text).ok_or_else(|| {
+        Fehler::Ungueltig(format!(
+            "unbekannte Fahrt: {text} — möglich sind „auf“, „ab“ und „halt“"
+        ))
+    })
 }
 
 /// Prozent aus der Oberflaeche in Promille fuer den Kern.
@@ -1087,6 +1107,259 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
     // "erledigt" waere hier eine Behauptung ueber die Anlage, die diese Schicht
     // gar nicht pruefen kann.
     Ok(StatusCode::ACCEPTED)
+}
+
+// ----- Gruppen -------------------------------------------------------------
+
+/// Baut aus der gespeicherten Zeile die Gruppe, die Befehle erzeugen kann.
+///
+/// Ein Mitglied, dessen Art dieser Programmstand nicht kennt, laesst die ganze
+/// Gruppe scheitern statt still herauszufallen: eine Gruppe, die einen Teil
+/// ihrer Mitglieder nicht bedient, waere schlimmer als eine, die absagt.
+fn gruppe_laden(welt: &Bedienwelt, id: i64) -> Result<Gruppe, Fehler> {
+    let konfiguration = sperren(&welt.konfiguration);
+    let zeile = konfiguration
+        .gruppe(id)?
+        .ok_or_else(|| Fehler::NichtGefunden(format!("keine Gruppe mit der Nummer {id}")))?;
+    let geraete: BTreeMap<i64, ha_konfiguration::GeraetZeile> = konfiguration
+        .geraete()?
+        .into_iter()
+        .map(|geraet| (geraet.id, geraet))
+        .collect();
+    drop(konfiguration);
+
+    let mut mitglieder = Vec::new();
+    for geraet_id in &zeile.mitglieder {
+        // Ueber den Fremdschluessel kann es das nicht geben; geraten wird
+        // trotzdem nicht.
+        let geraet = geraete.get(geraet_id).cloned().ok_or_else(|| {
+            Fehler::NichtGefunden(format!("kein Gerät mit der Nummer {geraet_id}"))
+        })?;
+        mitglieder.push(geraet_deuten(geraet)?);
+    }
+
+    Ok(Gruppe {
+        id: zeile.id,
+        name: zeile.name,
+        mitglieder,
+    })
+}
+
+async fn gruppen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let konfiguration = sperren(&welt.konfiguration);
+    let zeilen = konfiguration.gruppen()?;
+    let geraete: BTreeMap<i64, ha_konfiguration::GeraetZeile> = konfiguration
+        .geraete()?
+        .into_iter()
+        .map(|geraet| (geraet.id, geraet))
+        .collect();
+    drop(konfiguration);
+
+    let gruppen: Vec<Value> = zeilen
+        .into_iter()
+        .map(|zeile| {
+            // Die Mitglieder als Geraete der Fachlogik, soweit ihre Art bekannt
+            // ist. Was hier herausfaellt, macht die Gruppe nicht bedienbar —
+            // und genau das soll die Oberflaeche anzeigen.
+            let gedeutet: Vec<Geraet> = zeile
+                .mitglieder
+                .iter()
+                .filter_map(|id| geraete.get(id).cloned())
+                .filter_map(|geraet| geraet_deuten(geraet).ok())
+                .collect();
+            let vollstaendig = gedeutet.len() == zeile.mitglieder.len();
+            let gruppe = Gruppe {
+                id: zeile.id,
+                name: zeile.name.clone(),
+                mitglieder: gedeutet,
+            };
+
+            json!({
+                "id": zeile.id,
+                "name": zeile.name,
+                "reihenfolge": zeile.reihenfolge,
+                // Die Oberflaeche macht ihre Tasten an diesen beiden
+                // Eigenschaften fest und nicht an der Art der Mitglieder — wie
+                // bei den Geraeten. Eine neue schaltbare Art aendert hier
+                // nichts.
+                //
+                // Beide sind `false`, wenn ein Mitglied eine Art traegt, die
+                // dieser Programmstand nicht kennt: dann liesse sich die Gruppe
+                // nicht vollstaendig bedienen, und halb ist keine Antwort.
+                "schaltbar": vollstaendig && gruppe.schaltbar(),
+                "fahrbar": vollstaendig && gruppe.fahrbar(),
+                "mitglieder": gruppe.mitglieder.iter().map(|geraet| json!({
+                    "id": geraet.id,
+                    "name": geraet.name,
+                    "art": geraet.art.als_text(),
+                    "raum": geraet.raum,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "gruppen": gruppen })))
+}
+
+#[derive(Debug, Deserialize)]
+struct GruppeWunsch {
+    name: String,
+}
+
+async fn gruppe_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<GruppeWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let id = sperren(&welt.konfiguration).gruppe_anlegen(&wunsch.name)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "name": wunsch.name.trim() })),
+    ))
+}
+
+async fn gruppe_umbenennen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<GruppeWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).gruppe_umbenennen(id, &wunsch.name)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "keine Gruppe mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn gruppe_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).gruppe_loeschen(id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "keine Gruppe mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn gruppen_sortieren(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<Reihenfolge>,
+) -> Result<StatusCode, Fehler> {
+    sperren(&welt.konfiguration).gruppen_sortieren(&wunsch.ids)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+struct MitgliederWunsch {
+    geraet_ids: Vec<i64>,
+}
+
+/// Setzt die Mitgliedschaft auf **genau** diese Geraete.
+///
+/// Der ganze Satz und nicht ein Haken: die Oberflaeche ist eine Ankreuzliste,
+/// der Nutzer sieht den ganzen Satz und bestaetigt ihn. Zwei Wege — einer je
+/// Haken — waeren zwei Vorgaenge fuer eine Handlung.
+async fn gruppe_mitglieder_setzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<MitgliederWunsch>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).gruppe_mitglieder_setzen(id, &wunsch.geraet_ids)? {
+        // Kein `stand_erneuern`: eine Gruppe aendert weder Zuordnung noch
+        // Verknuepfungen noch Fahrpaare. Der Zyklus hat davon nichts zu
+        // erfahren — er sieht nur die Befehle, die daraus entstehen.
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "keine Gruppe mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn gruppe_schalten(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<SchaltWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let gruppe = gruppe_laden(&welt, id)?;
+    let befehle = gruppe.schaltbefehle(wunsch.an)?;
+    gruppenbefehle_senden(&welt, &gruppe, befehle)
+}
+
+async fn gruppe_fahren(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<FahrWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let fahrt = fahrt_deuten(&wunsch.fahrt)?;
+    let dauer = if wunsch.gehalten {
+        ha_kern::befehl::Hoechstdauer::Getastet
+    } else {
+        ha_kern::befehl::Hoechstdauer::Voll
+    };
+
+    let gruppe = gruppe_laden(&welt, id)?;
+    let befehle = gruppe.fahrbefehle(fahrt, dauer)?;
+    gruppenbefehle_senden(&welt, &gruppe, befehle)
+}
+
+/// Legt die Befehle einer Gruppe in die Queue — **einen je Mitglied**.
+///
+/// # Warum ein Mitglied die uebrigen nicht aufhalten darf
+///
+/// Eine Klemme im Keller ist aus, und „Alle Rollladen ab" täte gar nichts. Also
+/// geht der Befehl an jeden, der ihn annehmen kann, und die Antwort nennt die
+/// uebrigen samt Grund. Nur wenn **nichts** hinausging, ist das ein Fehler.
+///
+/// Uebersprungen wird dabei nie aus einem Sicherheitsgrund: was hier prueft,
+/// ist [`befehl_senden`] — derselbe Griff wie beim einzelnen Geraet, mit
+/// denselben drei Vorpruefungen. Was die Sicherheitsschicht ablehnt, lehnt sie
+/// spaeter im Zyklus ab, fuer jedes Mitglied einzeln.
+fn gruppenbefehle_senden(
+    welt: &Bedienwelt,
+    gruppe: &Gruppe,
+    befehle: Vec<(i64, ha_kern::befehl::Befehl)>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let namen: BTreeMap<i64, &str> = gruppe
+        .mitglieder
+        .iter()
+        .map(|geraet| (geraet.id, geraet.name.as_str()))
+        .collect();
+
+    let mut gesendet = 0usize;
+    let mut uebersprungen = Vec::new();
+    let mut letzter: Option<Fehler> = None;
+
+    for (geraet_id, befehl) in befehle {
+        match befehl_senden(welt, befehl) {
+            Ok(_) => gesendet += 1,
+            Err(fehler) => {
+                uebersprungen.push(json!({
+                    "geraet_id": geraet_id,
+                    "geraet": namen.get(&geraet_id),
+                    "grund": fehler.to_string(),
+                }));
+                letzter = Some(fehler);
+            }
+        }
+    }
+
+    // Ging nichts hinaus, ist das kein Teilerfolg, sondern eine Absage — und
+    // sie traegt den Kode des letzten Grundes, nicht einen eigenen. Fuer den
+    // Bediener ist es dieselbe Lage wie beim einzelnen Geraet.
+    if gesendet == 0 {
+        if let Some(fehler) = letzter {
+            return Err(fehler);
+        }
+    }
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "gesendet": gesendet, "uebersprungen": uebersprungen })),
+    ))
 }
 
 // ----- Verknuepfungen ------------------------------------------------------
@@ -1432,7 +1705,7 @@ impl Fehler {
     fn deuten(&self) -> (StatusCode, String) {
         match self {
             Self::Konfiguration(fehler) => (konfig_kode(fehler), fehler.to_string()),
-            Self::Geraet(fehler) => (StatusCode::BAD_REQUEST, fehler.to_string()),
+            Self::Geraet(fehler) => (geraete_kode(fehler), fehler.to_string()),
             Self::NichtGefunden(text) => (StatusCode::NOT_FOUND, text.clone()),
             Self::Ungueltig(text) => (StatusCode::BAD_REQUEST, text.clone()),
             Self::Entgegenstehend(text) => (StatusCode::CONFLICT, text.clone()),
@@ -1456,6 +1729,29 @@ impl IntoResponse for Fehler {
     }
 }
 
+/// Der Kode zu einem Fachfehler.
+///
+/// Dieselbe Trennung wie bei [`konfig_kode`]: **400** ist ein Fehler am Antrag
+/// — ein Wort, das es nicht gibt. **409** heisst, der Antrag ist wohlgeformt
+/// und die Konfiguration steht ihm entgegen. Eine Gruppe, in der Licht und
+/// Rollladen zusammenliegen, ist der zweite Fall: an der Anfrage stimmt alles,
+/// nur ist die Gruppe nicht gemeinsam bedienbar.
+///
+/// Der `match` steht ausgeschrieben da, damit eine neue Variante hier eine
+/// Entscheidung erzwingt — `Geraetefehler` ist nicht `non_exhaustive`.
+fn geraete_kode(fehler: &Geraetefehler) -> StatusCode {
+    match fehler {
+        Geraetefehler::UnbekannteArt(_)
+        | Geraetefehler::UnbekannteRolle(_)
+        | Geraetefehler::RolleFehlt(_)
+        | Geraetefehler::RolleUnpassend { .. }
+        | Geraetefehler::RichtungFalsch { .. }
+        | Geraetefehler::NichtSchaltbar(_)
+        | Geraetefehler::NichtFahrbar(_) => StatusCode::BAD_REQUEST,
+        Geraetefehler::GruppeLeer | Geraetefehler::GruppeGemischt(_) => StatusCode::CONFLICT,
+    }
+}
+
 fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
     match fehler {
         KonfigFehler::BusUnbekannt(_)
@@ -1475,6 +1771,7 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::FahrdauerUngueltig(_)
         | KonfigFehler::HerkunftUnbekannt(_)
         | KonfigFehler::SortierungUnvollstaendig { .. }
+        | KonfigFehler::GeraetDoppeltInGruppe(_)
         | KonfigFehler::SicherungVersion { .. }
         | KonfigFehler::SicherungUnschluessig(_)
         | KonfigFehler::EingangsartUnbekannt(_)

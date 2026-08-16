@@ -639,3 +639,60 @@ fn die_bestromte_zeit_misst_die_fahrdauer_des_antriebs() {
 
     assert_eq!(rollladen.verstoesse(), 0);
 }
+
+/// **Ein Schwung Befehle in einem Takt kommt sauber an — der Gruppenfall.**
+///
+/// Eine Gruppenbedienung ist ein Befehl je Gerät in derselben Queue. Der Zyklus
+/// leert sie in **einem** Takt (`while let Some`), also treffen alle Befehle
+/// einer Gruppe im selben 5-ms-Fenster ein und wirken vor demselben Schreiben
+/// ins Prozessabbild. Genau das wird hier nachgestellt — und zwar im
+/// schlimmsten Fall, den eine Gruppe erzeugen könnte: zwei **gegenläufige**
+/// Befehle auf denselben Antrieb, ohne einen Takt dazwischen.
+///
+/// Zwei Zusagen hängen daran. Es gilt der letzte Befehl, und zwar in der
+/// Reihenfolge der Queue — nicht ein Gemisch aus beiden. Und im Prozessabbild
+/// ist trotzdem nie mehr als eine Richtung bestromt: verriegelt wird nicht
+/// durch eine Prüfung, sondern durch den Typ, der je Paar **eine** befohlene
+/// Richtung führt.
+///
+/// Was die Gruppe darüber hinaus tut, entsteht gar nicht erst: derselbe Antrieb
+/// kann kein zweites Mal in derselben Gruppe stehen, dafür sorgt der
+/// Primärschlüssel von `gruppe_geraet`.
+#[test]
+fn mehrere_befehle_im_selben_takt_bestromen_nie_beide_richtungen() {
+    let (mut anlage, rollladen) = aufbauen_mit_antrieb(FAHRDAUER);
+    let jetzt = Instant::now();
+    anlage.stand_senden_mit(paar());
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Erst ein Stück abwärts, damit „auf" danach überhaupt fahren kann.
+    fahren(&anlage, Fahrt::Ab);
+    let jetzt = takte(&mut anlage, jetzt, 2000);
+    let vor_dem_schwung = rollladen.position_promille();
+
+    // Der Schwung: beide Richtungen und ein Halt, alles vor demselben Takt.
+    fahren(&anlage, Fahrt::Halt);
+    fahren(&anlage, Fahrt::Ab);
+    fahren(&anlage, Fahrt::Auf);
+    let jetzt = takte(&mut anlage, jetzt, 1);
+
+    // Der letzte gilt: nach der Umschaltpause geht es aufwärts und nicht
+    // abwärts. Die Pause selbst steht dazwischen, weil zuvor „ab" bestromt war.
+    let jetzt = takte(&mut anlage, jetzt, 100);
+    let jetzt = takte(&mut anlage, jetzt, 1000);
+    assert!(
+        rollladen.position_promille() < vor_dem_schwung,
+        "der letzte Befehl der Queue muss gelten — der Rollladen steht bei {} statt unter {}",
+        rollladen.position_promille(),
+        vor_dem_schwung
+    );
+
+    fahren(&anlage, Fahrt::Halt);
+    takte(&mut anlage, jetzt, 2);
+
+    assert_eq!(
+        rollladen.verstoesse(),
+        0,
+        "beide Richtungen waren im selben Takt bestromt"
+    );
+}
