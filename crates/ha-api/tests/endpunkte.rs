@@ -586,6 +586,8 @@ async fn ein_sensor_laesst_sich_nicht_schalten() {
     .await;
     assert_eq!(kode, StatusCode::CREATED);
 
+    // Ein Sensor meldet, er schaltet nicht. Wieder 409: an der Anfrage stimmt
+    // alles, entgegen steht die Art, die der Nutzer eingerichtet hat.
     let (kode, _) = anfragen(
         &aufbau.router(),
         "POST",
@@ -593,7 +595,7 @@ async fn ein_sensor_laesst_sich_nicht_schalten() {
         Some(json!({ "an": true })),
     )
     .await;
-    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert_eq!(kode, StatusCode::CONFLICT);
     assert_eq!(aufbau.naechster_befehl(), None);
 }
 
@@ -657,7 +659,11 @@ async fn ein_rollladen_entsteht_aus_zwei_ausgaengen() {
     .await;
     assert_eq!(kode, StatusCode::CREATED);
 
-    // Er laesst sich nicht schalten: ein Antrieb kennt kein „an".
+    // Er laesst sich nicht schalten: ein Antrieb kennt kein „an". **409 und
+    // nicht 400** — der Antrag ist wohlgeformt, entgegen steht die
+    // Geraeteart. Fuer die Oberflaeche ist das dieselbe Lage wie der
+    // Schaltbefehl auf einen einzelnen Fahrausgang weiter unten, und sie darf
+    // nicht mal so und mal so beantwortet werden.
     let (kode, _) = anfragen(
         &aufbau.router(),
         "POST",
@@ -665,7 +671,7 @@ async fn ein_rollladen_entsteht_aus_zwei_ausgaengen() {
         Some(json!({ "an": true })),
     )
     .await;
-    assert_eq!(kode, StatusCode::BAD_REQUEST);
+    assert_eq!(kode, StatusCode::CONFLICT);
     assert_eq!(aufbau.naechster_befehl(), None);
 }
 
@@ -731,6 +737,44 @@ mod ein_fahrausgang {
             .as_str()
             .unwrap_or_default()
             .contains("Antrieb"));
+        assert_eq!(aufbau.naechster_befehl(), None);
+    }
+
+    /// **Beide Wege antworten gleich.**
+    ///
+    /// Den Antrieb als Gerät zu schalten und einen seiner Ausgänge einzeln zu
+    /// schalten ist für den Bediener dieselbe Lage: er wollte einen Fahrausgang
+    /// schalten, und die Konfiguration steht dem entgegen. Die Kodes liefen
+    /// früher auseinander — 400 über das Gerät, 409 über den Datenpunkt —, und
+    /// `docs/architektur.md` verlangt ausdrücklich das Gegenteil: „geht wegen
+    /// deiner Konfiguration nicht" ist **eine** Sorte Antwort und darf nicht
+    /// mal 400 und mal 409 sein.
+    ///
+    /// Der Test vergleicht die beiden Kodes miteinander und nennt nicht nur
+    /// zweimal denselben Wert: was hier zählt, ist die Gleichheit.
+    #[tokio::test]
+    async fn antwortet_ueber_geraet_und_ueber_datenpunkt_mit_demselben_kode() {
+        let aufbau = mit_rollladen().await;
+        let (_, geraete) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let id = geraete["geraete"][0]["id"].as_i64().expect("Nummer");
+
+        let (ueber_geraet, _) = anfragen(
+            &aufbau.router(),
+            "POST",
+            &format!("/api/geraete/{id}/schalten"),
+            Some(json!({ "an": true })),
+        )
+        .await;
+        let (ueber_datenpunkt, _) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/datenpunkte/rollladen.sued.ab/schalten",
+            Some(json!({ "wert": true })),
+        )
+        .await;
+
+        assert_eq!(ueber_geraet, ueber_datenpunkt);
+        assert_eq!(ueber_geraet, StatusCode::CONFLICT);
         assert_eq!(aufbau.naechster_befehl(), None);
     }
 

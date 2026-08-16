@@ -517,6 +517,23 @@ nächsten Aufrufers, ist Absicht.
 400 bleibt dem vorbehalten, was am **Antrag** selbst nicht stimmt: eine
 unbekannte Geräteart, eine Rolle, die es nicht gibt, eine Abschaltgrenze von null.
 
+Dieselbe Regel gilt für die Fachfehler aus `ha-geraete` (`rest::geraete_kode`).
+„Ein Gerät der Art Rollladen lässt sich nicht schalten" ist **409**: der Antrag
+ist wohlgeformt, entgegen steht die Geräteart, und die hat der Nutzer
+eingerichtet. Es ist für den Bediener dieselbe Lage wie der Schaltbefehl auf
+einen einzelnen Fahrausgang — er wollte einen Antrieb schalten —, und beide Wege
+antworten deshalb gleich. Sie taten es eine Zeitlang nicht: über das Gerät kam
+400, über den Datenpunkt 409. Festgehalten ist die Gleichheit jetzt im Test
+`antwortet_ueber_geraet_und_ueber_datenpunkt_mit_demselben_kode`, und zwar als
+Vergleich der beiden Kodes miteinander und nicht als zweimal derselbe Wert.
+
+Bei 400 bleiben die drei Rollenfehler. Sie entstehen im Wesentlichen beim
+**Anlegen** eines Geräts, und dort ist wirklich der Antrag falsch: er nennt eine
+Rolle, die nicht zur Art gehört, oder lässt eine aus. Dass dieselben Varianten
+auch aus einem Befehl auf ein halb konfiguriertes Gerät fallen können, ist
+bekannt und der seltenere Fall; ihn zu trennen hieße, die Varianten je Herkunft
+zu spalten, und der Stimmigkeitsbericht nennt diesen Zustand ohnehin beim Namen.
+
 Ein Rollladen bleibt bedienbar und später auch verknüpfbar — **als Gerät**,
 über einen Fahrbefehl, nicht als einzelner Kanal. Welches Gerät ein Fahrpaar
 beschreibt, steht dabei nur einmal da (`fahrpaar_aus`): der laufende Stand und

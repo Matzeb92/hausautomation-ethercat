@@ -1732,10 +1732,33 @@ impl IntoResponse for Fehler {
 /// Der Kode zu einem Fachfehler.
 ///
 /// Dieselbe Trennung wie bei [`konfig_kode`]: **400** ist ein Fehler am Antrag
-/// — ein Wort, das es nicht gibt. **409** heisst, der Antrag ist wohlgeformt
-/// und die Konfiguration steht ihm entgegen. Eine Gruppe, in der Licht und
-/// Rollladen zusammenliegen, ist der zweite Fall: an der Anfrage stimmt alles,
-/// nur ist die Gruppe nicht gemeinsam bedienbar.
+/// — ein Wort, das es nicht gibt, eine Rolle, die nicht zur Art passt. **409**
+/// heisst, der Antrag ist wohlgeformt und die **Anlage** steht ihm entgegen.
+///
+/// # Warum „nicht schaltbar" 409 ist und nicht 400
+///
+/// Weil es dieselbe Lage ist wie `Fehler::Entgegenstehend` in
+/// [`befehl_senden`]: „dieser Ausgang gehört zu einem Antrieb, ein Fahrausgang
+/// wird gefahren, nicht geschaltet". Beide Wege beschreiben denselben Vorgang —
+/// jemand will einen Antrieb schalten —, und `docs/architektur.md` verlangt,
+/// dass die Oberflaeche das als **eine** Sorte Antwort sieht: „geht wegen
+/// deiner Konfiguration nicht" darf nicht mal 400 und mal 409 sein. Am Antrag
+/// selbst stimmt nichts weniger als beim Fahrbefehl; was ihm entgegensteht, ist
+/// die Geraeteart, und die hat der Nutzer eingerichtet.
+///
+/// Dass der Kode am Typ haengt und nicht an der Aufmerksamkeit des naechsten
+/// Aufrufers, ist Absicht — deshalb steht die Entscheidung hier und nicht in
+/// den Handlern.
+///
+/// # Die drei Rollenfehler bleiben bei 400
+///
+/// Sie entstehen im Wesentlichen in [`geraet_pruefen`], also beim **Anlegen**
+/// eines Geraets, und dort ist wirklich der Antrag falsch: er nennt eine Rolle,
+/// die nicht zur Art gehoert, oder laesst eine aus. Dass dieselben Varianten
+/// auch aus einem Befehl auf ein halb konfiguriertes Geraet fallen koennen, ist
+/// bekannt und der seltenere Fall; ihn zu trennen hiesse, die Varianten je
+/// Herkunft zu spalten, und der Stimmigkeitsbericht nennt diesen Zustand
+/// ohnehin beim Namen.
 ///
 /// Der `match` steht ausgeschrieben da, damit eine neue Variante hier eine
 /// Entscheidung erzwingt — `Geraetefehler` ist nicht `non_exhaustive`.
@@ -1745,10 +1768,11 @@ fn geraete_kode(fehler: &Geraetefehler) -> StatusCode {
         | Geraetefehler::UnbekannteRolle(_)
         | Geraetefehler::RolleFehlt(_)
         | Geraetefehler::RolleUnpassend { .. }
-        | Geraetefehler::RichtungFalsch { .. }
-        | Geraetefehler::NichtSchaltbar(_)
-        | Geraetefehler::NichtFahrbar(_) => StatusCode::BAD_REQUEST,
-        Geraetefehler::GruppeLeer | Geraetefehler::GruppeGemischt(_) => StatusCode::CONFLICT,
+        | Geraetefehler::RichtungFalsch { .. } => StatusCode::BAD_REQUEST,
+        Geraetefehler::NichtSchaltbar(_)
+        | Geraetefehler::NichtFahrbar(_)
+        | Geraetefehler::GruppeLeer
+        | Geraetefehler::GruppeGemischt(_) => StatusCode::CONFLICT,
     }
 }
 
