@@ -199,6 +199,23 @@ Haus beschreiben, und jedes neue Gerät müsste in jede Szene nachgetragen werde
 Übernommen wird der **ganze Satz** auf einmal, wie bei den Mitgliedern einer
 Gruppe: der Nutzer sieht alles und bestätigt, was danach gelten soll.
 
+**Ist-Zustand einlesen.** Eine Szene entsteht meist, indem jemand das Haus
+einmal so einstellt, wie er es haben will, und diesen Stand festhält. Dafür
+trägt „Ist-Zustand einlesen" ein, was gerade gilt. Die Taste **füllt nur** —
+gespeichert wird weiter mit „Übernehmen", denn eine Szene wird als ganzer Satz
+bestätigt. Sie heißt deshalb auch nicht „Ist-Zustand übernehmen": von zwei
+Tasten mit demselben Wort speichert nur eine, und das liest am Panel niemand
+richtig.
+
+Ein Gerät, dessen Zustand **unbekannt** ist, wird dabei übergangen und
+gemeldet — ein Antrieb ohne Referenzfahrt oder ohne Fahrdauer, ein Licht,
+dessen Klemme fehlt. Eine erfundene Position sähe echt aus und würde beim
+nächsten Abruf wirklich angefahren; „nicht in der Szene" ist die Aussage, die
+stimmt, solange niemand weiß, wo der Behang steht. Und übergangen heißt
+**nicht gelöscht**: stand für das Gerät schon ein Ziel, bleibt es stehen. Sonst
+nähme ein Klick eine bewusste Eingabe weg, weil gerade eine Klemme im Keller
+aus ist.
+
 Ein Ziel, das zur Geräteart nicht passt — eine Position auf einem Licht —, wird
 abgewiesen: es ginge beim Abruf ins Leere, und die Szene täte stillschweigend
 weniger als sie verspricht.

@@ -38,7 +38,7 @@ import {
 import { befehlskette } from "./halten.js";
 import { wechsel } from "./kalibrierung.js";
 import { umschalten } from "./thema.js";
-import { datumKurz } from "./konfiguration.js";
+import { datumKurz, szenenziel } from "./konfiguration.js";
 
 const T = 100000;
 const faelle = [];
@@ -530,6 +530,73 @@ pruefen("Ohne Datum gibt es keine Angabe", () => {
   gleich(datumKurz(""), null, "leer");
   // Kein halb geratenes Datum aus etwas, das keines ist.
   gleich(datumKurz("neulich"), null, "Unfug");
+});
+
+// ----- Ist-Zustand als Szenenziel --------------------------------------------
+
+/*
+ * Die eine Regel, um die es hier geht: **aus unbekannt wird kein Ziel.**
+ *
+ * Eine erfundene Position sieht echt aus und ist falsch — und sie wuerde beim
+ * naechsten Abruf der Szene wirklich angefahren. Dafuer gibt es den dritten
+ * Zustand „nicht in der Szene", und der bleibt hier stehen.
+ */
+
+const ANTRIEB = { fahrbar: true, antrieb: "rollladen.sued.auf", fahrdauer_ms: 20000 };
+const LICHT = { fahrbar: false, verfuegbar: true, datenpunkte: { schalten: "licht.flur" } };
+
+pruefen("Eine bekannte Position wird zum Ziel", () => {
+  const ziel = szenenziel(ANTRIEB, { position_prozent: 42.4 });
+  gleich(ziel.art, "position", "Art");
+  // Die Schaetzung traegt eine Nachkommastelle, das Zielfeld ganze Prozent.
+  gleich(ziel.prozent, 42, "Prozent");
+  gleich(ziel.grund, undefined, "kein Grund");
+});
+
+pruefen("Eine unbekannte Position wird kein Ziel", () => {
+  const ziel = szenenziel(ANTRIEB, { position_prozent: null });
+  gleich(ziel.art, undefined, "keine Art");
+  gleich(ziel.grund, "Position unbekannt", "Grund");
+});
+
+/*
+ * Zwei Gruende, und sie sind verschieden: das eine geht mit der naechsten
+ * Referenzfahrt weg, das andere erst, wenn jemand misst. Wer den Unterschied
+ * nicht liest, wartet auf etwas, das nie von selbst kommt.
+ */
+pruefen("Ohne Fahrdauer nennt der Grund die Fahrdauer", () => {
+  const ohne = { ...ANTRIEB, fahrdauer_ms: null };
+  gleich(szenenziel(ohne, { position_prozent: null }).grund, "keine Fahrdauer eingetragen", "Grund");
+});
+
+pruefen("Ein Antrieb ohne zugeordnete Kanäle wird kein Ziel", () => {
+  const ohne = { ...ANTRIEB, antrieb: null };
+  gleich(szenenziel(ohne, { position_prozent: 50 }).grund, "kein Antrieb zugeordnet", "Grund");
+});
+
+pruefen("Ein Licht wird zum Ziel, an wie aus", () => {
+  gleich(szenenziel(LICHT, { wert: true }).an, true, "an");
+  gleich(szenenziel(LICHT, { wert: false }).an, false, "aus");
+  gleich(szenenziel(LICHT, { wert: false }).art, "schalten", "Art");
+});
+
+/*
+ * `null` heisst „nie gemeldet" und ist etwas anderes als „aus". Wer daraus ein
+ * „aus" machte, schriebe in die Szene, das Licht solle ausgehen — und traefe
+ * damit zufaellig in der Haelfte der Faelle daneben.
+ */
+pruefen("Ein nie gemeldeter Wert wird kein Ziel", () => {
+  gleich(szenenziel(LICHT, { wert: null }).grund, "nie gemeldet", "Grund");
+});
+
+pruefen("Ein Licht ohne Klemme wird kein Ziel", () => {
+  const fort = { ...LICHT, verfuegbar: false };
+  gleich(szenenziel(fort, { wert: true }).grund, "Klemme fehlt", "Grund");
+});
+
+pruefen("Ein Licht ohne Datenpunkt wird kein Ziel", () => {
+  const leer = { ...LICHT, datenpunkte: {} };
+  gleich(szenenziel(leer, { wert: true }).grund, "kein Datenpunkt zugeordnet", "Grund");
 });
 
 // ----- Die Reihenfolge der Befehle einer Geste -------------------------------

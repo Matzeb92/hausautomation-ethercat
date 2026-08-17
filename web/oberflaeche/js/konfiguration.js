@@ -10,7 +10,7 @@
 import * as api from "./api.js";
 import * as befehle from "./befehle.js";
 import { melden, rueckfragen } from "./meldung.js";
-import { verbunden, wert } from "./verbindung.js";
+import { antriebsstand, verbunden, wert } from "./verbindung.js";
 import { schaltziel, zustandAbleiten, zustandstext } from "./zustand.js";
 
 /**
@@ -878,6 +878,18 @@ function zielwahl(szene) {
     return kasten;
   }
 
+  // „Einlesen" und nicht „Ist-Zustand übernehmen": daneben steht „Übernehmen",
+  // und von zwei Tasten mit demselben Wort speichert nur eine. Am Panel liest
+  // das niemand richtig.
+  const einlesen = document.createElement("button");
+  einlesen.type = "button";
+  einlesen.className = "taste";
+  einlesen.textContent = "Ist-Zustand einlesen";
+  einlesen.title =
+    "Trägt ein, was das Haus gerade tut. Geräte mit unbekanntem Zustand bleiben, wie sie stehen.";
+  einlesen.addEventListener("click", () => istzustandEinlesen(kasten, szene));
+  kasten.append(einlesen);
+
   const uebernehmen = document.createElement("button");
   uebernehmen.type = "button";
   uebernehmen.className = "taste";
@@ -964,6 +976,124 @@ function zielzeile(geraet, schritt) {
 
   zeile.append(name, wahl);
   return zeile;
+}
+
+/**
+ * Was der Ist-Zustand für ein Gerät hergibt — ein Ziel oder einen Grund.
+ *
+ * # Warum eine unbekannte Position kein Ziel wird
+ *
+ * Weil eine erfundene Zahl echt aussieht und falsch ist. Trüge ich hier 0 %
+ * oder 50 % ein, stünde in der Szene ein Ziel, das niemand gewählt hat — und
+ * beim nächsten Abruf führe der Rollladen dorthin. Dieselbe Überlegung, aus
+ * der `fahrdauer_ms` NULL sein darf statt gerechnet zu werden: keine
+ * erfundenen Werte.
+ *
+ * Dafür gibt es den dritten Zustand schon. **„Nicht in der Szene" heißt genau
+ * „rühr das nicht an"**, und das ist die Aussage, die stimmt, solange niemand
+ * weiß, wo der Behang steht.
+ *
+ * Der Grund wird zurückgegeben und nicht verschluckt: wer einliest und
+ * hinterher zwei Geräte vermisst, soll nicht raten müssen, warum.
+ */
+export function szenenziel(geraet, lage) {
+  if (geraet.fahrbar) {
+    if (!geraet.antrieb) return { grund: "kein Antrieb zugeordnet" };
+
+    const prozent = lage.position_prozent;
+    if (!Number.isFinite(prozent)) {
+      // Zwei Gründe, und sie sind verschieden: das eine geht mit der nächsten
+      // Referenzfahrt weg, das andere erst, wenn jemand misst.
+      return {
+        grund: Number.isFinite(geraet.fahrdauer_ms)
+          ? "Position unbekannt"
+          : "keine Fahrdauer eingetragen",
+      };
+    }
+    return { art: "position", prozent: Math.round(prozent) };
+  }
+
+  if (!(geraet.datenpunkte || {}).schalten) return { grund: "kein Datenpunkt zugeordnet" };
+  if (!geraet.verfuegbar) return { grund: "Klemme fehlt" };
+  // `null` heißt „nie gemeldet" und ist etwas anderes als „aus".
+  if (typeof lage.wert !== "boolean") return { grund: "nie gemeldet" };
+
+  return { art: "schalten", an: lage.wert };
+}
+
+/**
+ * Trägt in die Zielwahl ein, was das Haus gerade tut.
+ *
+ * # Warum das nur füllt und nicht speichert
+ *
+ * Weil eine Szene als **ganzer Satz** übernommen wird, wie die Mitglieder
+ * einer Gruppe: der Nutzer sieht alles und bestätigt, was danach gelten soll.
+ * Einlesen ist ein Vorschlag; er kann danach einzelne Ziele ändern oder ganz
+ * weggehen, und nichts ist passiert.
+ *
+ * # Warum Übergangenes stehen bleibt
+ *
+ * Einlesen füllt auf, es setzt nicht zurück. Ein Ziel zu löschen, weil gerade
+ * eine Klemme im Keller aus ist, nähme dem Nutzer eine bewusste Eingabe weg —
+ * und zwar genau die, die er nicht wiederherstellen kann, weil er den Wert
+ * nirgends mehr ablesen kann.
+ */
+function istzustandEinlesen(kasten, szene) {
+  if (!verbunden()) {
+    // Ohne Verbindung sind alle Werte veraltet. Das ist eine Auskunft und
+    // nicht dreißig — jedes Gerät einzeln zu bemängeln verdeckte sie nur.
+    melden(
+      `Szene ${szene.name}: keine Verbindung zur Anlage — der Ist-Zustand ist unbekannt.`,
+      "fehler"
+    );
+    return;
+  }
+
+  let gesetzt = 0;
+  const uebergangen = [];
+
+  for (const zeile of kasten.querySelectorAll(".zielzeile")) {
+    const geraet = geraete.find((eintrag) => eintrag.id === Number(zeile.dataset.geraet));
+    if (!geraet) continue;
+
+    const stand = geraet.antrieb ? antriebsstand(geraet.antrieb) : null;
+    const ziel = szenenziel(geraet, {
+      // Der Live-Wert und nicht der aus der Geräteliste: die steht im Kiosk
+      // tagelang, und „Ist-Zustand" heißt jetzt und nicht beim letzten Laden.
+      wert: wert((geraet.datenpunkte || {}).schalten),
+      position_prozent: stand ? stand.position_prozent : null,
+    });
+
+    if (ziel.grund) {
+      uebergangen.push(`„${geraet.name}" (${ziel.grund})`);
+      continue;
+    }
+
+    if (ziel.art === "position") {
+      zeile.querySelector("input[type=checkbox]").checked = true;
+      zeile.querySelector("input[type=number]").value = String(ziel.prozent);
+    } else {
+      zeile.querySelector("select").value = ziel.an ? "an" : "aus";
+    }
+    gesetzt += 1;
+  }
+
+  const teile = [`Ist-Zustand eingelesen: ${gesetzt} Ziele gesetzt`];
+  if (uebergangen.length > 0) {
+    // Drei Namen genügen. Eine Meldung, die dreißig Geräte aufzählt, liest am
+    // Panel niemand, und die Zahl davor sagt schon, wie groß es ist.
+    const genannt = uebergangen.slice(0, 3).join(", ");
+    const rest = uebergangen.length - 3;
+    teile.push(
+      `${uebergangen.length} übergangen: ${genannt}${rest > 0 ? ` und ${rest} weitere` : ""}`
+    );
+  }
+
+  // Ein Hinweis und keine Fehlermeldung, auch mit Übergangenem: dass ein nie
+  // referenzierter Antrieb kein Ziel hergibt, ist das vorgesehene Verhalten
+  // und nicht der Fehlschlag des Einlesens. Rot für den Normalfall lehrt nur,
+  // Rot zu übersehen.
+  melden(`${teile.join(", ")}. Noch nichts gespeichert — „Übernehmen" schreibt den Satz fest.`);
 }
 
 /**
