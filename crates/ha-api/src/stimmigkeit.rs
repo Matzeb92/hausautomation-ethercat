@@ -45,7 +45,7 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     geraete_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     wandtaster_pruefen(stand, &mut verstoesse);
-    fahrdaueren_pruefen(stand, &mut verstoesse);
+    fahrdauern_pruefen(stand, &mut verstoesse);
     szenenschritte_pruefen(stand, &mut verstoesse);
 
     verstoesse
@@ -192,7 +192,7 @@ fn wandtaster_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
 ///
 /// Geduldet wird das trotzdem wie jeder andere Verstoss — eine Altlast aus
 /// einer aelteren Konfiguration darf den Nutzer nicht aussperren.
-fn fahrdaueren_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+fn fahrdauern_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
     for geraet in &stand.geraete {
         let Some(paar) = fahrpaar_von(geraet) else {
             continue;
