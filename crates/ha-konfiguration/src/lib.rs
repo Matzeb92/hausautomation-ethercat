@@ -6,7 +6,7 @@
 //! # Reine Bedien-Welt
 //!
 //! Der Echtzeit-Zyklus greift nie hierauf zu. Das ist keine Absprache, sondern
-//! eine Eigenschaft des Abhaengigkeitsgraphen: `ha-abschaltgrenze` kennt dieses Crate
+//! eine Eigenschaft des Abhaengigkeitsgraphen: `ha-laufzeit` kennt dieses Crate
 //! nicht und sieht den Typ [`Konfiguration`] gar nicht. Ein Datenbankzugriff im
 //! Takt liesse sich dort nicht hinschreiben.
 //!

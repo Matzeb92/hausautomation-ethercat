@@ -6,7 +6,7 @@
 //! Es gibt keinen Geber am Rollladen. Was hier entsteht, ist die Summe der
 //! bestromten Millisekunden, geteilt durch die gemessene Fahrdauer — nicht
 //! mehr. Sie driftet: der Behang laeuft bergauf langsamer als bergab, der
-//! Motor braucht eine Anabschaltgrenze, und die gemessene Fahrdauer ist selbst nur
+//! Motor braucht eine Anlaufzeit, und die gemessene Fahrdauer ist selbst nur
 //! ungefaehr. **Jede Stelle, die diese Zahl herausreicht, muss das dazusagen.**
 //!
 //! Gegen die Drift steht die **Selbstreferenzierung**: wer eine Fahrdauer samt

@@ -665,7 +665,7 @@ mod tests {
         );
     }
 
-    /// Simulierte Fahrdaueren: der Antrieb bewegt sich mit den Takten, nicht mit
+    /// Simulierte Fahrdauern: der Antrieb bewegt sich mit den Takten, nicht mit
     /// der Uhr — und er kommt an der Endlage an und bleibt dort.
     #[test]
     fn ein_antrieb_faehrt_ueber_die_takte_bis_zur_endlage() {
