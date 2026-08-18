@@ -85,6 +85,13 @@ async function anfragen(verfahren, weg, koerper, zeitgrenze = ZEITGRENZE) {
         : `${antwort.status} ${antwort.statusText}`;
     const gemeldet = new Error(text);
     gemeldet.kode = antwort.status;
+    // 401 heisst: die Sitzung gilt nicht mehr. Das geht **jeden** an, der
+    // gerade in der Konfiguration steht, und nicht nur den Aufrufer dieser
+    // einen Anfrage — deshalb einmal zentral hinausgerufen statt an jeder
+    // Fangstelle einzeln gedeutet.
+    if (antwort.status === 401) {
+      window.dispatchEvent(new CustomEvent("zugang-abgelaufen"));
+    }
     throw gemeldet;
   }
 
@@ -277,3 +284,29 @@ export const antriebsverknuepfungLoeschen = (id) =>
 export const konfigurationHolen = () => holen("/api/konfiguration");
 export const konfigurationEinspielen = (sicherung) =>
   anfragen("PUT", "/api/konfiguration", sicherung);
+
+// ----- Zugang ----------------------------------------------------------------
+
+/**
+ * Was der Zugriffsschutz gerade sagt: ob eine PIN gesetzt ist, ob diese
+ * Sitzung offen ist und wie lange eine Sitzung ohne Bedienung gilt.
+ *
+ * Frei erreichbar — die Klinke sitzt nicht hinter der Tuer.
+ */
+export const zugang = () => holen("/api/zugang");
+
+export const anmelden = (pin) => anfragen("POST", "/api/zugang/anmelden", { pin });
+export const abmelden = () => anfragen("POST", "/api/zugang/abmelden");
+
+/**
+ * Vergibt die erste PIN oder wechselt eine bestehende.
+ *
+ * `pinAlt` bleibt beim ersten Mal leer; danach ist sie Pflicht — eine offene
+ * Sitzung allein reicht nicht. Am unbeaufsichtigten Panel sässe das neue
+ * Schloss sonst in fremder Hand.
+ */
+export const pinSetzen = (pinNeu, pinAlt) =>
+  anfragen("PUT", "/api/zugang/pin", { pin_neu: pinNeu, pin_alt: pinAlt ?? null });
+
+/** Schaltet den Zugriffsschutz ab. Verlangt die geltende PIN. */
+export const pinEntfernen = (pin) => anfragen("DELETE", "/api/zugang/pin", { pin });

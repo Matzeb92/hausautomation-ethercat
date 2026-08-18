@@ -1554,3 +1554,74 @@ dialog h2 {
     border-radius: var(--rundung);
   }
 }
+
+/* ----- Zugriffsschutz ------------------------------------------------------ */
+
+.zugangsstand {
+  margin-top: var(--abstand);
+  font-weight: 600;
+}
+
+.zugangsstand[data-art="hinweis"] {
+  color: var(--text-leise);
+}
+
+/*
+ * Die Zifferntastatur.
+ *
+ * Drei Spalten, Tasten so gross wie eine Kachel: die PIN wird im Stehen
+ * eingegeben, oft mit einer Hand und ohne hinzusehen. Kleiner waeren es zwoelf
+ * Gelegenheiten, sich zu vertippen.
+ */
+.pinfeld {
+  min-width: min(22rem, 90vw);
+}
+
+.pinanzeige {
+  min-height: var(--treffer);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: 0.5em;
+  font-size: 1.6rem;
+  background: var(--eingabe-grund);
+  color: var(--eingabe-text);
+  border: var(--rand) solid var(--eingabe-rand);
+  border-radius: var(--rundung);
+}
+
+/* Leer ist nicht leer, sondern eine Aufforderung. */
+.pinanzeige[data-leer="true"]::after {
+  content: "PIN";
+  letter-spacing: normal;
+  font-size: 1rem;
+  color: var(--eingabe-platzhalter);
+}
+
+.pinhinweis {
+  margin-top: var(--abstand);
+  color: var(--text-leise);
+}
+
+.pinhinweis[data-art="fehler"] {
+  color: var(--stoerung);
+  font-weight: 600;
+}
+
+.zifferntastatur {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--abstand);
+  margin-top: var(--abstand-gross);
+}
+
+.ziffer {
+  min-height: var(--treffer);
+  font-size: 1.4rem;
+  padding: 0;
+}
+
+.ziffer:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

@@ -12,6 +12,7 @@ import * as befehle from "./befehle.js";
 import { melden, rueckfragen } from "./meldung.js";
 import { antriebsstand, verbunden, wert } from "./verbindung.js";
 import { schaltziel, zustandAbleiten, zustandstext } from "./zustand.js";
+import * as zugang from "./zugang.js";
 
 /**
  * Die Rollen, die ein Geraet dieser Art besetzt — alle, keine mehr.
@@ -1808,6 +1809,34 @@ async function sicherungEinspielen(datei) {
   }
 }
 
+
+// ----- Zugriffsschutz --------------------------------------------------------
+
+/**
+ * Schreibt in den Abschnitt, was gerade gilt, und stellt die Tasten danach.
+ *
+ * Wird nach jeder Aenderung am Schloss gerufen — und beim Aufbau, denn ob eine
+ * PIN gesetzt ist, weiss diese Seite erst nach der ersten Antwort.
+ */
+export function zugangZeichnen() {
+  const stand = document.getElementById("zugang-stand");
+  const geschuetzt = zugang.geschuetzt();
+
+  stand.textContent = geschuetzt
+    ? "Die Konfiguration ist mit einer PIN geschützt."
+    : "Es ist keine PIN vergeben — die Konfiguration ist offen.";
+  stand.dataset.art = geschuetzt ? "gut" : "hinweis";
+
+  document.getElementById("zugang-frist").textContent = String(
+    Math.round(zugang.frist() / 60000)
+  );
+  document.getElementById("knopf-pin-vergeben").textContent = geschuetzt
+    ? "PIN ändern"
+    : "PIN vergeben";
+  document.getElementById("knopf-pin-abschalten").hidden = !geschuetzt;
+  document.getElementById("knopf-sperren").hidden = !geschuetzt;
+}
+
 // ----- Gliederung ------------------------------------------------------------
 
 /**
@@ -1826,6 +1855,7 @@ const ABSCHNITTE = [
   "szenen",
   "verknuepfungen",
   "sicherung",
+  "zugang",
 ];
 
 /**
@@ -2040,6 +2070,29 @@ export function aufsetzen(beiAenderung) {
     await vorgang("Verknüpfung anlegen", () =>
       api.verknuepfungAnlegen(eingang, ausgang, verknuepfungsformular.elements.art.value)
     );
+  });
+
+
+  document.getElementById("knopf-pin-vergeben").addEventListener("click", async () => {
+    await zugang.pinVergeben();
+    zugangZeichnen();
+    // Der Leerlaufzaehler in `haupt.js` haengt daran, ob eine PIN gesetzt ist —
+    // und genau das hat sich gerade geaendert.
+    window.dispatchEvent(new CustomEvent("zugang-geaendert"));
+  });
+
+  document.getElementById("knopf-pin-abschalten").addEventListener("click", async () => {
+    await zugang.pinAbschalten();
+    zugangZeichnen();
+    window.dispatchEvent(new CustomEvent("zugang-geaendert"));
+  });
+
+  // Sperren heisst zurueck zur Bedienung: eine gesperrte Konfiguration, die
+  // weiter dasteht, waere eine Liste von Tasten, die alle „Anmeldung nötig"
+  // antworten.
+  document.getElementById("knopf-sperren").addEventListener("click", async () => {
+    await zugang.sperren();
+    location.hash = "#bedienung";
   });
 
   document.getElementById("knopf-sicherung-holen").addEventListener("click", sicherungHolen);

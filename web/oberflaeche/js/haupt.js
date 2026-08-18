@@ -13,11 +13,15 @@ import * as konfiguration from "./konfiguration.js";
 import { melden } from "./meldung.js";
 import * as thema from "./thema.js";
 import { beobachten, buszustand, starten, verbunden } from "./verbindung.js";
+import * as zugang from "./zugang.js";
 
 const ANSICHTEN = ["bedienung", "konfiguration"];
 
 let aktiv = "bedienung";
 let konfigurationGeladen = false;
+
+/** Laufende Leerlauffrist der Konfiguration, siehe `leerlaufErneuern`. */
+let leerlauf = null;
 
 /**
  * Nimmt den Anker auseinander: `#konfiguration/raeume` sind zwei Angaben.
@@ -31,8 +35,41 @@ function ankerLesen() {
   return { ansicht, abschnitt };
 }
 
-function ansichtZeigen({ ansicht, abschnitt }) {
-  aktiv = ANSICHTEN.includes(ansicht) ? ansicht : "bedienung";
+/**
+ * Sperrt die Konfiguration nach einer Weile ohne Bedienung.
+ *
+ * Die Frist kommt vom Backend, das dieselbe mitzaehlt — hier laeuft sie
+ * mit, damit das Panel von sich aus zumacht, statt beim naechsten Griff mit
+ * „Anmeldung nötig" zu antworten. Wer weggeht, hat zugemacht.
+ */
+function leerlaufErneuern() {
+  clearTimeout(leerlauf);
+  if (aktiv !== "konfiguration" || !zugang.geschuetzt()) return;
+
+  leerlauf = setTimeout(async () => {
+    await zugang.sperren();
+    location.hash = "#bedienung";
+    melden("Die Konfiguration wurde nach einer Weile ohne Bedienung gesperrt.");
+  }, zugang.frist());
+}
+
+async function ansichtZeigen({ ansicht, abschnitt }) {
+  const ziel = ANSICHTEN.includes(ansicht) ? ansicht : "bedienung";
+
+  // Vor der Konfiguration steht unter Umstaenden die PIN. Erst fragen, dann
+  // umschalten — eine Ansicht, die kurz aufblitzt und dann wieder verschwindet,
+  // hat ihren Inhalt bereits gezeigt.
+  if (ziel === "konfiguration" && !(await zugang.sicherstellen())) {
+    location.hash = "#bedienung";
+    return;
+  }
+
+  // Und wer die Konfiguration verlaesst, schliesst hinter sich ab.
+  if (aktiv === "konfiguration" && ziel !== "konfiguration") {
+    zugang.sperren();
+  }
+
+  aktiv = ziel;
 
   for (const name of ANSICHTEN) {
     document.getElementById(`ansicht-${name}`).hidden = name !== aktiv;
@@ -57,6 +94,11 @@ function ansichtZeigen({ ansicht, abschnitt }) {
       history.replaceState(null, "", `#konfiguration/${gewaehlt}`);
     }
   }
+
+  if (inKonfiguration) {
+    konfiguration.zugangZeichnen();
+  }
+  leerlaufErneuern();
 
   if (inKonfiguration && !konfigurationGeladen) {
     konfigurationGeladen = true;
@@ -149,7 +191,7 @@ function zeichnen() {
   konfiguration.zeichnen();
 }
 
-function aufsetzen() {
+async function aufsetzen() {
   document.getElementById("knopf-ansicht").addEventListener("click", () => {
     location.hash = aktiv === "konfiguration" ? "#bedienung" : "#konfiguration";
   });
@@ -167,6 +209,28 @@ function aufsetzen() {
 
   window.addEventListener("hashchange", () => ansichtZeigen(ankerLesen()));
 
+  // Jede Bedienung in der Konfiguration schiebt die Leerlauffrist nach vorn.
+  // Am `pointerdown` und nicht am `click`: ein Wisch durch eine lange Liste
+  // ist Bedienung, auch wenn er keine Taste trifft.
+  const konfigurationsansicht = document.getElementById("ansicht-konfiguration");
+  for (const ereignis of ["pointerdown", "keydown"]) {
+    konfigurationsansicht.addEventListener(ereignis, leerlaufErneuern, { passive: true });
+  }
+
+  // Eine frisch vergebene oder abgeschaltete PIN aendert, ob ueberhaupt eine
+  // Frist laeuft.
+  window.addEventListener("zugang-geaendert", leerlaufErneuern);
+
+  // Die Sitzung kann auch von der anderen Seite enden — abgelaufen, neu
+  // gestartete Anlage, PIN gewechselt. `api.js` ruft das einmal zentral aus.
+  window.addEventListener("zugang-abgelaufen", () => {
+    zugang.verfallen();
+    if (aktiv === "konfiguration") {
+      location.hash = "#bedienung";
+      melden("Die Sitzung ist abgelaufen — die Konfiguration ist wieder gesperrt.", "fehler");
+    }
+  });
+
   // Aenderungen an der Konfiguration wirken sich auf die Bedienseite aus:
   // ein neues Geraet, ein umbenannter Raum, ein geloester Kanal.
   konfiguration.aufsetzen(() => {
@@ -177,7 +241,18 @@ function aufsetzen() {
   befehle.beobachten(zeichnen);
 
   themaKnopfSetzen();
-  ansichtZeigen(ankerLesen());
+
+  // Erst den Zugang holen, dann die Ansicht waehlen: wer mit `#konfiguration`
+  // im Lesezeichen ankommt, soll die PIN sehen und nicht eine Seite, die dann
+  // auf jede Anfrage „Anmeldung nötig" antwortet. Antwortet die Anlage nicht,
+  // bleibt es bei der Vorgabe „offen" — das Backend weist trotzdem ab.
+  try {
+    await zugang.laden();
+  } catch (fehler) {
+    melden(`Zugriffsschutz nicht abfragbar: ${fehler.message}`, "fehler");
+  }
+
+  await ansichtZeigen(ankerLesen());
   verbindungAnzeigen();
 
   starten();
