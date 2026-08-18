@@ -61,6 +61,10 @@ struct Argumente {
     schnittstelle: String,
     datenbank: PathBuf,
     adresse: SocketAddr,
+    /// Loescht den Zugriffsschutz und beendet — der Notausgang fuer eine
+    /// vergessene PIN. Er verlangt Zugriff auf das Geraet selbst; aus dem
+    /// Netz gibt es keinen Weg dorthin, und das ist der ganze Punkt.
+    pin_loeschen: bool,
 }
 
 fn argumente_lesen() -> Result<Argumente, Box<dyn Error>> {
@@ -68,11 +72,13 @@ fn argumente_lesen() -> Result<Argumente, Box<dyn Error>> {
     let mut schnittstelle = String::from("eth0");
     let mut datenbank = PathBuf::from("hausautomation.sqlite");
     let mut adresse = String::from("0.0.0.0:8080");
+    let mut pin_loeschen = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--mock" => mock = true,
+            "--pin-loeschen" => pin_loeschen = true,
             "--schnittstelle" => {
                 if let Some(wert) = args.next() {
                     schnittstelle = wert;
@@ -96,6 +102,7 @@ fn argumente_lesen() -> Result<Argumente, Box<dyn Error>> {
         mock,
         schnittstelle,
         datenbank,
+        pin_loeschen,
         adresse: adresse
             .parse()
             .map_err(|fehler| format!("--adresse {adresse} ist keine Adresse: {fehler}"))?,
@@ -108,9 +115,10 @@ fn argumente_lesen() -> Result<Argumente, Box<dyn Error>> {
 /// Hinweis eine Zeile voller `\n` machen. Gerade die Meldung zu fehlendem
 /// CAP_NET_RAW soll aber lesbar sein — sie ist der Grund, warum es sie gibt.
 ///
-/// `starten` kehrt **nie** mit `Ok` zurueck: solange es kein geordnetes Ende
-/// gibt, ist jede Rueckkehr ein Fehler. Der `Ok`-Zweig steht trotzdem da, damit
-/// er nicht uebersehen wird, falls sich das einmal aendert.
+/// Aus dem Dienstbetrieb kehrt `starten` **nie** mit `Ok` zurueck: solange es
+/// kein geordnetes Ende gibt, ist jede Rueckkehr ein Fehler. `Ok` heisst hier
+/// deshalb nur eines — eine Aufgabe, die gar kein Dienst ist, ist erledigt:
+/// `--pin-loeschen` hat den Zugriffsschutz zurueckgesetzt.
 fn main() -> ExitCode {
     match starten() {
         Ok(()) => ExitCode::SUCCESS,
@@ -123,6 +131,29 @@ fn main() -> ExitCode {
 
 fn starten() -> Result<(), Box<dyn Error>> {
     let argumente = argumente_lesen()?;
+
+    // Der Notausgang, noch vor dem Riegel gegen zwei Master: hier wird keine
+    // Quelle geoeffnet und kein Rahmen auf den Bus gelegt, nur eine Zeile in
+    // der Datenbank geloescht. Wer nicht mehr in seine eigene Konfiguration
+    // kommt, soll dafuer nicht erst den laufenden Dienst anhalten muessen.
+    if argumente.pin_loeschen {
+        let mut konfiguration = Konfiguration::oeffnen(
+            &argumente.datenbank,
+            Box::new(ha_api::stimmigkeit::stand_pruefen),
+        )?;
+        let stand = konfiguration.pin_gesetzt()?;
+        konfiguration.pin_entfernen()?;
+        println!(
+            "{}",
+            if stand {
+                "Der Zugriffsschutz ist gelöscht. Läuft der Dienst gerade, gilt das erst \
+                 nach seinem Neustart."
+            } else {
+                "Es war keine PIN vergeben — nichts zu tun."
+            }
+        );
+        return Ok(());
+    }
 
     // **Der Riegel gegen zwei Master am selben Bus.**
     //
@@ -148,6 +179,14 @@ fn starten() -> Result<(), Box<dyn Error>> {
         "Konfiguration: {} (Schemaversion {})",
         argumente.datenbank.display(),
         konfiguration.schema_version()?
+    );
+    println!(
+        "Zugriffsschutz: {}",
+        if konfiguration.pin_gesetzt()? {
+            "eine PIN steht vor der Konfiguration"
+        } else {
+            "keine PIN vergeben — die Konfiguration ist offen"
+        }
     );
 
     // Quellenauswahl: die einzige Stelle im Programm, die beide Adapter kennt.

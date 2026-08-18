@@ -257,8 +257,10 @@ impl Bedienwelt {
         self.konfigurationszaehler.load(Ordering::Relaxed)
     }
 
-    /// Der Zugriffsschutz. Oeffentlich, weil ein Test ihn altern lassen
-    /// koennen muss und der Dienst beim Start meldet, ob er gilt.
+    /// Der Zugriffsschutz.
+    ///
+    /// Oeffentlich nur fuer Tests: dass eine Sitzung nach ihrer Frist nicht
+    /// mehr gilt, laesst sich sonst nur durch Warten zeigen.
     pub fn zugang(&self) -> &Zugang {
         &self.zugang
     }

@@ -131,7 +131,7 @@ Einmessen zu sehen, welche Lampe an welchem Kanal hängt.
 Die Konfiguration ist lang, und am Touch-Panel ist ein langer Rollweg die
 teuerste Bedienung, die es gibt: er braucht beide Hände oder mehrere Wische,
 und unterwegs weiß niemand mehr, wo er ist. Deshalb steht links eine Leiste
-mit sieben Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
+mit acht Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
 Abschnitt zur Zeit, der auf einen Blick passt.
 
 | Eintrag | Inhalt |
@@ -143,6 +143,7 @@ Abschnitt zur Zeit, der auf einen Blick passt.
 | Szenen | benannte Zielzustände, ein Ziel je Gerät |
 | Verknüpfungen | Eingang auf Ausgang, und Wandtaster auf Antriebe |
 | Sicherung | Konfiguration als Datei sichern und einspielen |
+| Zugriffsschutz | PIN vergeben, ändern, abschalten; „Jetzt sperren" |
 
 Die Klemmenpositionen sind **zugeklappt** vorgegeben: sie sind ein Sprungziel
 für den, der eine bestimmte Klemme sucht — die, an der er gerade im
@@ -284,6 +285,37 @@ schlechter bedienbar (Kreisbewegung mit dem Finger). Dazu:
 
 ## Zugriffsschutz
 
-- **Bedienung**: frei, ohne Anmeldung
-- **Konfiguration**: hinter einer PIN — nicht aus Sicherheitsgründen, sondern
-  damit am Panel nichts versehentlich verstellt wird
+- **Bedienung**: frei, ohne Anmeldung. Wer vor der Lampe steht, schaltet sie
+  an — Licht, Rollladen, Szenen und Zentralschalter verlangen nie eine PIN.
+- **Konfiguration**: hinter einer PIN, sobald der Nutzer eine vergeben hat.
+  Nicht aus Sicherheitsgründen, sondern damit am Panel nichts versehentlich
+  verstellt wird.
+
+**Die Vorgabe ist offen.** Der Schutz gilt, sobald im Abschnitt
+„Zugriffsschutz" eine PIN vergeben wird, und er endet, wenn sie dort wieder
+entfernt wird — beides bewusst, wie das Abwählen einer Automatik bei der
+Einrichtung. Wer eine Anlage einrichtet, soll nicht erst ein Schloss anbringen
+müssen; wer sie eingerichtet hat, soll eines anbringen können.
+
+Vier bis acht Ziffern, eingegeben auf einer **eigenen Zifferntastatur**: am
+Kiosk gibt es keine Tastatur, und die Bildschirmtastatur des Systems ist im
+Vollbild nicht verlässlich da. Angezeigt werden Punkte, keine Ziffern — über
+dem Panel steht oft jemand.
+
+**Geschützt ist**, was die Anlage verändert: Räume, Geräte, Gruppen, Szenen,
+Verknüpfungen, die Benennung der Kanäle, der Bus-Scan, das Einzelschalten von
+Kanälen in der Diagnose sowie Sichern und Einspielen — die Sicherungsdatei ist
+die ganze Anlage in einer Datei. Erzwungen wird das **im Backend** für jeden
+dieser Wege; die Oberfläche fragt die PIN nur ab, sie entscheidet nichts.
+
+**Gesperrt wird** beim Wechsel zurück zur Bedienung, nach zehn Minuten ohne
+Bedienung und bei jedem Neustart der Anlage. Dazu die Taste „Jetzt sperren".
+
+**PIN vergessen?** Am Gerät selbst hilft ein Start mit
+`hausautomation --pin-loeschen`; aus dem Netz führt kein Weg dorthin. Nach zu
+vielen Fehlversuchen wächst eine Wartezeit — vier Ziffern sind zehntausend
+Möglichkeiten und ohne Bremse die Arbeit einer Minute.
+
+Der Zugang gehört zum **Gerät** und nicht zur Anlage: er steht in keiner
+Sicherungsdatei, und wer eine einspielt, tauscht seine Räume aus, nicht sein
+Schloss.

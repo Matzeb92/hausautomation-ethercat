@@ -1032,6 +1032,37 @@ Umsetzung — aber es heißt, dass `POST /api/bus/scan` in der Oberfläche als
 das angeboten werden muss, was es ist, und nicht als beiläufige
 Aktualisierung.
 
+## Zugriffsschutz: ein Wächter, keine Sicherheitsschicht
+
+Die PIN vor der Konfiguration sitzt in `ha-api` und **nicht** in
+`ha-sicherheit`. Das ist keine Bequemlichkeit, sondern die Aussage darüber, was
+sie ist: ein Schutz gegen Verstellen, kein sicherheitsgerichtetes Mittel.
+Verriegelung, Umschaltpause und Abschaltgrenze gelten unabhängig davon, wer
+angemeldet ist — und die Prioritätenordnung kennt keine Stufe „angemeldet".
+
+Umgesetzt ist er als **zweiter Teilrouter**: `rest::wege` baut einen freien und
+einen geschützten Router und legt nur auf den zweiten den Wächter
+(`route_layer`). Damit steht die Liste dessen, was hinter der PIN liegt, an
+einer Stelle und lässt sich ablesen. Ein Wächter, den jeder Handler selbst
+rufen müsste, wäre beim nächsten neuen Endpunkt vergessen — und das fiele
+niemandem auf, denn der Endpunkt funktioniert ja.
+
+Frei bleibt jeder Bedienweg samt WebSocket. Geschützt ist alles Ändernde, der
+Bus-Scan, `POST /api/datenpunkte/{id}/schalten` aus der Diagnose und Export wie
+Import.
+
+**Die Sitzungen liegen im Arbeitsspeicher** (`ha_api::zugang::Zugang`), nicht
+in der Datenbank. Ein Neustart sperrt damit von selbst zu, und in der
+Konfigurationsdatenbank steht weiterhin nur, was der Nutzer über seine
+Installation weiß — nicht, wer heute Mittag angemeldet war. Ob überhaupt eine
+PIN gesetzt ist, hält der Wächter als `AtomicBool` gespiegelt: er läuft vor
+jeder geschützten Anfrage, und ihn dafür in die Datenbank zu schicken hieße,
+eine Sperre zu nehmen, die gerade ein Schreibvorgang hält.
+
+Gespeichert wird die PIN als Argon2id-Hash mit Salt in der Tabelle `zugang` —
+eine Zeile oder keine, und diese Zeile ist der Schalter. In der Sicherungsdatei
+steht sie nicht: der Zugang gehört zum Gerät, die Sicherung zur Anlage.
+
 ## Mock-Modus
 
 Startschalter `--mock` aktiviert einen simulierten Bus. Zweck:

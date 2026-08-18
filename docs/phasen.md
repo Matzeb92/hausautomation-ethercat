@@ -10,7 +10,7 @@ und der Nutzer sie eine Woche im Alltag benutzt hat.
 |---|---|---|
 | **1** | Bus-Scan, Klemmen erkennen, Kanäle benennen und zuordnen, Diagnoseansicht, Licht ein/aus, Verknüpfungen Eingang→Ausgang, Mock-Modus, Konfiguration in SQLite | Eine echte Lampe lässt sich vom Panel schalten |
 | **2** | Rollladen: Verriegelung, Umschaltpause, Abschaltgrenze, Positionsschätzung, Referenzfahrt | Ein Rollladen fährt sicher auf eine Position |
-| **3** | Raumlayout frei konfigurierbar, Gruppen, Zentralschalter, Szenen | Das Panel ist im Alltag benutzbar |
+| **3** | Raumlayout frei konfigurierbar, Gruppen, Zentralschalter, Szenen, Zugriffsschutz | Das Panel ist im Alltag benutzbar |
 | **4** | Zeitpläne, Astro (Sonnenauf-/untergang), Wetter- und Windautomatik | Rollladen fahren selbständig und sicher |
 | **5** | Analoge Ein- und Ausgänge, Dimmen, Temperaturen, Schieberegler | Ein Wert lässt sich stufenlos stellen |
 | **6** | Weitere Quellen-Adapter (Photovoltaik per Modbus TCP), Historie, Diagramme | Erzeugung und Verbrauch sind im Panel sichtbar |
@@ -220,10 +220,19 @@ man nach Monaten befragt, nicht.
 Was fehlt: `tracing` mit Ebenen, im Zyklus ereignisbasiert statt im Takt.
 **Eigener Auftrag.**
 
-### Kein Zugriffsschutz auf der API
+### Zugriffsschutz: gebaut, aber abwählbar
 
-`docs/oberflaeche.md` sieht eine PIN vor der Konfiguration vor, `docs/phasen.md`
-schiebt sie ausdrücklich auf Phase 3. Bis dahin kann jeder im lokalen Netz die
-Konfiguration ändern, exportieren und einspielen. Das ist die bewusste
-Entscheidung aus dem Phasenplan — hier festgehalten, damit sie nicht vergessen
-wird, bevor die Anlage in den Dauerbetrieb geht.
+Der Phasenplan oben schob die PIN auf Phase 3; sie ist da. Geschützt sind alle
+ändernden Wege, der Bus-Scan, das Einzelschalten in der Diagnose sowie Export
+und Import — erzwungen im Backend, nicht in der Oberfläche. Bedienen bleibt
+frei.
+
+**Was offen bleibt, ist eine Entscheidung und kein Versäumnis:** die Vorgabe
+ist „keine PIN". Wer keine vergibt, hat weiterhin eine Anlage, die jeder im
+Heimnetz umbauen kann. Das steht hier, damit es vor dem Dauerbetrieb jemand
+liest — im Abschnitt „Zugriffsschutz" der Oberfläche sind es zwei Griffe.
+
+Kein Fernzugriff, keine Cloud, keine Konten: es gibt einen Zugang, nicht
+mehrere. Und keine Verschlüsselung — im Heimnetz läuft schlichtes HTTP, die PIN
+geht im Klartext über das eigene Kabel. Wer das ändern will, ändert nicht die
+PIN, sondern die Netzstrecke.

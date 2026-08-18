@@ -754,6 +754,29 @@ als zehn Minuten ist. Vor einem Update ist das immer der Fall.
 
 ---
 
+## Vergessene PIN zurücksetzen
+
+Steht eine PIN vor der Konfiguration und weiß sie niemand mehr, hilft ein Start
+mit `--pin-loeschen`:
+
+```bash
+hausautomation --pin-loeschen --datenbank /var/lib/hausautomation/hausautomation.sqlite
+```
+
+Das Programm löscht die Zeile in `zugang`, sagt was es getan hat und **beendet
+sich** — es wird dabei kein Bus geöffnet, kein Rahmen gelegt und keine Ansicht
+bedient. Läuft der Dienst gerade, wirkt es erst nach seinem Neustart: er hält
+den Stand „geschützt" im Arbeitsspeicher.
+
+Der Weg verlangt Zugriff auf das Gerät selbst. Aus dem Netz führt keiner
+dorthin, und das ist der Punkt: sonst wäre die PIN keine.
+
+Beim Start sagt der Dienst in seiner ersten Zeilengruppe, ob eine PIN gesetzt
+ist — `journalctl -u hausautomation | grep Zugriffsschutz` beantwortet die
+Frage ohne Panel.
+
+---
+
 ## Erkennen, dass etwas nicht stimmt
 
 Die Diagnoseansicht zeigt Zykluszeit, verspätete Takte, Buszustand und
