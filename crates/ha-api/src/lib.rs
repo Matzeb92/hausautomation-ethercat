@@ -25,6 +25,7 @@ mod position;
 mod rest;
 pub mod stimmigkeit;
 mod ws;
+pub mod zugang;
 
 /// Der Router mit allen Endpunkten.
 ///
@@ -57,6 +58,8 @@ use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
 use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
+
+use crate::zugang::Zugang;
 
 /// Abholtakt, mit dem die Bedien-Welt beim Verteiler nachsieht.
 ///
@@ -155,6 +158,8 @@ pub struct Bedienwelt {
     /// und bis dahin ueberlebte dessen Position keinen — genau die Funktion,
     /// die gerade eingeschaltet worden war.
     konfigurationszaehler: AtomicU64,
+    /// Der Zugriffsschutz vor der Konfiguration. Siehe [`crate::zugang`].
+    zugang: Zugang,
     live: broadcast::Sender<String>,
 }
 
@@ -181,6 +186,10 @@ impl Bedienwelt {
         funde: Vec<Kanalfund>,
         abgleich: Abgleich,
     ) -> Arc<Self> {
+        // Kann die Zeile nicht gelesen werden, gilt die Anlage als geschuetzt:
+        // ein Zugang, der bei einem Lesefehler aufgeht, ist keiner. Die
+        // Oberflaeche sagt dann beim Anmelden, was los ist.
+        let geschuetzt = konfiguration.pin_gesetzt().unwrap_or(true);
         let (live, _) = broadcast::channel(LIVE_PUFFER);
         let verarbeiteter_scan = scanauftrag.stand();
         Arc::new(Self {
@@ -198,6 +207,7 @@ impl Bedienwelt {
             letzter_scan: Mutex::new(funde),
             letzter_abgleich: Mutex::new(abgleich),
             konfigurationszaehler: AtomicU64::new(0),
+            zugang: Zugang::neu(geschuetzt),
             live,
         })
     }
@@ -245,6 +255,12 @@ impl Bedienwelt {
     /// geaendert hat. Fuer Aufgaben, die daraufhin nachlesen muessen.
     fn konfigurationszaehler(&self) -> u64 {
         self.konfigurationszaehler.load(Ordering::Relaxed)
+    }
+
+    /// Der Zugriffsschutz. Oeffentlich, weil ein Test ihn altern lassen
+    /// koennen muss und der Dienst beim Start meldet, ob er gilt.
+    pub fn zugang(&self) -> &Zugang {
+        &self.zugang
     }
 
     /// Derselbe Zaehler, von aussen lesbar.

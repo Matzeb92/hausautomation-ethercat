@@ -29,6 +29,8 @@ use std::error::Error;
 use std::fmt;
 use std::path::Path;
 
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use ha_kern::befehl::Fahrtrichtung;
@@ -2331,6 +2333,88 @@ impl Konfiguration {
         })
     }
 
+    // ----- Zugang ----------------------------------------------------------
+
+    /// Ob eine PIN vergeben ist — und damit, ob der Zugriffsschutz gilt.
+    ///
+    /// Die Zeile in `zugang` **ist** der Schalter; die Begruendung steht an der
+    /// Tabelle in `schema.rs`.
+    pub fn pin_gesetzt(&self) -> Result<bool, KonfigFehler> {
+        let anzahl: i64 =
+            self.verbindung
+                .query_row("SELECT count(*) FROM zugang", [], |zeile| zeile.get(0))?;
+        Ok(anzahl > 0)
+    }
+
+    /// Vergibt eine PIN oder ersetzt die vorhandene.
+    ///
+    /// **Vier bis acht Ziffern.** Bedient wird am Panel ueber eine
+    /// Zifferntastatur, und was sich dort eingeben laesst, sind Ziffern; die
+    /// Untergrenze haelt die dreistellige PIN ab, die Obergrenze niemanden auf,
+    /// der laenger will, aber sie begrenzt, was ohne Rueckmeldung ins Feld
+    /// laeuft.
+    ///
+    /// Laeuft **ohne** den Stimmigkeitstrichter, aus demselben Grund wie
+    /// [`Konfiguration::antriebsposition_sichern`]: hier aendert sich keine
+    /// Konfiguration der Anlage, sondern das Schloss davor. Kein Verstoss, den
+    /// die Stimmigkeit kennt, kann davon abhaengen.
+    pub fn pin_setzen(&mut self, pin: &str, zeitpunkt: i64) -> Result<(), KonfigFehler> {
+        pin_pruefen(pin)?;
+        let hash = pin_hashen(pin)?;
+        self.verbindung.execute(
+            "INSERT INTO zugang (id, pin_hash, geaendert) VALUES (1, ?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET pin_hash = ?1, geaendert = ?2",
+            params![hash, zeitpunkt],
+        )?;
+        Ok(())
+    }
+
+    /// Nimmt den Zugriffsschutz zurueck. Danach ist die Konfiguration wieder
+    /// frei — das ist eine bewusste Entscheidung des Nutzers und kein Fehler.
+    pub fn pin_entfernen(&mut self) -> Result<(), KonfigFehler> {
+        self.verbindung.execute("DELETE FROM zugang", [])?;
+        Ok(())
+    }
+
+    /// Ob die eingegebene PIN die gespeicherte ist.
+    ///
+    /// Ohne gesetzte PIN ist die Antwort `false` und nicht `true`: „stimmt die
+    /// PIN" und „gilt hier ueberhaupt ein Schutz" sind zwei Fragen, und wer
+    /// beide in einer Antwort zusammenfasst, laesst den Anrufer raten, welche
+    /// er gestellt hat. Die zweite beantwortet [`Konfiguration::pin_gesetzt`].
+    pub fn pin_stimmt(&self, pin: &str) -> Result<bool, KonfigFehler> {
+        let Some(gespeichert) = self
+            .verbindung
+            .query_row("SELECT pin_hash FROM zugang WHERE id = 1", [], |zeile| {
+                zeile.get::<_, String>(0)
+            })
+            .optional()?
+        else {
+            return Ok(false);
+        };
+
+        let hash = PasswordHash::new(&gespeichert)
+            .map_err(|fehler| KonfigFehler::PinAblage(fehler.to_string()))?;
+        // Vergleicht in konstanter Zeit; das besorgt `argon2`.
+        Ok(Argon2::default()
+            .verify_password(pin.as_bytes(), &hash)
+            .is_ok())
+    }
+
+    /// Der gespeicherte Hash, roh.
+    ///
+    /// Nur fuer Tests: dass zwei gleiche PINs zwei verschiedene Hashes ergeben
+    /// — jede also ihr eigenes Salt bekommt —, laesst sich von aussen sonst
+    /// nirgends nachweisen.
+    pub fn pin_hash_fuer_test(&self) -> Result<Option<String>, KonfigFehler> {
+        Ok(self
+            .verbindung
+            .query_row("SELECT pin_hash FROM zugang WHERE id = 1", [], |zeile| {
+                zeile.get::<_, String>(0)
+            })
+            .optional()?)
+    }
+
     // ----- Sicherung -------------------------------------------------------
 
     /// Die vollstaendige Konfiguration als Sicherung.
@@ -2812,6 +2896,43 @@ impl Konfiguration {
     }
 }
 
+/// Kuerzeste und laengste PIN. Begruendung bei [`Konfiguration::pin_setzen`].
+const PIN_MINDESTLAENGE: usize = 4;
+const PIN_HOECHSTLAENGE: usize = 8;
+
+/// Laenge des Salts in Byte, wie von Argon2 empfohlen.
+const SALZLAENGE: usize = 16;
+
+/// Prueft das Format der PIN, bevor sie gehasht wird.
+///
+/// Der Text der Meldung steht bei [`KonfigFehler::PinUnzulaessig`]; er
+/// erscheint unveraendert in der Oberflaeche.
+fn pin_pruefen(pin: &str) -> Result<(), KonfigFehler> {
+    let laenge = pin.chars().count();
+    if !(PIN_MINDESTLAENGE..=PIN_HOECHSTLAENGE).contains(&laenge)
+        || !pin.chars().all(|zeichen| zeichen.is_ascii_digit())
+    {
+        return Err(KonfigFehler::PinUnzulaessig);
+    }
+    Ok(())
+}
+
+/// Hasht die PIN mit Argon2id und einem frischen Salt.
+///
+/// Das Salt kommt aus der Zufallsquelle des Betriebssystems und nicht aus
+/// einem Generator mit eigenem Zustand: ein Dienst, der beim Systemstart als
+/// erstes hochkommt, hat wenig, woraus sich ein solcher Zustand saeen liesse.
+fn pin_hashen(pin: &str) -> Result<String, KonfigFehler> {
+    let mut roh = [0u8; SALZLAENGE];
+    getrandom::fill(&mut roh).map_err(|fehler| KonfigFehler::PinAblage(fehler.to_string()))?;
+    let salz = SaltString::encode_b64(&roh)
+        .map_err(|fehler| KonfigFehler::PinAblage(fehler.to_string()))?;
+    Ok(Argon2::default()
+        .hash_password(pin.as_bytes(), &salz)
+        .map_err(|fehler| KonfigFehler::PinAblage(fehler.to_string()))?
+        .to_string())
+}
+
 pub fn richtung_als_text(richtung: Leserichtung) -> &'static str {
     match richtung {
         Leserichtung::Eingang => "eingang",
@@ -2939,6 +3060,15 @@ pub enum KonfigFehler {
         datenpunkt: String,
         verknuepfungen: Vec<String>,
     },
+    /// Die eingegebene PIN hat nicht das verlangte Format.
+    PinUnzulaessig,
+    /// Die gespeicherte PIN laesst sich nicht lesen oder keine neue schreiben.
+    ///
+    /// Trifft eine von Hand geaenderte Zeile in `zugang` oder eine
+    /// Zufallsquelle, die nichts hergibt. Beides ist nichts, was der Nutzer
+    /// richtigstellen kann — deshalb nennt die Meldung den Ausweg und nicht
+    /// die Ursache.
+    PinAblage(String),
     /// Der Schreibvorgang haette einen Konfigurationsstand hergestellt, den es
     /// so nicht geben darf. Er wurde zurueckgenommen; siehe
     /// [`Konfiguration::schreiben`].
@@ -3064,6 +3194,15 @@ impl fmt::Display for KonfigFehler {
                 "an {datenpunkt} hängen noch Verknüpfungen ({}) — sie zuerst löschen. \
                  Zum Ändern des Namens genügt Umbenennen; das erhält die Verknüpfungen.",
                 verknuepfungen.join(", ")
+            ),
+            Self::PinUnzulaessig => write!(
+                f,
+                "die PIN besteht aus {PIN_MINDESTLAENGE} bis {PIN_HOECHSTLAENGE} Ziffern"
+            ),
+            Self::PinAblage(grund) => write!(
+                f,
+                "der Zugriffsschutz lässt sich nicht lesen ({grund}) — er kann am Gerät mit \
+                 „hausautomation --pin-loeschen“ zurückgesetzt werden"
             ),
             // Wie bei „Namen lösen": genannt wird, was im Weg steht, nicht was
             // verboten war. Geloescht wird nichts.

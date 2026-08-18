@@ -24,40 +24,49 @@ use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 use ha_kern::quelle::Scanergebnis;
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
 
-use crate::{jetzt, sperren, ws, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
+use crate::{jetzt, sperren, ws, zugang, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
 
+/// Alle Wege, geteilt in zwei Router: frei und geschuetzt.
+///
+/// # Warum zwei Router und kein Waechter je Handler
+///
+/// Weil dann an **einer** Stelle steht, was hinter der PIN liegt, und sich
+/// ablesen laesst. Ein Waechter, den jeder Handler selbst rufen muesste, waere
+/// beim naechsten neuen Endpunkt vergessen — und das faellt niemandem auf, denn
+/// der Endpunkt funktioniert ja.
+///
+/// # Was frei bleibt und warum
+///
+/// **Bedienen.** Schalten, fahren, Szene abrufen, Zentralschalter, dazu die
+/// Listen, aus denen die Bedienansicht ihre Kacheln baut, und der WebSocket mit
+/// dem Live-Zustand. Wer vor der Lampe steht, schaltet sie an; eine PIN davor
+/// waere kein Schutz, sondern eine Zumutung im Dunkeln.
+///
+/// **Geschuetzt** ist alles Aendernde, dazu der Bus-Scan, das Einzelschalten
+/// von Kanaelen in der Diagnose — was am Panel niemand versehentlich tun soll —
+/// und Export wie Import, denn die Sicherung ist die ganze Anlage in einer
+/// Datei.
 pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
+    frei(Arc::clone(&bedienwelt))
+        .merge(geschuetzt(Arc::clone(&bedienwelt)))
+        // Die Oberflaeche haengt als Auffanghandler dahinter: sie kann keinen
+        // `/api`-Weg verdecken, weil sie erst drankommt, wenn keiner gepasst
+        // hat.
+        .fallback(crate::oberflaeche::ausliefern)
+}
+
+/// Ohne Anmeldung erreichbar.
+fn frei(bedienwelt: Arc<Bedienwelt>) -> Router {
     Router::new()
         .route("/api/bus", get(bus))
-        .route("/api/bus/scan", post(scannen))
         .route("/api/bus/abgleich", get(abgleich))
         .route("/api/klemmen", get(klemmen))
-        .route(
-            "/api/kanaele/{adresse}/zuordnung",
-            put(zuordnung_setzen).delete(zuordnung_loesen),
-        )
-        .route("/api/raeume", get(raeume).post(raum_anlegen))
-        .route("/api/raeume/reihenfolge", put(raeume_sortieren))
-        .route(
-            "/api/raeume/{id}",
-            patch(raum_umbenennen).delete(raum_loeschen),
-        )
-        .route("/api/geraete", get(geraete).post(geraet_anlegen))
-        .route("/api/geraete/reihenfolge", put(geraete_sortieren))
-        .route(
-            "/api/geraete/{id}",
-            patch(geraet_aendern).delete(geraet_loeschen),
-        )
+        .route("/api/raeume", get(raeume))
+        .route("/api/geraete", get(geraete))
         .route("/api/geraete/{id}/schalten", post(geraet_schalten))
         .route("/api/geraete/{id}/fahren", post(geraet_fahren))
         .route("/api/geraete/{id}/fahrziel", post(geraet_fahrziel))
-        .route("/api/gruppen", get(gruppen).post(gruppe_anlegen))
-        .route("/api/gruppen/reihenfolge", put(gruppen_sortieren))
-        .route(
-            "/api/gruppen/{id}",
-            patch(gruppe_umbenennen).delete(gruppe_loeschen),
-        )
-        .route("/api/gruppen/{id}/mitglieder", put(gruppe_mitglieder_setzen))
+        .route("/api/gruppen", get(gruppen))
         .route("/api/gruppen/{id}/schalten", post(gruppe_schalten))
         .route("/api/gruppen/{id}/fahren", post(gruppe_fahren))
         // Kein `GET /api/zentral`: was ein Licht ist und was ein Antrieb, sagt
@@ -65,22 +74,67 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
         // derselben Eigenschaft, aus der auch der Filter unten liest. Ein
         // zweiter Weg dafuer waere eine zweite Stelle, an der entschieden wird,
         // was dazugehoert, und zwei solche Stellen laufen auseinander.
-        .route("/api/szenen", get(szenen).post(szene_anlegen))
+        .route("/api/szenen", get(szenen))
+        .route("/api/szenen/{id}/abrufen", post(szene_abrufen))
+        .route("/api/zentral/lichter/schalten", post(zentral_lichter))
+        .route("/api/zentral/rollladen/fahren", post(zentral_rollladen))
+        .route("/api/datenpunkte", get(datenpunkte))
+        .route("/api/verknuepfungen", get(verknuepfungen))
+        .route("/api/konfiguration/stimmigkeit", get(stimmigkeit))
+        .route("/api/gesundheit", get(gesundheit))
+        .route("/ws", get(ws::verbinden))
+        .merge(zugang::wege_frei())
+        .with_state(bedienwelt)
+}
+
+/// Nur mit gueltiger Sitzung erreichbar — solange eine PIN gesetzt ist.
+///
+/// Der Waechter haengt als `route_layer` und nicht als `layer`: er soll nur
+/// laufen, wenn hier auch ein Weg gepasst hat. Sonst beantwortete er eine
+/// Anfrage an die Bedienansicht mit „Anmeldung nötig", statt sie zum freien
+/// Router weiterzureichen.
+fn geschuetzt(bedienwelt: Arc<Bedienwelt>) -> Router {
+    Router::new()
+        .route("/api/bus/scan", post(scannen))
+        .route(
+            "/api/kanaele/{adresse}/zuordnung",
+            put(zuordnung_setzen).delete(zuordnung_loesen),
+        )
+        .route("/api/raeume", post(raum_anlegen))
+        .route("/api/raeume/reihenfolge", put(raeume_sortieren))
+        .route(
+            "/api/raeume/{id}",
+            patch(raum_umbenennen).delete(raum_loeschen),
+        )
+        .route("/api/geraete", post(geraet_anlegen))
+        .route("/api/geraete/reihenfolge", put(geraete_sortieren))
+        .route(
+            "/api/geraete/{id}",
+            patch(geraet_aendern).delete(geraet_loeschen),
+        )
+        .route("/api/gruppen", post(gruppe_anlegen))
+        .route("/api/gruppen/reihenfolge", put(gruppen_sortieren))
+        .route(
+            "/api/gruppen/{id}",
+            patch(gruppe_umbenennen).delete(gruppe_loeschen),
+        )
+        .route(
+            "/api/gruppen/{id}/mitglieder",
+            put(gruppe_mitglieder_setzen),
+        )
+        .route("/api/szenen", post(szene_anlegen))
         .route("/api/szenen/reihenfolge", put(szenen_sortieren))
         .route(
             "/api/szenen/{id}",
             patch(szene_umbenennen).delete(szene_loeschen),
         )
         .route("/api/szenen/{id}/schritte", put(szene_schritte_setzen))
-        .route("/api/szenen/{id}/abrufen", post(szene_abrufen))
-        .route("/api/zentral/lichter/schalten", post(zentral_lichter))
-        .route("/api/zentral/rollladen/fahren", post(zentral_rollladen))
-        .route("/api/datenpunkte", get(datenpunkte))
+        // Das Einzelschalten aus der Diagnose. Es geht denselben Befehlsweg wie
+        // jede Bedienung — geschuetzt ist es trotzdem, weil es einen Ausgang
+        // ohne Geraet dahinter bewegt: am Panel ist das kein Bedienen, sondern
+        // Einmessen.
         .route("/api/datenpunkte/{id}/schalten", post(datenpunkt_schalten))
-        .route(
-            "/api/verknuepfungen",
-            get(verknuepfungen).post(verknuepfung_anlegen),
-        )
+        .route("/api/verknuepfungen", post(verknuepfung_anlegen))
         .route(
             "/api/verknuepfungen/{id}",
             patch(verknuepfung_aendern).delete(verknuepfung_loeschen),
@@ -97,14 +151,12 @@ pub fn wege(bedienwelt: Arc<Bedienwelt>) -> Router {
             "/api/konfiguration",
             get(konfiguration_holen).put(konfiguration_einspielen),
         )
-        .route("/api/konfiguration/stimmigkeit", get(stimmigkeit))
-        .route("/api/gesundheit", get(gesundheit))
-        .route("/ws", get(ws::verbinden))
+        .merge(zugang::wege_geschuetzt())
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&bedienwelt),
+            zugang::waechter,
+        ))
         .with_state(bedienwelt)
-        // Die Oberflaeche haengt als Auffanghandler dahinter: sie kann keinen
-        // `/api`-Weg verdecken, weil sie erst drankommt, wenn keiner gepasst
-        // hat.
-        .fallback(crate::oberflaeche::ausliefern)
 }
 
 /// Lebenszeichen fuer den Dienst-Watchdog und die Inbetriebnahme.
@@ -2058,6 +2110,17 @@ pub enum Fehler {
     Entgegenstehend(String),
     /// Der Datenpunkt gibt es, aber sein Kanal ist nicht am Bus.
     NichtVerfuegbar(String),
+    /// Vor diesem Weg steht eine PIN, und der Anfrage fehlt die Anmeldung.
+    ///
+    /// Auch die Antwort auf eine falsche PIN: **401 in beiden Faellen**, mit
+    /// demselben Wortlaut. Wer probiert, soll nicht daran ablesen koennen, ob
+    /// er eine gueltige Sitzung erwischt hat.
+    Anmeldung,
+    /// Zu viele Fehlversuche; die Zahl ist die Wartezeit in Sekunden.
+    Gebremst(u64),
+    /// Etwas, das der Nutzer nicht richtigstellen kann. Die Zufallsquelle des
+    /// Betriebssystems etwa, die nichts hergibt.
+    Unerwartet(String),
     Zeitgrenze(String),
     Zyklus(String),
 }
@@ -2085,6 +2148,15 @@ impl Fehler {
             Self::Ungueltig(text) => (StatusCode::BAD_REQUEST, text.clone()),
             Self::Entgegenstehend(text) => (StatusCode::CONFLICT, text.clone()),
             Self::NichtVerfuegbar(text) => (StatusCode::CONFLICT, text.clone()),
+            Self::Anmeldung => (
+                StatusCode::UNAUTHORIZED,
+                String::from("Anmeldung nötig — die Konfiguration ist mit einer PIN geschützt"),
+            ),
+            Self::Gebremst(sekunden) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("zu viele Fehlversuche — noch {sekunden} Sekunden warten"),
+            ),
+            Self::Unerwartet(text) => (StatusCode::INTERNAL_SERVER_ERROR, text.clone()),
             Self::Zeitgrenze(text) => (StatusCode::GATEWAY_TIMEOUT, text.clone()),
             Self::Zyklus(text) => (StatusCode::SERVICE_UNAVAILABLE, text.clone()),
         }
@@ -2185,12 +2257,19 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::DatenpunktUnbenannt(_)
         | KonfigFehler::RichtungFalsch { .. }
         | KonfigFehler::FahrtrichtungUnbekannt(_)
-        | KonfigFehler::VerknuepfungAufSichSelbst(_) => StatusCode::BAD_REQUEST,
+        | KonfigFehler::VerknuepfungAufSichSelbst(_)
+        // Am Antrag: die Ziffernfolge taugt nicht als PIN.
+        | KonfigFehler::PinUnzulaessig => StatusCode::BAD_REQUEST,
         // Kein Fehler im Antrag selbst, sondern im Stand, den er hergestellt
         // haette — dieselbe Sorte wie `DatenpunktInVerknuepfung` und deshalb
         // derselbe Kode.
         KonfigFehler::StandUnstimmig(_) => StatusCode::CONFLICT,
-        KonfigFehler::Datenbank(_) | KonfigFehler::SchemaZuNeu { .. } => {
+        // Nicht der Nutzer hat etwas falsch gemacht: die Zeile in `zugang` ist
+        // unlesbar oder die Zufallsquelle gibt nichts her. Der Ausweg steht in
+        // der Meldung.
+        KonfigFehler::PinAblage(_)
+        | KonfigFehler::Datenbank(_)
+        | KonfigFehler::SchemaZuNeu { .. } => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
     }

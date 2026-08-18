@@ -46,6 +46,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_8,
     MIGRATION_9,
     MIGRATION_10,
+    MIGRATION_11,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -502,6 +503,41 @@ CREATE TABLE szene_schritt (
 );
 
 CREATE INDEX szene_schritt_nach_geraet ON szene_schritt (geraet_id);
+"#;
+
+/// Die PIN vor der Konfiguration.
+const MIGRATION_11: &str = r#"
+-- Der Zugriffsschutz: gesetzt oder nicht gesetzt.
+--
+-- # Warum hoechstens eine Zeile
+--
+-- Es gibt einen Zugang und keine Konten: geschuetzt wird ein Panel im eigenen
+-- Haus gegen Verstellen, kein Mehrbenutzersystem. `CHECK (id = 1)` haelt das
+-- fest, statt es zu verabreden.
+--
+-- # Warum die Zeile selbst der Schalter ist
+--
+-- Keine Spalte „Schutz an": sie koennte mit dem Hash auseinanderlaufen, und
+-- dann waere nicht mehr zu sagen, welche der beiden Angaben gilt. Eine Zeile
+-- heisst geschuetzt, keine Zeile heisst offen.
+--
+-- # Warum ein Hash und nicht die PIN
+--
+-- Die Datei laesst sich kopieren — als Sicherung, mit der Datensicherung des
+-- Zielsystems, beim Umzug auf neue Hardware. Vier Ziffern im Klartext waeren
+-- damit an jeder dieser Stellen auch die PIN, die ihr Besitzer vielleicht
+-- anderswo verwendet. Gehasht wird mit Argon2id samt Salt; die Zeichenkette
+-- steht im PHC-Format und traegt Salt und Parameter mit sich.
+--
+-- Der Zugang geht **nicht** in die Sicherung: er gehoert zum Geraet und nicht
+-- zur Anlage. Wer eine Sicherung einspielt, tauscht seine Raeume aus, nicht
+-- sein Schloss.
+CREATE TABLE zugang (
+    id        INTEGER PRIMARY KEY CHECK (id = 1),
+    pin_hash  TEXT    NOT NULL,
+    -- Unix-Sekunden, wie `bus.zuletzt_gescannt`.
+    geaendert INTEGER
+);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

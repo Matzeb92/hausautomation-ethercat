@@ -23,6 +23,11 @@ axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 
 serde = { version = "1", features = ["derive"] }
+
+# Zufall fuer die Sitzungskennung des Zugriffsschutzes. Dieselbe Quelle wie
+# fuer das Salt der PIN in `ha-konfiguration`: das Betriebssystem, ohne
+# Generator mit eigenem Zustand dazwischen.
+getrandom = "0.3"
 serde_json = "1"
 
 [dev-dependencies]

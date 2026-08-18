@@ -845,7 +845,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 10);
+    assert_eq!(SCHEMA_VERSION, 11);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -1483,7 +1483,9 @@ fn gruppen_ueberstehen_export_und_import() {
         );
     }
 
-    let alle = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    let alle = konfiguration
+        .gruppe_anlegen("Alle Lichter")
+        .expect("Gruppe");
     let eines = konfiguration.gruppe_anlegen("Nur Küche").expect("Gruppe");
     konfiguration
         .gruppe_mitglieder_setzen(alle, &ids)
@@ -1538,7 +1540,9 @@ fn eine_gruppe_besitzt_ihre_geraete_nicht() {
             &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
         )
         .expect("Geraet anlegen");
-    let gruppe = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    let gruppe = konfiguration
+        .gruppe_anlegen("Alle Lichter")
+        .expect("Gruppe");
     konfiguration
         .gruppe_mitglieder_setzen(gruppe, &[geraet])
         .expect("Mitglieder");
@@ -1546,7 +1550,9 @@ fn eine_gruppe_besitzt_ihre_geraete_nicht() {
     assert!(konfiguration.gruppe_loeschen(gruppe).expect("loeschen"));
     assert_eq!(konfiguration.geraete().expect("Geraete").len(), 1);
 
-    let wieder = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    let wieder = konfiguration
+        .gruppe_anlegen("Alle Lichter")
+        .expect("Gruppe");
     konfiguration
         .gruppe_mitglieder_setzen(wieder, &[geraet])
         .expect("Mitglieder");
@@ -1569,7 +1575,9 @@ fn eine_gruppe_nimmt_kein_unbekanntes_und_kein_doppeltes_mitglied() {
             &BTreeMap::from([(String::from("schalten"), String::from("licht.flur"))]),
         )
         .expect("Geraet anlegen");
-    let gruppe = konfiguration.gruppe_anlegen("Alle Lichter").expect("Gruppe");
+    let gruppe = konfiguration
+        .gruppe_anlegen("Alle Lichter")
+        .expect("Gruppe");
 
     assert!(matches!(
         konfiguration.gruppe_mitglieder_setzen(gruppe, &[9999]),
@@ -1720,4 +1728,118 @@ fn eine_szene_besitzt_ihre_geraete_nicht() {
     assert!(konfiguration.szenen().expect("Szenen")[0]
         .schritte
         .is_empty());
+}
+
+// ----- Zugang ---------------------------------------------------------------
+
+/// Ohne vergebene PIN ist die Konfiguration offen — und `pin_stimmt` sagt
+/// trotzdem nein. „Stimmt die PIN" und „gilt hier ein Schutz" sind zwei
+/// Fragen; wer sie zusammenfasst, lässt den Aufrufer raten, welche er gestellt
+/// hat.
+#[test]
+fn ohne_vergebene_pin_ist_der_zugang_offen() {
+    let konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+
+    assert!(!konfiguration.pin_gesetzt().expect("lesen"));
+    assert!(!konfiguration.pin_stimmt("1234").expect("pruefen"));
+}
+
+/// Die gesetzte PIN wird erkannt, jede andere abgewiesen — und in der Datenbank
+/// steht sie nicht im Klartext.
+#[test]
+fn eine_gesetzte_pin_wird_erkannt_und_eine_falsche_abgewiesen() {
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    konfiguration.pin_setzen("2468", JETZT).expect("PIN setzen");
+
+    assert!(konfiguration.pin_gesetzt().expect("lesen"));
+    assert!(konfiguration.pin_stimmt("2468").expect("pruefen"));
+    assert!(!konfiguration.pin_stimmt("2469").expect("pruefen"));
+    assert!(!konfiguration.pin_stimmt("").expect("pruefen"));
+}
+
+/// Vier bis acht Ziffern, sonst nichts: die Zifferntastatur am Panel gibt nichts
+/// anderes her, und eine dreistellige PIN ist keine.
+#[test]
+fn die_pin_nimmt_nur_vier_bis_acht_ziffern() {
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+
+    for eingabe in ["", "123", "123456789", "12a4", "12 4", "１２３４"] {
+        let fehler = konfiguration
+            .pin_setzen(eingabe, JETZT)
+            .expect_err("angenommen");
+        assert!(
+            matches!(fehler, KonfigFehler::PinUnzulaessig),
+            "unerwartet für {eingabe:?}: {fehler}"
+        );
+    }
+    assert!(
+        !konfiguration.pin_gesetzt().expect("lesen"),
+        "eine abgewiesene Eingabe hat trotzdem geschützt"
+    );
+
+    konfiguration.pin_setzen("1234", JETZT).expect("vier");
+    konfiguration
+        .pin_setzen("12345678", JETZT)
+        .expect("acht Ziffern");
+    assert!(konfiguration.pin_stimmt("12345678").expect("pruefen"));
+}
+
+/// Eine neue PIN ersetzt die alte, und das Entfernen macht wieder auf. Beides
+/// ist die bewusste Entscheidung des Nutzers und kein Fehlerfall.
+#[test]
+fn eine_neue_pin_ersetzt_die_alte_und_entfernen_macht_wieder_auf() {
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+
+    konfiguration.pin_setzen("1234", JETZT).expect("erste PIN");
+    konfiguration.pin_setzen("5678", JETZT).expect("zweite PIN");
+    assert!(!konfiguration.pin_stimmt("1234").expect("pruefen"));
+    assert!(konfiguration.pin_stimmt("5678").expect("pruefen"));
+
+    konfiguration.pin_entfernen().expect("entfernen");
+    assert!(!konfiguration.pin_gesetzt().expect("lesen"));
+    assert!(!konfiguration.pin_stimmt("5678").expect("pruefen"));
+}
+
+/// Zweimal dieselbe PIN ergibt zwei verschiedene Hashes: jeder bekommt sein
+/// eigenes Salt. Ohne das verriete schon der Vergleich zweier Anlagen, dass
+/// beide dieselbe PIN tragen.
+#[test]
+fn zwei_gleiche_pins_ergeben_zwei_verschiedene_hashes() {
+    let mut eine =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    let mut andere =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    eine.pin_setzen("1234", JETZT).expect("PIN");
+    andere.pin_setzen("1234", JETZT).expect("PIN");
+
+    assert_ne!(
+        eine.pin_hash_fuer_test().expect("lesen"),
+        andere.pin_hash_fuer_test().expect("lesen")
+    );
+    assert!(eine.pin_stimmt("1234").expect("pruefen"));
+    assert!(andere.pin_stimmt("1234").expect("pruefen"));
+}
+
+/// Der Zugang gehört zum Gerät und nicht zur Anlage: er steht in keiner
+/// Sicherung, und wer eine einspielt, tauscht seine Räume aus — nicht sein
+/// Schloss.
+#[test]
+fn der_zugang_steht_in_keiner_sicherung_und_ueberlebt_einen_import() {
+    let (mut quell, _) = benannte_anlage();
+    quell.pin_setzen("1234", JETZT).expect("PIN");
+    let sicherung = quell.exportieren().expect("exportieren");
+    // Die `Sicherung` hat gar kein Feld dafuer — das ist die eigentliche Zusage.
+
+    let (mut ziel, _) = benannte_anlage();
+    ziel.pin_setzen("8765", JETZT).expect("PIN");
+    ziel.importieren(&sicherung).expect("importieren");
+
+    assert!(
+        ziel.pin_stimmt("8765").expect("pruefen"),
+        "der Import hat das Schloss ausgetauscht"
+    );
 }

@@ -17,3 +17,15 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 
 # Nur fuer Export und Import der Konfiguration als Sicherungsdatei.
 serde = { version = "1", features = ["derive"] }
+
+# Argon2id fuer die PIN vor der Konfiguration. Eine vierstellige PIN ist in
+# Sekunden durchprobiert; ein Salt und ein absichtlich langsamer Hash sind der
+# einzige Unterschied zwischen „Datenbankdatei kopiert" und „PIN bekannt" —
+# und die Datei wandert mit jeder Datensicherung. Reines Rust (RustCrypto),
+# damit der Build unter NixOS reproduzierbar bleibt.
+argon2 = "0.5"
+
+# Zufall fuer das Salt der PIN. Duenner Aufsatz auf die Zufallsquelle des
+# Betriebssystems — kein Generator mit eigenem Zustand, der beim Start eines
+# Dienstes falsch gesaet sein koennte.
+getrandom = "0.3"
