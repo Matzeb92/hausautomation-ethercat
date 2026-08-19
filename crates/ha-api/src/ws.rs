@@ -209,7 +209,16 @@ fn antriebe_als_json(stand: &Zustandsschnappschuss) -> Value {
                     // davor einsortiert; eine offene Bedienseite laese danach
                     // stumm den Stand eines anderen Antriebs.
                     "antrieb": name.text(),
-                    "position_prozent": crate::rest::prozent(antrieb.position),
+                    "position_prozent": crate::rest::prozent(antrieb.position()),
+                    // **Warum es keine gibt**, und zwar live: eine
+                    // Busstoerung macht aus einer bekannten Position eine
+                    // unbekannte, waehrend die Bedienseite offen steht. Wer
+                    // den Grund nur beim Laden mitbekaeme, saehe danach einen
+                    // Strich ohne Erklaerung.
+                    "position_grund": antrieb
+                        .lage
+                        .grund()
+                        .map(ha_kern::fahrstrecke::Positionsgrund::als_text),
                     "fahrziel_prozent": crate::rest::prozent(antrieb.ziel),
                     // Rohe bestromte Zeit, aus der die Kalibrierung eine
                     // Fahrdauer macht. Steigt nur — die Oberflaeche nimmt die

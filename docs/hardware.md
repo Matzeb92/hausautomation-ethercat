@@ -85,6 +85,14 @@ keine Prozessdaten ankommen. Konsequenzen:
 - Logik-Schritte über Zähler steuern, **nicht** über `sleep`
 - Ein Absturz der Steuerung bedeutet: alle Relais fallen ab
 
+Der letzte Punkt ist zugleich eine **Zusage**, auf der die Positionsspeicherung
+steht: ein Antrieb läuft nach einem Ausfall der Steuerung höchstens diese
+100 ms weiter, gleich wie lange der Ausfall dauert. Bei zwanzig Sekunden
+Fahrdauer sind das unter einem Prozent Fahrweg. Deshalb gilt die gespeicherte
+Position eines Antriebs ohne Handkurbel auch dann, wenn er beim Speichern fuhr
+— sie bekommt nur einen Zuschlag. Siehe `docs/architektur.md`, „Die Position
+über einen Neustart hinweg".
+
 ## Prozessabbild
 
 Digitale Klemmen belegen Bytes, 1 Bit = 1 Kanal:

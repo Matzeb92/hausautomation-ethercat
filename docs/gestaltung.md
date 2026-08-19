@@ -288,19 +288,34 @@ die Soll-Marke. Grund: Ein Rollladen fährt etwa zwanzig Sekunden — ohne die
 zweite Marke spränge der Griff unter dem Finger zurück.
 
 **Position unbekannt:** Strich statt Prozentzahl, Bedienelement schraffiert.
-Gilt nach jeder Busstörung und nach einem Neustart, bis der Rollladen einmal
-in einer Endlage war — und dauerhaft, solange für ihn keine Fahrdauer gemessen
-ist.
+Gilt nach einer Busstörung für die Antriebe, die dabei fuhren, und nach einem
+Neustart, bis der Rollladen einmal in einer Endlage war — und dauerhaft,
+solange für ihn keine Fahrdauer gemessen ist.
+
+**Und immer mit dem Grund daneben, nie als Sammelmeldung.** „Die Position ist
+unbekannt" stand für fünf verschiedene Lagen, die Verschiedenes verlangen:
+messen, referenzieren, oder gar nichts. Wer den Strich sieht, liest deshalb
+daneben, woran es liegt — „noch nie referenziert", „Fahrdauer fehlt", „seit dem
+Neustart um 03:12", „Fahrt wurde unterbrochen", „Fahrdauer wurde geändert". Die
+Uhrzeit gehört dazu: sie macht aus einer Meldung, die nach Fehler aussieht,
+eine, die nach Stromausfall aussieht.
+
+In der **Detailansicht** steht darunter der letzte gespeicherte Wert mit
+Zeitstempel — „Zuletzt gespeichert: 62 % um 07:14". Er wird gezeigt, nicht
+verwendet: er beantwortet die Frage, die als nächste kommt, und die Anlage
+rechnet mit ihm nicht.
 
 Der Neustart hat eine Ausnahme: ein Antrieb, der in der Konfiguration als
 **nicht von Hand verstellbar** eingetragen ist, kommt mit seiner letzten
-Position hoch und ist sofort bedienbar. Fuhr er, als der Prozess endete, gilt
-sie trotzdem nicht — dann weiß niemand, wie weit er gekommen ist. Der Haken
-sitzt in der Gerätezeile der Konfiguration und ist **vorgewählt**: die
-Steuerung nimmt an, dass jemand kurbeln kann, bis der Nutzer das Gegenteil
-sagt. Die API schickt dafür `null`, und `null` ist **nicht** null Prozent:
-ein Rollladen, dessen Lage niemand kennt, darf nie als „ganz offen"
-erscheinen. Dieselbe Regel wie bei einem Datenpunkt ohne Wert.
+Position hoch und ist sofort bedienbar — auch dann, wenn er fuhr, als der
+Prozess endete. Ohne Strom bewegt er sich nicht, und die Klemme schaltet nach
+100 ms ab; er steht dann höchstens einen kleinen Zuschlag weiter, und den
+bekommt die Position aufgeschlagen. Der Haken sitzt in der Gerätezeile der
+Konfiguration und ist **vorgewählt**: die Steuerung nimmt an, dass jemand
+kurbeln kann, bis der Nutzer das Gegenteil sagt. Die API schickt für eine
+unbekannte Position `null`, und `null` ist **nicht** null Prozent: ein
+Rollladen, dessen Lage niemand kennt, darf nie als „ganz offen" erscheinen.
+Dieselbe Regel wie bei einem Datenpunkt ohne Wert.
 
 ### Schiebergriffe
 

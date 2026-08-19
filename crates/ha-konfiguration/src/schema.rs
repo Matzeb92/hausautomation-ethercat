@@ -47,6 +47,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_9,
     MIGRATION_10,
     MIGRATION_11,
+    MIGRATION_12,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -538,6 +539,42 @@ CREATE TABLE zugang (
     -- Unix-Sekunden, wie `bus.zuletzt_gescannt`.
     geaendert INTEGER
 );
+"#;
+
+/// Was zur gespeicherten Position noch fehlte: die Richtung und wann.
+const MIGRATION_12: &str = r#"
+-- # Warum die Richtung dazugehoert
+--
+-- Weil ein Satz mit `fuhr = 1` seit dieser Aenderung nicht mehr verworfen,
+-- sondern **mit Zuschlag** uebernommen wird — und ein Zuschlag braucht eine
+-- Richtung. Wer abwaerts fuhr, steht hoechstens tiefer als aufgeschrieben; wer
+-- aufwaerts fuhr, hoechstens hoeher. Ohne die Richtung liesse sich nur
+-- symmetrisch zuschlagen, und das waere in einer der beiden Richtungen die
+-- unsichere Annahme.
+--
+-- Die Werte sind `auf` und `ab`, wie `geraet_rolle.rolle`. NULL heisst: der
+-- Antrieb stand, als der Satz geschrieben wurde. Damit sagt die Spalte
+-- dasselbe wie `fuhr` und noch etwas mehr; `fuhr` bleibt trotzdem stehen, denn
+-- eine gelaufene Migration wird nie geaendert, und eine bestehende Anlage hat
+-- Saetze mit `fuhr` und ohne Richtung.
+--
+-- # Warum der Zeitstempel dazugehoert
+--
+-- Fuer die Anzeige, nicht fuer die Rechnung. Der Zuschlag ergibt sich aus dem
+-- Schreibabstand und der Watchdog-Zeit, nicht aus dem Alter des Satzes: wie
+-- lange der Rechner aus war, sagt nichts darueber, wie weit der Behang
+-- gekommen ist — die Klemme hat ihn nach 100 ms abgeschaltet.
+--
+-- Wer aber in der Detailansicht liest, warum eine Position nicht gilt, will
+-- den letzten gespeicherten Wert **datiert** sehen. „62 % von gestern abend"
+-- ist eine Auskunft, „62 %" allein ist eine Zahl ohne Halt.
+--
+-- Unix-Sekunden, wie `bus.zuletzt_gescannt`. NULL bei Saetzen aus der Zeit vor
+-- dieser Spalte — die Oberflaeche sagt dann „Zeitpunkt unbekannt" und raet
+-- nicht.
+ALTER TABLE antriebsposition ADD COLUMN richtung TEXT
+    CHECK (richtung IS NULL OR richtung IN ('auf', 'ab'));
+ALTER TABLE antriebsposition ADD COLUMN gespeichert_am INTEGER;
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

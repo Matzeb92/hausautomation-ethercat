@@ -694,23 +694,53 @@ ihn von Hand verstellen wollte, müsste ihn abklemmen. Deshalb die begründete
 Ausnahme, und zwar nur dort, wo der Nutzer sie einträgt: `von_hand_verstellbar`
 je Gerät, Vorgabe `1`.
 
-Die Handkurbel ist aber nicht der einzige Grund für Ungültigkeit. Stirbt der
-Prozess während einer Fahrt, weiß niemand, wie weit der Behang noch gekommen
-ist. Gespeichert wird deshalb die Position **samt der Fahrtmarke**, und
-`ha_api::startpositionen_lesen` gibt einen Satz nur weiter, wenn vier Dinge
-halten: nicht von Hand verstellbar, zuletzt stillstehend, Position vorhanden,
-Fahrdauer gemessen. Was durchkommt, reist einmal beim Anlauf über die
-`Ausstattung` in `Fahrstrecken::beim_start`. `Fahrstrecken::neu` bleibt
-positionslos, und damit auch jeder andere Weg — Umkonfiguration wie Busstörung.
+**Der Watchdog ist der zweite Teil der Begründung.** Ein Antrieb ohne Strom
+bewegt sich nicht, und Strom bekommt er nur über diese Anlage. Fällt der
+Rechner aus, schalten die Klemmen ihre Ausgänge nach etwa 100 ms selbständig ab
+(`docs/hardware.md`) — bei zwanzig Sekunden Fahrdauer ein halbes Prozent
+Fahrweg. Danach steht der Behang, gleich ob der Ausfall zehn Sekunden oder zehn
+Tage dauerte. **Die Dauer des Ausfalls sagt also nichts über die Gültigkeit der
+Position.**
 
-**Geschrieben wird an den Flanken einer Fahrt, nicht im Takt** (`ha_api::position`).
-Das ist keine Sparmaßnahme, sondern folgt aus der Fahrtmarke: ein Satz mitten
-in der Fahrt trüge sie und würde beim nächsten Start ohnehin verworfen. Es
-bleiben zwei Augenblicke — die Marke sofort beim Anfahren, Position und
-„steht" nach zwei Sekunden Ruhe. Die Beruhigung fängt getastete Bedienung ab,
-damit eine Tippserie zwei Schreibvorgänge kostet und nicht zwanzig; sie kostet
-im Gegenzug ein kurzes Fenster nach jedem Halt, in dem noch „fuhr" gespeichert
-ist. Das ist die sichere Seite.
+Daraus folgt, was `ha_api::startlagen_lesen` prüft: nicht von Hand verstellbar,
+Fahrdauer gemessen, Satz mit Position vorhanden. Mehr nicht. Die frühere vierte
+Bedingung — „stand beim Speichern still" — ist gefallen. Sie hat drei Jahre
+lang Positionen weggeworfen, die noch stimmten, und dreimal stand deshalb im
+Betrieb „Position unbekannt" an einem Behang, der nachweislich dort hing, wo
+die Anlage ihn zuletzt gesehen hatte.
+
+An ihre Stelle tritt ein **Zuschlag zur unsicheren Seite**. Ein Satz aus einer
+laufenden Fahrt bekommt in Fahrtrichtung aufgeschlagen, was der Antrieb seit
+dem Schreiben höchstens noch zurückgelegt haben kann: einen Schreibschritt
+(`SCHREIBSCHRITT`, ein Prozent) plus den Watchdog-Nachlauf, an der Endlage
+geklemmt. Aufwärts heißt das weiter oben, abwärts weiter unten — die Annahme,
+die nichts verspricht, was nicht gehalten werden kann. Dafür trägt
+`antriebsposition` seit Schemaversion 12 die Spalte `richtung`; ein Satz von
+davor hat die Fahrtmarke ohne Richtung, und der bleibt unbekannt, weil ein
+symmetrischer Zuschlag in einer der beiden Richtungen die unsichere Annahme
+wäre.
+
+Was durchkommt, reist einmal beim Anlauf über die `Ausstattung` in
+`Fahrstrecken::beim_start`. `Fahrstrecken::neu` bleibt positionslos, und damit
+auch jede Umkonfiguration.
+
+**Geschrieben wird an den Flanken einer Fahrt und einmal je Prozent Fahrweg**
+(`ha_api::position`). Das Schreiben während der Fahrt war früher wirkungslos —
+jeder solche Satz trug die Fahrtmarke und wurde beim Start ohnehin verworfen —
+und ist mit dem Zuschlag genau umgekehrt entscheidend: **der Zuschlag kann nur
+so klein sein, wie der letzte Satz frisch ist.** Es gibt jetzt drei Anlässe:
+
+- **Stillstand → Fahrt:** sofort, mit der Richtung.
+- **Während der Fahrt:** jedes Prozent. Eine volle Fahrt kostet damit hundert
+  Schreibvorgänge statt zwei, zehn Rollladen mit zwei vollen Fahrten am Tag
+  rund zweitausend — kleine `UPDATE`s auf eine Tabelle mit einer Zeile je
+  Gerät, ohne Stimmigkeitsprüfung.
+- **Fahrt → Stillstand,** nach zwei Sekunden Ruhe: die genaue Position und
+  „steht". Hier zählt jedes Promille, nicht erst ein Prozent — dieser Satz ist
+  der einzige, der ohne Zuschlag gilt. Die Beruhigung fängt getastete Bedienung
+  ab, damit eine Tippserie zwei Schreibvorgänge kostet und nicht zwanzig; ihr
+  Preis ist heute nur noch ein Zuschlag von anderthalb Prozent an einem Behang,
+  der in Wahrheit steht.
 
 **Der Zyklus fasst die Datenbank nicht an.** Der Beobachter lebt in der
 Bedien-Welt, liest den Stand über den Verteiler und schreibt in seiner eigenen
@@ -722,6 +752,40 @@ Die Position steht in einer **eigenen Tabelle** `antriebsposition` und nicht in
 `geraet`: sie ist keine Konfiguration, sondern eine Beobachtung, und gehört
 damit nicht in die Sicherung. Ein Import von gestern brächte sonst die
 Rollladenstellung von gestern zurück.
+
+#### Warum „unbekannt" nie ohne Grund auftritt
+
+Es gab dafür eine einzige Meldung — „Die Position ist unbekannt" —, und hinter
+ihr standen fünf verschiedene Lagen, die Verschiedenes verlangen: messen,
+referenzieren, oder gar nichts. Jedes Vorkommnis zwang deshalb zum Raten.
+
+`ha_kern::fahrstrecke::Positionslage` ist deshalb **ein** Feld und nicht eine
+Zahl neben einem Grund: `Bekannt(Promille)` oder `Unbekannt(Positionsgrund)`.
+Zwei Felder ließen zwei weitere Zustände zu, die niemand deuten könnte. Der
+Grund entsteht dort, wo die Position verlorengeht, und reist über
+`Antriebsstand` und WebSocket bis in die Bedienung:
+
+| Grund | wann | was zu tun ist |
+| --- | --- | --- |
+| `nie-referenziert` | nichts zu laden, seit dem Start keine Endlage | einmal ganz auf oder zu fahren |
+| `fahrdauer-fehlt` | keine gemessene Fahrdauer | messen; eine Referenzfahrt hilft nicht |
+| `seit-neustart` | Gerät ist von Hand verstellbar | nichts ist kaputt — referenzieren |
+| `fahrt-unterbrochen` | Busstörung während einer Fahrt | referenzieren |
+| `fahrdauer-geaendert` | jemand hat nachgemessen | referenzieren |
+
+Die Oberfläche macht daraus den Satz, weil dort die Uhr des Panels steht: „seit
+dem Neustart um 03:12" sagt dem Bediener sofort, dass nachts der Strom weg war.
+In der Detailansicht steht daneben der letzte gespeicherte Wert mit Zeitstempel
+— gezeigt, nicht verwendet, wie ein Notizzettel.
+
+**Eine Busstörung verwirft nur die Position der Antriebe, die gerade fuhren.**
+Ein Behang, der beim Beginn der Störung stillstand, bekommt währenddessen
+keinen Strom; es gibt keine gezählte Zeit, die falsch sein könnte, und keinen
+Weg, den er zurückgelegt haben könnte. Ihn mitzuverwerfen war eine
+Sammelabschreibung — nach jedem Netzwerkzucken stand das halbe Haus auf
+„unbekannt". Das **Fahrziel** fällt dagegen bei jedem: die Sicherheitsschicht
+hält in der Störung alles an, und ein Ziel, das sie überlebte, liefe danach von
+selbst wieder los.
 
 Umschaltpause und Abschaltgrenze sind eine reine Funktion dieses Standes
 und der Gegenwart — es gibt keinen wartenden Zwischenzustand, den jemand

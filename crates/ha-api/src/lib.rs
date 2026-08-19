@@ -50,10 +50,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 use ha_geraete::{Geraeteart, Rolle};
-use ha_kern::befehl::Absender;
+use ha_kern::befehl::{Absender, Fahrtrichtung};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
-use ha_kern::fahrstrecke::Promille;
+use ha_kern::fahrstrecke::{Positionsgrund, Positionslage, Promille, UNTEN};
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
@@ -190,6 +190,9 @@ impl Bedienwelt {
         // ein Zugang, der bei einem Lesefehler aufgeht, ist keiner. Die
         // Oberflaeche sagt dann beim Anmelden, was los ist.
         let geschuetzt = konfiguration.pin_gesetzt().unwrap_or(true);
+        // Jetzt festhalten und nicht bei der ersten Anfrage: sonst waere „seit
+        // dem Neustart um" der Zeitpunkt, an dem der erste Browser vorbeikam.
+        gestartet_am();
         let (live, _) = broadcast::channel(LIVE_PUFFER);
         let verarbeiteter_scan = scanauftrag.stand();
         Arc::new(Self {
@@ -274,6 +277,24 @@ impl Bedienwelt {
         self.konfigurationszaehler()
     }
 
+    /// Legt einen gespeicherten Antriebsstand in die Datenbank.
+    ///
+    /// Nur fuer Tests: im Betrieb schreibt ihn [`position::sichern`] aus dem
+    /// laufenden Stand, und ein Test ohne Buszyklus hat keinen. Ohne diesen Weg
+    /// liesse sich nicht pruefen, dass der Satz auch wirklich in `/api/geraete`
+    /// ankommt — die eine Stelle, an der die Detailansicht ihn herbekommt.
+    pub fn antriebsposition_sichern_fuer_test(
+        &self,
+        geraet_id: i64,
+        position: Option<i64>,
+        richtung: Option<&str>,
+        zeitpunkt: i64,
+    ) -> Result<(), KonfigFehler> {
+        sperren(&self.konfiguration).antriebsposition_sichern(
+            geraet_id, position, richtung, zeitpunkt,
+        )
+    }
+
     fn zuordnung(&self) -> Arc<Zuordnung> {
         Arc::clone(&sperren(&self.zuordnung))
     }
@@ -317,73 +338,155 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
     Ok(Fahrpaare::neu(paare))
 }
 
-/// Wo die Antriebe beim letzten Lauf standen — nur die, deren Position **noch
-/// gilt**.
+/// Wo die Antriebe beim letzten Lauf standen — und wo nicht, warum nicht.
 ///
-/// # Die vier Bedingungen
+/// # Wann ein gespeicherter Stand gilt
 ///
-/// Ein gespeicherter Stand geht nur dann in den Zyklus, wenn alle vier halten:
+/// **Ein Rollladen ohne Handkurbel kann sich ohne Strom nicht bewegen.** Faellt
+/// der Rechner aus, schalten die Klemmen ihre Ausgaenge nach etwa 100 ms per
+/// Watchdog ab; danach steht der Behang, gleich wie lange der Ausfall dauert.
+/// Was gespeichert war, gilt also weiter — es kommt nicht darauf an, ob der
+/// Ausfall zehn Sekunden oder zehn Tage her ist.
+///
+/// Drei Dinge muessen halten, damit ein Satz durchkommt:
 ///
 /// 1. **Das Geraet laesst sich nicht von Hand verstellen.** Sonst kann jemand
 ///    zwischen zwei Laeufen gekurbelt haben, und die Zahl waere geraten.
-/// 2. **Der Antrieb stand still, als der Stand geschrieben wurde.** Starb der
-///    Prozess waehrend einer Fahrt, weiss niemand, wie weit der Behang noch
-///    gekommen ist.
-/// 3. **Es gibt eine gespeicherte Position.** `NULL` heisst unbekannt, und
-///    unbekannt bleibt unbekannt.
-/// 4. **Der Antrieb hat eine gemessene Fahrdauer.** Ohne sie gibt es ueberhaupt
-///    keine Position, in die sich eine Promillezahl uebersetzen liesse.
+///    Andernfalls: [`Positionsgrund::SeitNeustart`].
+/// 2. **Der Antrieb hat eine gemessene Fahrdauer.** Ohne sie gibt es ueberhaupt
+///    keine Groesse, in der eine Position ausgedrueckt waere.
+///    Andernfalls: [`Positionsgrund::FahrdauerFehlt`].
+/// 3. **Es gibt einen Satz mit Position.** Kein Satz oder `NULL` heisst: noch
+///    nie referenziert. Andernfalls: [`Positionsgrund::NieReferenziert`].
 ///
-/// Faellt eine davon, bleibt die Position beim Start unbekannt — wie vor dieser
-/// Funktion, und wie es Sicherheitsregel 4 im Grundsatz verlangt.
+/// **Dass der Antrieb dabei stillstand, gehoert nicht mehr dazu.** Diese
+/// Bedingung hat drei Jahre lang Positionen weggeworfen, die noch stimmten:
+/// wer waehrend einer Fahrt abstuerzt, verliert nicht die Position, sondern
+/// hoechstens den letzten Prozentschritt. Statt zu verwerfen bekommt so ein
+/// Satz einen Zuschlag — siehe [`zuschlag`].
+///
+/// Die eine Ausnahme ist der Satz aus einer Anlage von **vor** Schemaversion
+/// 12: er traegt die Fahrtmarke, aber keine Richtung, und ohne Richtung laesst
+/// sich nicht zuschlagen. Das trifft jede Anlage hoechstens einmal, beim ersten
+/// Start nach dem Update, und auch nur dann, wenn beim letzten Herunterfahren
+/// gerade etwas fuhr.
 ///
 /// # Warum das hier steht und nicht in `ha-konfiguration`
 ///
-/// Aus demselben Grund wie [`fahrpaare_aufbauen`]: Bedingung 4 haengt an der
+/// Aus demselben Grund wie [`fahrpaare_aufbauen`]: Bedingung 2 haengt an der
 /// Geraeteart, und die steht dort als Text, den jenes Crate nicht deutet.
 /// Hinunter geht danach wieder nur, was `ha-kern` kennt — ein Datenpunktname
-/// und eine Zahl.
-pub fn startpositionen_lesen(
+/// und eine Lage.
+pub fn startlagen_lesen(
     konfiguration: &Konfiguration,
-) -> Result<BTreeMap<DatenpunktId, Promille>, KonfigFehler> {
+) -> Result<BTreeMap<DatenpunktId, Positionslage>, KonfigFehler> {
     let gespeichert: BTreeMap<i64, ha_konfiguration::AntriebspositionZeile> = konfiguration
         .antriebspositionen()?
         .into_iter()
         .map(|zeile| (zeile.geraet_id, zeile))
         .collect();
 
-    let mut positionen = BTreeMap::new();
+    let mut lagen = BTreeMap::new();
     for geraet in konfiguration.geraete()? {
-        let gemessen = matches!(geraet.fahrdauer_ms, Some(wert) if wert > 0);
-        if geraet.von_hand_verstellbar || !gemessen {
-            continue;
-        }
         // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
-        // statt geraten — wie beim Fahrpaar.
+        // statt geraten — wie beim Fahrpaar. Sie kommt gar nicht erst vor:
+        // einen Grund zu nennen hiesse, ueber ein Geraet zu urteilen, das
+        // dieser Programmstand nicht beurteilen kann.
         if !Geraeteart::aus_text(&geraet.art).is_ok_and(Geraeteart::fahrbar) {
             continue;
         }
         let Some(auf) = geraet.rollen.get(Rolle::Auf.als_text()) else {
             continue;
         };
-        let Some(zeile) = gespeichert.get(&geraet.id) else {
-            continue;
-        };
-        if zeile.fuhr {
-            continue;
-        }
-        let Some(position) = zeile.position else {
-            continue;
-        };
-        // Geklemmt statt abgewiesen: eine Zahl ausserhalb des Wegs kann diese
-        // Anwendung nicht herstellen, und faende sich doch eine, ist die
-        // naechstgelegene Endlage die vernuenftigste Deutung.
-        positionen.insert(
+        lagen.insert(
             DatenpunktId::neu(auf),
-            position.clamp(0, i64::from(ha_kern::fahrstrecke::UNTEN)) as Promille,
+            startlage_deuten(&geraet, gespeichert.get(&geraet.id)),
         );
     }
-    Ok(positionen)
+    Ok(lagen)
+}
+
+/// Was von einem Geraet und seinem gespeicherten Satz beim Start uebrigbleibt.
+///
+/// Getrennt von der Schleife, damit sich die Regel ohne Datenbank pruefen
+/// laesst — und damit jeder Zweig **eine** Antwort gibt statt eines `continue`,
+/// hinter dem man den Grund nicht mehr sieht.
+fn startlage_deuten(
+    geraet: &ha_konfiguration::GeraetZeile,
+    satz: Option<&ha_konfiguration::AntriebspositionZeile>,
+) -> Positionslage {
+    if geraet.von_hand_verstellbar {
+        return Positionslage::Unbekannt(Positionsgrund::SeitNeustart);
+    }
+    // Nur ein positiver Wert ist eine Messung — wie in `fahrpaar_aus`.
+    let Some(fahrdauer_ms) = geraet.fahrdauer_ms.filter(|wert| *wert > 0) else {
+        return Positionslage::Unbekannt(Positionsgrund::FahrdauerFehlt);
+    };
+    let Some(position) = satz.and_then(|zeile| zeile.position) else {
+        return Positionslage::Unbekannt(Positionsgrund::NieReferenziert);
+    };
+    // Geklemmt statt abgewiesen: eine Zahl ausserhalb des Wegs kann diese
+    // Anwendung nicht herstellen, und faende sich doch eine, ist die
+    // naechstgelegene Endlage die vernuenftigste Deutung.
+    let position = position.clamp(0, i64::from(UNTEN)) as Promille;
+
+    let richtung = satz
+        .and_then(|zeile| zeile.richtung.as_deref())
+        .and_then(Fahrtrichtung::aus_text);
+    match (satz.is_some_and(|zeile| zeile.fuhr), richtung) {
+        (true, Some(richtung)) => Positionslage::Bekannt(zuschlag(
+            position,
+            richtung,
+            Duration::from_millis(fahrdauer_ms as u64),
+        )),
+        // Fuhr, aber ohne Richtung: ein Satz aus einer Anlage von vor
+        // Schemaversion 12. Ohne Richtung laesst sich nicht zuschlagen, und
+        // symmetrisch zuzuschlagen waere in einer der beiden Richtungen die
+        // unsichere Annahme.
+        (true, None) => Positionslage::Unbekannt(Positionsgrund::FahrtUnterbrochen),
+        (false, _) => Positionslage::Bekannt(position),
+    }
+}
+
+/// Rueckt eine Position, die aus einer laufenden Fahrt stammt, auf die
+/// unsichere Seite.
+///
+/// # Woraus sich der Zuschlag zusammensetzt
+///
+/// Aus den beiden einzigen Wegstuecken, die zwischen dem gespeicherten Satz
+/// und dem Stillstand noch liegen koennen:
+///
+/// - **[`position::SCHREIBSCHRITT`]** — so alt darf der Satz hoechstens sein,
+///   denn spaetestens nach einem Prozent Fahrweg wird der naechste geschrieben.
+/// - **[`position::WATCHDOG_ABSCHALTUNG`]** — so weit laeuft der Antrieb nach
+///   dem Ausfall des Rechners noch, bis die Klemme abschaltet. Bei zwanzig
+///   Sekunden Fahrdauer ein halbes Prozent, bei einer schnellen Markise mehr;
+///   deshalb wird es aus der Fahrdauer gerechnet und nicht geschaetzt.
+///
+/// # Warum in Fahrtrichtung und nicht dagegen
+///
+/// Weil das die Annahme ist, die nichts verspricht, was nicht gehalten werden
+/// kann. Wer abwaerts fuhr, steht **hoechstens** so tief wie hier gerechnet —
+/// und wenn die Anlage einen Behang tiefer meldet als er ist, faehrt sie beim
+/// naechsten Ziel zu frueh los und zu kurz, statt eine Verdunkelung zu
+/// versprechen, die gar nicht steht.
+///
+/// An der Endlage wird geklemmt: weiter als bis zum Anschlag kommt niemand.
+fn zuschlag(position: Promille, richtung: Fahrtrichtung, fahrdauer: Duration) -> Promille {
+    let nachlauf = if fahrdauer.is_zero() {
+        0
+    } else {
+        (f64::from(UNTEN) * position::WATCHDOG_ABSCHALTUNG.as_secs_f64() / fahrdauer.as_secs_f64())
+            .round()
+            .clamp(0.0, f64::from(UNTEN)) as Promille
+    };
+    let weite = position::SCHREIBSCHRITT.saturating_add(nachlauf);
+    match richtung {
+        // Aufwaerts endet an `OBEN`, und das ist null — `saturating_sub` haelt
+        // dort von selbst an.
+        Fahrtrichtung::Auf => position.saturating_sub(weite),
+        Fahrtrichtung::Ab => position.saturating_add(weite).min(UNTEN),
+    }
 }
 
 /// Das Fahrpaar, das ein einzelnes Geraet beschreibt — oder `None`, wenn es
@@ -550,6 +653,26 @@ fn sperren<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         Ok(gehalten) => gehalten,
         Err(vergiftet) => vergiftet.into_inner(),
     }
+}
+
+/// Wann dieser Prozess gestartet ist, in Unix-Sekunden.
+///
+/// # Wofuer
+///
+/// Fuer genau einen Satz in der Oberflaeche: „unbekannt seit dem Neustart um
+/// 07:14". Bei einem von Hand verstellbaren Antrieb ist die Position nach jedem
+/// Start unbekannt, und daran ist nichts kaputt — wer die Uhrzeit daneben
+/// sieht, erkennt das sofort und sucht keinen Fehler.
+///
+/// # Warum einmal gemessen und nicht bei jeder Anfrage
+///
+/// Weil sich der Startzeitpunkt nicht aendert. Festgehalten wird er beim Bau
+/// der [`Bedienwelt`] — nicht bei der ersten Anfrage: sonst waere „seit dem
+/// Neustart um" der Zeitpunkt, an dem der erste Browser vorbeikam, und nach
+/// einem nachtlichen Neustart stuende dort der naechste Morgen.
+fn gestartet_am() -> i64 {
+    static GESTARTET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *GESTARTET.get_or_init(jetzt)
 }
 
 /// Unix-Sekunden. Fuer `zuletzt_gescannt`.

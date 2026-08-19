@@ -47,8 +47,9 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 
+use crate::befehl::Fahrtrichtung;
 use crate::datenpunkt::{DatenpunktId, Wert};
-use crate::fahrstrecke::Promille;
+use crate::fahrstrecke::{Positionslage, Promille};
 use crate::zustandsabbild::Zustandsabbild;
 
 /// Ein festgeschriebener Stand des Zustandsabbilds.
@@ -92,8 +93,14 @@ pub struct Zustandsschnappschuss {
 /// anzeigt, sagt das dazu — siehe `crate::fahrstrecke`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Antriebsstand {
-    /// Wo er steht. `None` heisst unbekannt — nicht null.
-    pub position: Option<Promille>,
+    /// Wo er steht — oder, wenn das niemand weiss, warum nicht.
+    ///
+    /// **Als eine Angabe und nicht als Zahl plus Grund daneben.** Eine
+    /// Position ohne Grund und ein Grund ohne Position sind die beiden
+    /// einzigen sinnvollen Lagen; zwei Felder liessen zwei weitere zu, die
+    /// niemand deuten koennte. Wer nur die Zahl braucht, nimmt
+    /// [`Antriebsstand::position`].
+    pub lage: Positionslage,
     /// Worauf er gerade zufaehrt, falls eine Zielfahrt laeuft.
     ///
     /// Die Oberflaeche zeigt daraus die zweite, schwaechere Marke: ein
@@ -109,17 +116,34 @@ pub struct Antriebsstand {
     pub bestromt_auf: Duration,
     /// Dasselbe abwaerts. Siehe [`Antriebsstand::bestromt_auf`].
     pub bestromt_ab: Duration,
-    /// Ob dieser Antrieb gerade wirklich Strom fuehrt.
+    /// In welche Richtung dieser Antrieb gerade wirklich Strom fuehrt.
+    /// `None` heisst Stillstand.
     ///
     /// Ebenfalls keine Schaetzung: bestromt, nicht befohlen. Die Bedien-Welt
-    /// haelt daran fest, ob eine gespeicherte Position spaeter noch gilt —
-    /// stirbt der Prozess waehrend einer Fahrt, weiss niemand, wie weit der
-    /// Behang noch gekommen ist.
+    /// haelt beides fest — dass gefahren wurde und wohin —, denn eine
+    /// gespeicherte Position aus einer Fahrt bekommt beim naechsten Start
+    /// einen Zuschlag **in Fahrtrichtung**.
     ///
     /// Aus den beiden Bestromungszaehlern liesse sich das zwar ableiten, aber
     /// nur ueber die Differenz zweier Ablesungen. Ein Stand, der fuer sich
     /// gelesen werden kann, ist das ehrlichere Stueck Auskunft.
-    pub faehrt: bool,
+    pub richtung: Option<Fahrtrichtung>,
+}
+
+impl Antriebsstand {
+    /// Ob dieser Antrieb gerade wirklich Strom fuehrt.
+    pub fn faehrt(&self) -> bool {
+        self.richtung.is_some()
+    }
+
+    /// Wo er steht. `None` heisst unbekannt — nicht null.
+    ///
+    /// Wer die Auskunft **anzeigt**, nimmt stattdessen `lage`: dort steht bei
+    /// `None` auch, warum. Diese Abkuerzung ist fuer alles gedacht, das mit der
+    /// Zahl rechnet und mit dem Grund nichts anfangen kann.
+    pub fn position(&self) -> Option<Promille> {
+        self.lage.position()
+    }
 }
 
 impl Zustandsschnappschuss {

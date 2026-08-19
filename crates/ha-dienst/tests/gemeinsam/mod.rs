@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ha_kern::befehl::{befehlsqueue, Absender};
+use ha_kern::befehl::{befehlsqueue, Absender, Fahrtrichtung};
 use ha_kern::datenpunkt::{Kanaladresse, QuellenId, Wert};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
@@ -160,7 +160,7 @@ pub fn aufbauen_mit_kalibrierten_wandtastern(
 }
 
 /// Der Rechner nach einem Neustart: in der Datenbank steht, wo der Antrieb
-/// zuletzt stand und ob er dabei fuhr.
+/// zuletzt stand und ob und wohin er dabei fuhr.
 ///
 /// Der Rollladen ist dabei als **nicht von Hand verstellbar** eingerichtet —
 /// sonst gaebe es nichts zu laden. Das ist die Ausnahme von Sicherheitsregel 4,
@@ -168,7 +168,7 @@ pub fn aufbauen_mit_kalibrierten_wandtastern(
 pub fn aufbauen_nach_neustart(
     fahrdauer: Duration,
     abschaltgrenze: Duration,
-    gespeichert: (u16, bool),
+    gespeichert: (u16, Option<Fahrtrichtung>),
 ) -> (Anlage, Fahrbeobachter) {
     antrieb_aufbauen(
         fahrdauer,
@@ -184,7 +184,7 @@ fn antrieb_aufbauen(
     als_geraet: bool,
     mit_wandtastern: bool,
     kalibriert: Option<Duration>,
-    gespeichert: Option<(u16, bool)>,
+    gespeichert: Option<(u16, Option<Fahrtrichtung>)>,
 ) -> (Anlage, Fahrbeobachter) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
@@ -253,7 +253,7 @@ fn antrieb_aufbauen(
         // Was ein frueherer Lauf hinterlassen hat. Ohne „nicht von Hand
         // verstellbar" wuerde davon nichts geladen — die Angabe gehoert zum
         // Vorlauf dazu.
-        if let Some((position, fuhr)) = gespeichert {
+        if let Some((position, richtung)) = gespeichert {
             let id = konfiguration.geraete().expect("Geraete lesen")[0].id;
             konfiguration
                 .geraet_aendern(
@@ -268,7 +268,12 @@ fn antrieb_aufbauen(
                 )
                 .expect("nicht von Hand verstellbar");
             konfiguration
-                .antriebsposition_sichern(id, Some(i64::from(position)), fuhr)
+                .antriebsposition_sichern(
+                    id,
+                    Some(i64::from(position)),
+                    richtung.map(Fahrtrichtung::als_text),
+                    1_000,
+                )
                 .expect("Position aus dem frueheren Lauf");
         }
     }
@@ -417,8 +422,7 @@ fn verdrahten(
     let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare aufbauen");
     // Und ebenso die gespeicherten Positionen: was hier ankommt, hat dieselbe
     // Pruefung durchlaufen wie im Betrieb.
-    let startpositionen =
-        ha_api::startpositionen_lesen(&konfiguration).expect("Startpositionen lesen");
+    let startlagen = ha_api::startlagen_lesen(&konfiguration).expect("Startlagen lesen");
 
     let (abbild, schreibrecht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
@@ -443,7 +447,7 @@ fn verdrahten(
         zuordnung: zuordnung.clone(),
         verknuepfungen,
         fahrpaare,
-        startpositionen,
+        startlagen,
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),

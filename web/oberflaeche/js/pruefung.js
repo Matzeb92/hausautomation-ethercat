@@ -22,6 +22,7 @@ import {
   UMSCHALTPAUSE,
   vermerkNoetig,
   nachschubErlaubt,
+  positionsgrundtext,
   positionstext,
   fuellhoehe,
   ziehbarkeit,
@@ -39,6 +40,7 @@ import { befehlskette } from "./halten.js";
 import { wechsel } from "./kalibrierung.js";
 import { umschalten } from "./thema.js";
 import { datumKurz, szenenziel } from "./konfiguration.js";
+import { gespeichertertext } from "./bedienung.js";
 
 const T = 100000;
 const faelle = [];
@@ -490,21 +492,109 @@ pruefen("Die Füllung wächst von oben nach unten", () => {
 });
 
 pruefen("Ohne Fahrdauer lässt sich der Schieber nicht ziehen", () => {
-  const lage = ziehbarkeit({ fahrdauer_ms: null, position_prozent: null });
+  const lage = ziehbarkeit({ position_prozent: null, position_grund: "fahrdauer-fehlt" });
   gleich(lage.ziehbar, false, "ziehbar");
-  if (!lage.grund.includes("Fahrdauer")) throw new Error(`Grund war: ${lage.grund}`);
+  gleich(lage.kurz, "Fahrdauer fehlt", "Kurzform");
+  if (!lage.grund.includes("Konfiguration")) throw new Error(`Grund war: ${lage.grund}`);
 });
 
 pruefen("Ohne Position lässt sich der Schieber nicht ziehen", () => {
-  const lage = ziehbarkeit({ fahrdauer_ms: 20000, position_prozent: null });
+  const lage = ziehbarkeit({ position_prozent: null, position_grund: "nie-referenziert" });
   gleich(lage.ziehbar, false, "ziehbar");
+  gleich(lage.kurz, "noch nie referenziert", "Kurzform");
   if (!lage.grund.includes("Endlagen")) throw new Error(`Grund war: ${lage.grund}`);
 });
 
 pruefen("Mit Fahrdauer und Position ist er ziehbar", () => {
-  const lage = ziehbarkeit({ fahrdauer_ms: 20000, position_prozent: 0 });
+  const lage = ziehbarkeit({ position_prozent: 0 });
   gleich(lage.ziehbar, true, "ziehbar");
   gleich(lage.grund, null, "Grund");
+});
+
+/*
+ * Der Live-Stand schlaegt die Geraeteliste. Eine Busstoerung macht aus einer
+ * bekannten Position eine unbekannte, waehrend die Bedienseite offen steht —
+ * und die Geraeteliste ist dann Stunden alt.
+ */
+pruefen("Der Antriebsstand aus dem WebSocket gilt vor der Geräteliste", () => {
+  const geraet = { position_prozent: 40, position_grund: null };
+  const stand = { position_prozent: null, position_grund: "fahrt-unterbrochen" };
+  const lage = ziehbarkeit(geraet, stand);
+  gleich(lage.ziehbar, false, "ziehbar");
+  gleich(lage.kurz, "Fahrt wurde unterbrochen", "Kurzform");
+});
+
+// ----- Warum es keine Position gibt ------------------------------------------
+
+/*
+ * **Eine Meldung fuer viele Ursachen zwingt jedes Mal zum Raten.** Die fuenf
+ * Lagen verlangen Verschiedenes: messen, referenzieren, oder gar nichts. Jede
+ * bekommt deshalb ihren eigenen halben Satz.
+ */
+pruefen("Jeder Grund hat seinen eigenen Satz", () => {
+  gleich(positionsgrundtext("nie-referenziert"), "noch nie referenziert", "nie referenziert");
+  gleich(positionsgrundtext("fahrdauer-fehlt"), "Fahrdauer fehlt", "Fahrdauer");
+  gleich(positionsgrundtext("fahrt-unterbrochen"), "Fahrt wurde unterbrochen", "unterbrochen");
+  gleich(positionsgrundtext("fahrdauer-geaendert"), "Fahrdauer wurde geändert", "geändert");
+});
+
+/*
+ * „Seit dem Neustart" allein sieht nach Fehler aus. Mit der Uhrzeit daneben
+ * sieht es nach Stromausfall aus, und genau das ist es meistens.
+ */
+pruefen("Beim Neustart steht die Uhrzeit dabei", () => {
+  // 03:12 Ortszeit, wie immer der Prüfrechner steht.
+  const zeitpunkt = new Date();
+  zeitpunkt.setHours(3, 12, 0, 0);
+  const sekunden = Math.floor(zeitpunkt.getTime() / 1000);
+  gleich(positionsgrundtext("seit-neustart", sekunden), "seit dem Neustart um 03:12", "mit Uhr");
+  // Ohne bekannten Zeitpunkt wird keine erfunden.
+  gleich(positionsgrundtext("seit-neustart", null), "seit dem Neustart", "ohne Uhr");
+});
+
+/*
+ * Ein Grund, den diese Oberflaeche nicht kennt, kann nur aus einer neueren
+ * Steuerung stammen. Dann ist „unbekannt" ohne Erklaerung die Auskunft, die
+ * stimmt — geraten wird nicht.
+ */
+pruefen("Ein unbekannter Grund wird nicht geraten", () => {
+  gleich(positionsgrundtext("windautomatik-hat-uebernommen"), "unbekannt", "neuer Grund");
+  gleich(positionsgrundtext(null), "unbekannt", "gar kein Grund");
+});
+
+/*
+ * Der letzte gespeicherte Wert beantwortet die Frage, die als naechstes kommt:
+ * „und wo war er vorher?". Ohne Zeitstempel bleibt er weg — eine Zahl ohne
+ * Datum ist eine Zahl ohne Halt.
+ */
+pruefen("Der letzte gespeicherte Wert steht datiert dabei", () => {
+  const heute = new Date();
+  heute.setHours(7, 14, 0, 0);
+  const geraet = {
+    letzte_position: { prozent: 62, gespeichert_am: Math.floor(heute.getTime() / 1000) },
+  };
+  gleich(
+    gespeichertertext(geraet, "Fahrt wurde unterbrochen"),
+    "Position unbekannt: Fahrt wurde unterbrochen. Zuletzt gespeichert: 62 % um 07:14.",
+    "mit Zeitstempel"
+  );
+});
+
+pruefen("Ohne Zeitstempel bleibt der alte Wert weg", () => {
+  const geraet = { letzte_position: { prozent: 62, gespeichert_am: null } };
+  gleich(
+    gespeichertertext(geraet, "Fahrt wurde unterbrochen"),
+    "Position unbekannt: Fahrt wurde unterbrochen.",
+    "ohne Zeitstempel"
+  );
+});
+
+pruefen("Ohne gespeicherten Satz steht nur der Grund da", () => {
+  gleich(
+    gespeichertertext({ letzte_position: null }, "noch nie referenziert"),
+    "Position unbekannt: noch nie referenziert.",
+    "ohne Satz"
+  );
 });
 
 // ----- Herkunft der Fahrdauer ------------------------------------------------

@@ -58,11 +58,22 @@ Diagnose, Szene, Zeitplan, API.
 4. **Definierter Zustand nach Neustart.** Ausgänge starten aus. Positionen von
    Fahrgeräten gelten bis zur Referenzfahrt als unbekannt — **Ausnahme:** ein
    Gerät, das der Nutzer als nicht von Hand verstellbar eingerichtet hat, lädt
-   seine gespeicherte Position, sofern der Antrieb beim Speichern stillstand.
-   Fuhr er, bleibt sie unbekannt: niemand weiß dann, wie weit er noch gekommen
-   ist. Die Vorgabe ist „von Hand verstellbar"; die Ausnahme trägt der Nutzer
-   bewusst bei der Einrichtung ein, denn nur er weiß, ob sein Behang eine
-   Handkurbel hat.
+   seine gespeicherte Position. Ohne Strom kann es sich nicht bewegen, und
+   fällt der Rechner aus, schalten die Klemmen ihre Ausgänge nach etwa 100 ms
+   per Watchdog ab; wie lange der Ausfall dauerte, ändert daran nichts. Fuhr
+   der Antrieb beim letzten Speichern, gilt die Position **mit Zuschlag zur
+   unsicheren Seite** — in Fahrtrichtung, höchstens um den Schreibabstand plus
+   die Zeit bis zur Watchdog-Abschaltung. Unbekannt bleibt sie nur, wo es
+   nichts zu laden gibt: nie referenziert, keine gemessene Fahrdauer, oder von
+   Hand verstellbar. Die Vorgabe ist „von Hand verstellbar"; die Ausnahme trägt
+   der Nutzer bewusst bei der Einrichtung ein, denn nur er weiß, ob sein Behang
+   eine Handkurbel hat.
+
+   **„Unbekannt" tritt nie ohne Grund auf.** Jede unbekannte Position nennt
+   ihren: nie referenziert, Fahrdauer fehlt, seit dem Neustart, Fahrt
+   unterbrochen, Fahrdauer geändert. Eine Sammelmeldung für mehrere Ursachen
+   zwingt den Bediener jedes Mal zum Raten, ob er messen, referenzieren oder
+   gar nichts tun muss.
 5. **Grenzwerte bei Analogausgängen** werden hart begrenzt.
 
 **Wetter-/Windautomatik:** pro Gerät konfigurierbar, standardmäßig aktiv,

@@ -28,6 +28,7 @@ import {
   zustandAbleiten,
   ziehbarkeit,
   ziehrichtung,
+  zeitpunkttext,
   zustandstext,
   ZUSTAND,
 } from "./zustand.js";
@@ -47,6 +48,8 @@ const gruppenkacheln = new Map();
 
 let raeume = [];
 let geraete = [];
+/** Unix-Sekunden des Prozessstarts, aus `GET /api/geraete`. */
+let gestartetAm = null;
 let gruppen = [];
 let szenen = [];
 
@@ -76,6 +79,10 @@ export async function laden() {
   ]);
   raeume = antwortRaeume.raeume;
   geraete = antwortGeraete.geraete;
+  // Seit wann die Steuerung läuft. Nur für einen einzigen Satz gebraucht —
+  // „seit dem Neustart um 03:12" —, und der macht aus einer Meldung, die nach
+  // Fehler aussieht, eine, die nach Stromausfall aussieht.
+  gestartetAm = antwortGeraete.gestartet_am ?? null;
   gruppen = antwortGruppen.gruppen;
   szenen = antwortSzenen.szenen;
   bauen();
@@ -935,16 +942,16 @@ export function zeichnen() {
       teile.position.dataset.bekannt = typeof prozent === "number" ? "ja" : "nein";
       beschriftung += `, ${positionstext(prozent)}`;
 
-      // **Fehlt die Fahrdauer, fehlt die Position dauerhaft** — und das ist
-      // etwas anderes als „gerade unbekannt". Ohne diesen Hinweis suchte der
-      // Nutzer den Fehler an der Anlage, obwohl eine Angabe fehlt, die nur er
-      // eintragen kann. Der Grund steht im `title`, der Weg dorthin in der
-      // Konfigurationsansicht.
-      const { ziehbar, grund } = ziehbarkeit(teile.geraet);
+      // **Warum es keine Position gibt, steht in der Zeile selbst.** Ohne den
+      // Grund suchte der Bediener den Fehler an der Anlage, auch wenn nur eine
+      // Angabe fehlt, die er selbst eintragen muss — oder wenn gar nichts
+      // fehlt und nur der Rechner neu gestartet hat. Der ganze Satz steht im
+      // `title`, die Kurzform in der Sprachausgabe.
+      const { ziehbar, grund, kurz } = ziehbarkeit(teile.geraet, stand, gestartetAm);
       const ohneFahrdauer = !Number.isFinite(teile.geraet.fahrdauer_ms);
       teile.position.dataset.ohneFahrdauer = ohneFahrdauer ? "ja" : "nein";
       teile.position.title = ziehbar ? "" : grund;
-      if (ohneFahrdauer) beschriftung += " — keine Fahrdauer eingetragen";
+      if (!ziehbar) beschriftung += ` — ${kurz}`;
     }
 
     // Der Name allein sagt nichts ueber den Zustand — fuer die Sprachausgabe
@@ -1068,6 +1075,7 @@ function detailBauen() {
     </div>
     <p class="detail-prozent"></p>
     <p class="detail-zustand leise"></p>
+    <p class="detail-grund leise" hidden></p>
     <div class="schieber">
       <div class="schieber-bahn">
         <div class="schieber-fuellung"></div>
@@ -1165,14 +1173,49 @@ function detailZeichnen() {
   zielmarke.hidden = !zielSichtbar;
   if (zielSichtbar) zielmarke.style.top = `${fuellhoehe(zielwert)}%`;
 
-  const { ziehbar, grund } = ziehbarkeit(detail.geraet);
+  const { ziehbar, grund, kurz } = ziehbarkeit(detail.geraet, stand, gestartetAm);
   const hinweis = detail.dialog.querySelector(".detail-gesperrt");
   hinweis.hidden = ziehbar;
   hinweis.textContent = grund || "";
   detail.dialog.dataset.ziehbar = ziehbar ? "ja" : "nein";
+
+  // Neben dem Prozentwert, wo sonst der Strich allein stünde: der konkrete
+  // Grund und, falls es einen gibt, der letzte gespeicherte Wert mit
+  // Zeitstempel. Ohne ihn bliebe dem Bediener nur die Auskunft, dass etwas
+  // fehlt — nicht, was zuletzt bekannt war.
+  const grundzeile = detail.dialog.querySelector(".detail-grund");
+  grundzeile.hidden = ziehbar;
+  grundzeile.textContent = ziehbar ? "" : gespeichertertext(detail.geraet, kurz);
   for (const taste of detail.dialog.querySelectorAll(".feintaste")) {
     taste.disabled = !ziehbar;
   }
+}
+
+/**
+ * Der letzte gespeicherte Stand, datiert — und warum er nicht gilt.
+ *
+ * # Warum der alte Wert überhaupt gezeigt wird
+ *
+ * Weil er die Frage beantwortet, die als nächste kommt: „und wo war er
+ * vorher?". Ohne ihn steht in der Detailansicht ein Strich und ein Grund, und
+ * der Bediener weiß immer noch nicht, ob er einen halb geschlossenen Rollladen
+ * vor sich hat oder einen offenen.
+ *
+ * **Gezeigt, nicht verwendet.** Die Anlage rechnet mit dieser Zahl nicht — sie
+ * gilt ja gerade nicht. Sie steht als Anhaltspunkt da, wie ein Notizzettel.
+ *
+ * Ohne Zeitstempel — bei einem Satz aus einer Anlage vor Schemaversion 12 —
+ * bleibt die Zahl weg: „62 %" ohne Datum wäre eine Zahl ohne Halt, und der
+ * Bediener könnte ihr nicht ansehen, ob sie von gestern oder von vorletztem
+ * Jahr stammt.
+ */
+export function gespeichertertext(geraet, kurz) {
+  const grundsatz = kurz ? `Position unbekannt: ${kurz}.` : "Position unbekannt.";
+  const letzte = geraet?.letzte_position;
+  if (!letzte || typeof letzte.prozent !== "number") return grundsatz;
+  const wann = zeitpunkttext(letzte.gespeichert_am);
+  if (wann === null) return grundsatz;
+  return `${grundsatz} Zuletzt gespeichert: ${Math.round(letzte.prozent)} % ${wann}.`;
 }
 
 /**

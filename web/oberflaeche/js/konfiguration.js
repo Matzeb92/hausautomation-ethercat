@@ -11,7 +11,12 @@ import * as api from "./api.js";
 import * as befehle from "./befehle.js";
 import { melden, rueckfragen } from "./meldung.js";
 import { antriebsstand, verbunden, wert } from "./verbindung.js";
-import { schaltziel, zustandAbleiten, zustandstext } from "./zustand.js";
+import {
+  positionsgrundtext,
+  schaltziel,
+  zustandAbleiten,
+  zustandstext,
+} from "./zustand.js";
 import * as zugang from "./zugang.js";
 
 /**
@@ -47,6 +52,8 @@ const EINGANGSARTEN = {
 
 let raeume = [];
 let geraete = [];
+/** Unix-Sekunden des Prozessstarts, aus `GET /api/geraete`. */
+let gestartetAm = null;
 let datenpunkte = [];
 let verknuepfungen = [];
 let antriebsverknuepfungen = [];
@@ -402,6 +409,8 @@ async function listenLaden() {
   ]);
   raeume = [...antwortRaeume.raeume].sort((a, b) => a.reihenfolge - b.reihenfolge);
   geraete = antwortGeraete.geraete;
+  // Für „seit dem Neustart um HH:MM": die Zeitzone kennt nur der Browser.
+  gestartetAm = antwortGeraete.gestartet_am ?? null;
   datenpunkte = antwortPunkte.datenpunkte;
   verknuepfungen = antwortVerknuepfungen.verknuepfungen;
   antriebsverknuepfungen = antwortVerknuepfungen.antriebsverknuepfungen;
@@ -1003,12 +1012,12 @@ export function szenenziel(geraet, lage) {
 
     const prozent = lage.position_prozent;
     if (!Number.isFinite(prozent)) {
-      // Zwei Gründe, und sie sind verschieden: das eine geht mit der nächsten
-      // Referenzfahrt weg, das andere erst, wenn jemand misst.
+      // Der konkrete Grund, nicht „unbekannt": das eine geht mit der nächsten
+      // Referenzfahrt weg, das andere erst, wenn jemand misst, und das dritte
+      // gar nicht, weil nichts kaputt ist. Wer einliest und hinterher zwei
+      // Geräte vermisst, soll nicht raten müssen, was zu tun ist.
       return {
-        grund: Number.isFinite(geraet.fahrdauer_ms)
-          ? "Position unbekannt"
-          : "keine Fahrdauer eingetragen",
+        grund: positionsgrundtext(lage.position_grund ?? geraet.position_grund, gestartetAm),
       };
     }
     return { art: "position", prozent: Math.round(prozent) };
@@ -1063,6 +1072,7 @@ function istzustandEinlesen(kasten, szene) {
       // tagelang, und „Ist-Zustand" heißt jetzt und nicht beim letzten Laden.
       wert: wert((geraet.datenpunkte || {}).schalten),
       position_prozent: stand ? stand.position_prozent : null,
+      position_grund: stand ? stand.position_grund : null,
     });
 
     if (ziel.grund) {

@@ -719,6 +719,81 @@ mod ein_fahrausgang {
         aufbau
     }
 
+    /// **Der Grund reist mit, statt dass die Oberfläche raten muss.**
+    ///
+    /// Bis hierher stand in der Bedienung eine Sammelmeldung: „Die Position ist
+    /// unbekannt." Ob der Bediener messen, referenzieren oder gar nichts tun
+    /// muss, war daraus nicht zu erkennen — und das war der Anlass, den Grund
+    /// überhaupt bis hierher durchzureichen.
+    #[tokio::test]
+    async fn ein_geraet_traegt_den_grund_seiner_unbekannten_position() {
+        let mut aufbau = mit_rollladen().await;
+        aufbau.antriebe_melden(
+            &[ha_kern::verteilung::Antriebsstand {
+                lage: ha_kern::fahrstrecke::Positionslage::Unbekannt(
+                    ha_kern::fahrstrecke::Positionsgrund::FahrtUnterbrochen,
+                ),
+                ..Default::default()
+            }],
+            &["rollladen.sued.auf"],
+        );
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let geraet = &inhalt["geraete"][0];
+
+        assert_eq!(geraet["position_prozent"], json!(null));
+        assert_eq!(geraet["position_grund"], json!("fahrt-unterbrochen"));
+    }
+
+    /// Und gibt es eine Position, gibt es keinen Grund. Zwei Angaben, die
+    /// einander widersprechen könnten, sind hier nie beide gefüllt.
+    #[tokio::test]
+    async fn eine_bekannte_position_traegt_keinen_grund() {
+        let mut aufbau = mit_rollladen().await;
+        aufbau.antriebe_melden(
+            &[ha_kern::verteilung::Antriebsstand {
+                lage: ha_kern::fahrstrecke::Positionslage::Bekannt(620),
+                ..Default::default()
+            }],
+            &["rollladen.sued.auf"],
+        );
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let geraet = &inhalt["geraete"][0];
+
+        assert_eq!(geraet["position_prozent"], json!(62.0));
+        assert_eq!(geraet["position_grund"], json!(null));
+    }
+
+    /// **Der zuletzt gespeicherte Stand geht datiert mit hinaus.**
+    ///
+    /// Die Detailansicht zeigt ihn neben dem Grund: „62 % von gestern abend,
+    /// gilt nicht, weil …". Ohne den Wert bliebe dem Bediener nur die Aussage,
+    /// dass etwas fehlt, und nicht, was zuletzt bekannt war.
+    #[tokio::test]
+    async fn der_zuletzt_gespeicherte_stand_geht_mit_hinaus() {
+        let aufbau = mit_rollladen().await;
+        let (_, vorher) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        assert_eq!(
+            vorher["geraete"][0]["letzte_position"],
+            json!(null),
+            "ohne gespeicherten Satz darf dort nichts stehen"
+        );
+        let id = vorher["geraete"][0]["id"].as_i64().expect("Nummer");
+
+        aufbau
+            .bedienwelt
+            .antriebsposition_sichern_fuer_test(id, Some(620), Some("ab"), 1_750_000_000)
+            .expect("sichern");
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        let letzte = &inhalt["geraete"][0]["letzte_position"];
+        assert_eq!(letzte["prozent"], json!(62.0));
+        assert_eq!(letzte["richtung"], json!("ab"));
+        assert_eq!(letzte["fuhr"], json!(true));
+        assert_eq!(letzte["gespeichert_am"], json!(1_750_000_000i64));
+    }
+
     /// Der Weg aus der Kanalliste beim Einmessen.
     #[tokio::test]
     async fn laesst_sich_nicht_einzeln_schalten() {
@@ -2540,11 +2615,11 @@ async fn eine_szene_faehrt_auf_eine_position() {
 
     aufbau.antriebe_melden(
         &[ha_kern::verteilung::Antriebsstand {
-            position: Some(0),
+            lage: ha_kern::fahrstrecke::Positionslage::Bekannt(0),
             ziel: None,
             bestromt_auf: std::time::Duration::ZERO,
             bestromt_ab: std::time::Duration::ZERO,
-            faehrt: false,
+            richtung: None,
         }],
         &["rollladen.auf"],
     );

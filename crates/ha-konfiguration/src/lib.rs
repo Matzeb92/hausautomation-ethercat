@@ -372,17 +372,34 @@ pub struct GeraetZeile {
 ///
 /// **Keine Konfiguration, sondern eine Beobachtung.** Sie geht deshalb nicht in
 /// die Sicherung; die Gruende stehen an der Tabelle in `schema.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AntriebspositionZeile {
     pub geraet_id: i64,
     /// Promille von der oberen Endlage. `None` heisst unbekannt — nicht null.
     pub position: Option<i64>,
     /// Ob der Antrieb fuhr, als dieser Stand geschrieben wurde.
     ///
-    /// Ist er gesetzt, gilt die Position beim Start **nicht**: stirbt der
-    /// Prozess waehrend einer Fahrt, weiss niemand, wie weit der Behang noch
-    /// gekommen ist.
+    /// Ist er gesetzt, bekommt die Position beim Start einen **Zuschlag** in
+    /// Fahrtrichtung: waehrend der Fahrt wird mitgeschrieben, aber der letzte
+    /// Satz ist um einen Schreibschritt alt, und nach dem Ausfall laeuft der
+    /// Antrieb noch bis zur Watchdog-Abschaltung weiter. Wie gross der Zuschlag
+    /// ist, entscheidet `ha_api::startlagen_lesen`.
     pub fuhr: bool,
+    /// In welche Richtung er fuhr — `"auf"`, `"ab"`, oder `None` im
+    /// Stillstand.
+    ///
+    /// Sagt fuer sich schon alles, was [`AntriebspositionZeile::fuhr`] sagt.
+    /// Beide stehen trotzdem da: eine Anlage, die vor Schemaversion 12
+    /// eingerichtet wurde, hat Saetze mit `fuhr` und ohne Richtung, und die
+    /// muessen weiter zu deuten sein.
+    pub richtung: Option<String>,
+    /// Wann dieser Satz geschrieben wurde, in Unix-Sekunden. `None` bei
+    /// Saetzen aus der Zeit vor Schemaversion 12.
+    ///
+    /// **Fuer die Anzeige, nicht fuer die Rechnung.** Wie lange der Rechner aus
+    /// war, sagt nichts darueber, wie weit der Behang gekommen ist — die
+    /// Klemme hat ihn nach 100 ms abgeschaltet.
+    pub gespeichert_am: Option<i64>,
 }
 
 impl Konfiguration {
@@ -2284,42 +2301,71 @@ impl Konfiguration {
     /// Start gilt, entscheidet nicht dieses Crate: dazu gehoeren die Geraeteart
     /// und die Fahrdauer, und gedeutet wird beides in `ha-api`.
     pub fn antriebspositionen(&self) -> Result<Vec<AntriebspositionZeile>, KonfigFehler> {
-        let mut abfrage = self
-            .verbindung
-            .prepare("SELECT geraet_id, position, fuhr FROM antriebsposition ORDER BY geraet_id")?;
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT geraet_id, position, fuhr, richtung, gespeichert_am
+             FROM antriebsposition ORDER BY geraet_id",
+        )?;
         let zeilen = abfrage
             .query_map([], |zeile| {
                 Ok(AntriebspositionZeile {
                     geraet_id: zeile.get(0)?,
                     position: zeile.get(1)?,
                     fuhr: zeile.get(2)?,
+                    richtung: zeile.get(3)?,
+                    gespeichert_am: zeile.get(4)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(zeilen)
     }
 
-    /// Haelt fest, wo ein Antrieb steht — und ob er dabei fuhr.
+    /// Haelt fest, wo ein Antrieb steht — und ob und wohin er dabei fuhr.
     ///
-    /// Wird von der Bedien-Welt an den **Flanken** einer Fahrt gerufen, nicht
-    /// im Takt: waehrend der Fahrt trueg jeder Satz `fuhr = true` und wuerde
-    /// beim naechsten Start ohnehin verworfen. Die Begruendung steht bei
-    /// `ha_api::position_sichern`.
+    /// Wird von der Bedien-Welt gerufen, wenn sich am Stand etwas geaendert
+    /// hat, das beim naechsten Start noch zaehlt: an den Flanken einer Fahrt
+    /// und waehrend der Fahrt bei jedem Schritt von einem Prozent. Wie oft das
+    /// ist und warum, steht bei `ha_api::position`.
     ///
     /// Laeuft **ohne** den Stimmigkeitstrichter: hier aendert sich keine
     /// Konfiguration, sondern eine Beobachtung. Sie durch die Regeln zu
-    /// schicken hiesse, bei jedem Rollladenhalt den ganzen Stand zu laden und
-    /// zu pruefen.
+    /// schicken hiesse, bei jedem Rollladenschritt den ganzen Stand zu laden
+    /// und zu pruefen.
     pub fn antriebsposition_sichern(
         &mut self,
         geraet_id: i64,
         position: Option<i64>,
-        fuhr: bool,
+        richtung: Option<&str>,
+        zeitpunkt: i64,
+    ) -> Result<(), KonfigFehler> {
+        // `fuhr` ergibt sich aus der Richtung und wird nicht getrennt
+        // uebergeben: zwei Angaben, die dasselbe sagen, koennen auseinander
+        // laufen — und dann wuesste beim Start niemand, welche gilt.
+        let fuhr = richtung.is_some();
+        self.verbindung.execute(
+            "INSERT INTO antriebsposition (geraet_id, position, fuhr, richtung, gespeichert_am)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (geraet_id) DO UPDATE SET
+                 position = ?2, fuhr = ?3, richtung = ?4, gespeichert_am = ?5",
+            params![geraet_id, position, fuhr, richtung, zeitpunkt],
+        )?;
+        Ok(())
+    }
+
+    /// Nimmt einem gespeicherten Satz die Richtung — als haette ihn eine
+    /// Anlage vor Schemaversion 12 geschrieben.
+    ///
+    /// **Nur fuer Tests.** Ein solcher Satz laesst sich mit dieser Anwendung
+    /// nicht mehr herstellen, und trotzdem findet ihn jede bestehende Anlage
+    /// beim ersten Start nach dem Update vor. Ohne diesen Weg waere der eine
+    /// Fall, in dem eine unterbrochene Fahrt weiterhin unbekannt bleibt, nicht
+    /// pruefbar.
+    pub fn antriebsrichtung_loeschen_fuer_test(
+        &mut self,
+        geraet_id: i64,
     ) -> Result<(), KonfigFehler> {
         self.verbindung.execute(
-            "INSERT INTO antriebsposition (geraet_id, position, fuhr) VALUES (?1, ?2, ?3)
-             ON CONFLICT (geraet_id) DO UPDATE SET position = ?2, fuhr = ?3",
-            params![geraet_id, position, fuhr],
+            "UPDATE antriebsposition SET richtung = NULL WHERE geraet_id = ?1",
+            params![geraet_id],
         )?;
         Ok(())
     }

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use ha_kern::befehl::{Absender, Befehl, Empfaenger, Fahrt, Fahrtrichtung, Hoechstdauer};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::Fahrpaare;
-use ha_kern::fahrstrecke::{Fahrstrecken, Promille};
+use ha_kern::fahrstrecke::{Fahrstrecken, Positionslage, Promille};
 use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::verteilung::{Antriebsstand, Betriebszaehler, Veroeffentlicher};
@@ -156,18 +156,19 @@ pub struct Ausstattung {
     /// Verriegelung, bis der Nutzer zufaellig etwas an der Konfiguration
     /// aendert. Wer einen Zyklus baut, muss sie hinstellen.
     pub fahrpaare: Fahrpaare,
-    /// Wo die Antriebe beim letzten Lauf standen, je Auf-Datenpunkt.
+    /// Wo die Antriebe beim letzten Lauf standen, je Auf-Datenpunkt — und wo
+    /// nicht, warum nicht.
     ///
-    /// **Nur die, deren Position noch gilt.** Geprueft hat das die Bedien-Welt:
-    /// das Geraet laesst sich nicht von Hand verstellen, und der Antrieb stand
-    /// still, als der Stand geschrieben wurde. Alles andere kommt hier nicht
-    /// an, und ein leerer Satz ist der Normalfall — siehe
-    /// [`Fahrstrecken::beim_start`].
+    /// **Das Urteil der Bedien-Welt, nicht der Inhalt der Datenbank.** Sie
+    /// weiss, ob sich das Geraet von Hand verstellen laesst, ob eine Fahrdauer
+    /// gemessen ist und wie gross der Zuschlag auf einen Satz aus laufender
+    /// Fahrt ausfaellt; hier kommt nur das Ergebnis an — siehe
+    /// [`Fahrstrecken::beim_start`] und `ha_api::startlagen_lesen`.
     ///
     /// Gilt **einmal beim Start**. Eine Umkonfiguration im Betrieb geht
     /// weiterhin durch `Fahrstrecken::gewechselt`, eine Busstoerung durch
     /// `bus_gestoert`; beide laden nichts nach.
-    pub startpositionen: BTreeMap<DatenpunktId, Promille>,
+    pub startlagen: BTreeMap<DatenpunktId, Positionslage>,
     pub konfigurationspost: Standposteingang,
     pub veroeffentlicher: Veroeffentlicher,
     pub zaehler: Arc<Betriebszaehler>,
@@ -184,7 +185,7 @@ impl Zyklus {
         // Ausgaenge aus starten — das Anhalten in `fahrpaare_gewechselt` ist
         // hier also folgenlos und trotzdem derselbe Weg.
         let fahrpaare = ausstattung.fahrpaare;
-        let fahrstrecken = Fahrstrecken::beim_start(&fahrpaare, &ausstattung.startpositionen);
+        let fahrstrecken = Fahrstrecken::beim_start(&fahrpaare, &ausstattung.startlagen);
         let antriebsnamen = antriebsnamen_bauen(&fahrpaare);
         sicherheit.fahrpaare_gewechselt(fahrpaare.clone(), Instant::now());
 
@@ -481,11 +482,11 @@ impl Zyklus {
         self.antriebsstaende.clear();
         for nummer in 0..self.fahrstrecken.anzahl() {
             self.antriebsstaende.push(Antriebsstand {
-                position: self.fahrstrecken.position(nummer),
+                lage: self.fahrstrecken.lage(nummer),
                 ziel: self.fahrstrecken.ziel(nummer),
                 bestromt_auf: self.fahrstrecken.bestromt(nummer, Fahrtrichtung::Auf),
                 bestromt_ab: self.fahrstrecken.bestromt(nummer, Fahrtrichtung::Ab),
-                faehrt: self.fahrstrecken.faehrt(nummer),
+                richtung: self.fahrstrecken.richtung(nummer),
             });
         }
     }
@@ -1074,7 +1075,7 @@ mod tests {
             zuordnung,
             verknuepfungen,
             fahrpaare: Fahrpaare::leer(),
-            startpositionen: BTreeMap::new(),
+            startlagen: BTreeMap::new(),
             konfigurationspost: posteingang,
             veroeffentlicher,
             zaehler: Arc::new(Betriebszaehler::default()),

@@ -362,6 +362,117 @@ export function fuellhoehe(prozent) {
 export const FEINSCHRITT = 5;
 
 /**
+ * Eine Uhrzeit als `HH:MM`, aus Unix-Sekunden.
+ *
+ * `null`, wo kein Zeitpunkt bekannt ist — dann sagt der Text das, statt eine
+ * Uhrzeit zu erfinden.
+ */
+export function uhrzeit(sekunden) {
+  if (!Number.isFinite(sekunden)) return null;
+  const zeitpunkt = new Date(sekunden * 1000);
+  if (Number.isNaN(zeitpunkt.getTime())) return null;
+  return `${String(zeitpunkt.getHours()).padStart(2, "0")}:${String(
+    zeitpunkt.getMinutes()
+  ).padStart(2, "0")}`;
+}
+
+/**
+ * Tag und Uhrzeit, für einen Zeitpunkt, der länger her sein kann.
+ *
+ * Der Tag fällt weg, wenn er heute ist — „um 07:14" liest sich am Panel
+ * flüssiger als das volle Datum, und der Fall ist der häufigste. Die Jahreszahl
+ * steht umgekehrt nur da, wenn sie etwas sagt: dieselbe Überlegung wie bei
+ * `datumKurz` in der Konfiguration. Ein Wert vom November ohne Jahr liest sich
+ * wie neulich, auch wenn er vier Jahre alt ist.
+ */
+export function zeitpunkttext(sekunden) {
+  const zeit = uhrzeit(sekunden);
+  if (zeit === null) return null;
+  const tag = new Date(sekunden * 1000);
+  const heute = new Date();
+  const gleicherTag =
+    tag.getFullYear() === heute.getFullYear() &&
+    tag.getMonth() === heute.getMonth() &&
+    tag.getDate() === heute.getDate();
+  if (gleicherTag) return `um ${zeit}`;
+  const datum =
+    `${String(tag.getDate()).padStart(2, "0")}.` +
+    `${String(tag.getMonth() + 1).padStart(2, "0")}.` +
+    (tag.getFullYear() === heute.getFullYear() ? "" : String(tag.getFullYear()));
+  return `am ${datum} um ${zeit}`;
+}
+
+/**
+ * Warum es keine Position gibt — in einem halben Satz, kurz genug für eine
+ * Zeile.
+ *
+ * # Warum das hier steht und nicht im Backend
+ *
+ * Weil hier die Uhr des Panels steht. „Seit dem Neustart" allein ist eine
+ * schwache Auskunft; „seit dem Neustart um 03:12" sagt dem Bediener sofort,
+ * dass nachts der Strom weg war und niemand etwas kaputt gemacht hat. Die
+ * Zeitzone kennt nur der Browser.
+ *
+ * # Warum fünf Sätze und nicht einer
+ *
+ * Weil die Lagen Verschiedenes verlangen: messen, referenzieren, oder gar
+ * nichts. Eine Sammelmeldung zwang bei jedem Vorkommnis zum Raten — das war
+ * der Anlass für diese Funktion.
+ *
+ * @param {string|null} grund  Wie ihn die API liefert
+ * @param {number|null} gestartetAm  Unix-Sekunden des Prozessstarts
+ */
+export function positionsgrundtext(grund, gestartetAm) {
+  switch (grund) {
+    case "nie-referenziert":
+      return "noch nie referenziert";
+    case "fahrdauer-fehlt":
+      return "Fahrdauer fehlt";
+    case "seit-neustart": {
+      const zeit = uhrzeit(gestartetAm);
+      return zeit === null ? "seit dem Neustart" : `seit dem Neustart um ${zeit}`;
+    }
+    case "fahrt-unterbrochen":
+      return "Fahrt wurde unterbrochen";
+    case "fahrdauer-geaendert":
+      return "Fahrdauer wurde geändert";
+    default:
+      // Ein Grund, den diese Oberflaeche nicht kennt, kann nur aus einer
+      // neueren Steuerung stammen. Dann ist „unbekannt" ohne Erklaerung die
+      // Auskunft, die stimmt — geraten wird nicht.
+      return "unbekannt";
+  }
+}
+
+/**
+ * Was mit dieser Lage zu tun ist, als ganzer Satz für den gesperrten Schieber.
+ *
+ * Der Handgriff steht dabei, nicht nur die Diagnose: „referenzieren" heißt
+ * einmal in eine Endlage fahren, „messen" heißt in die Konfiguration gehen.
+ */
+export function positionsgrundhinweis(grund, gestartetAm) {
+  const kurz = positionsgrundtext(grund, gestartetAm);
+  switch (grund) {
+    case "fahrdauer-fehlt":
+      return (
+        `Die Position ist unbekannt: ${kurz}. Ohne sie gibt es keine Position — ` +
+        "nachtragen lässt sie sich in der Konfiguration."
+      );
+    case "seit-neustart":
+      return (
+        `Die Position ist unbekannt: ${kurz}. Dieser Antrieb ist als von Hand ` +
+        "verstellbar eingerichtet, deshalb gilt sie nach jedem Neustart neu. " +
+        "Einmal ganz auf oder ganz zu fahren stellt sie her."
+      );
+    default:
+      return (
+        `Die Position ist unbekannt: ${kurz}. Einmal ganz auf oder ganz zu fahren ` +
+        "stellt sie wieder her; bis dahin sind nur die Endlagen erreichbar."
+      );
+  }
+}
+
+/**
  * Ob sich der Schieber ziehen laesst — und wenn nicht, warum.
  *
  * # Warum der Grund hier entsteht und nicht erst beim Abweisen
@@ -372,27 +483,30 @@ export const FEINSCHRITT = 5;
  * Bediener hat dann schon gezielt und bekommt eine Absage auf etwas, das
  * aussah, als ginge es.
  *
+ * # Warum der Grund aus dem Antriebsstand kommt und nicht mehr geraten wird
+ *
+ * Frueher stand hier eine Fallunterscheidung: erst `fahrdauer_ms` pruefen, dann
+ * „Position unbekannt" fuer alles Uebrige. Damit gab es genau zwei Auskuenfte
+ * fuer fuenf Lagen. Der Grund entsteht jetzt dort, wo die Position
+ * verlorengeht, und wird hier nur noch in einen Satz gesetzt.
+ *
  * @param {object} geraet  Wie ihn die API liefert
- * @returns {{ziehbar: boolean, grund: string|null}}
+ * @param {object|null} stand  Der Antriebsstand aus dem WebSocket, falls es
+ *   einen gibt — er traegt den frischeren Grund
+ * @param {number|null} gestartetAm  Unix-Sekunden des Prozessstarts
+ * @returns {{ziehbar: boolean, grund: string|null, kurz: string|null}}
  */
-export function ziehbarkeit(geraet) {
-  if (!Number.isFinite(geraet?.fahrdauer_ms)) {
-    return {
-      ziehbar: false,
-      grund:
-        "Für diesen Antrieb ist keine Fahrdauer eingetragen — ohne sie gibt es " +
-        "keine Position. Nachtragen lässt sie sich in der Konfiguration.",
-    };
+export function ziehbarkeit(geraet, stand, gestartetAm) {
+  const position = stand ? stand.position_prozent : geraet?.position_prozent;
+  if (typeof position === "number") {
+    return { ziehbar: true, grund: null, kurz: null };
   }
-  if (typeof geraet?.position_prozent !== "number") {
-    return {
-      ziehbar: false,
-      grund:
-        "Die Position ist unbekannt. Einmal ganz auf oder ganz zu fahren " +
-        "stellt sie wieder her; bis dahin sind nur die Endlagen erreichbar.",
-    };
-  }
-  return { ziehbar: true, grund: null };
+  const grund = (stand ? stand.position_grund : geraet?.position_grund) || null;
+  return {
+    ziehbar: false,
+    grund: positionsgrundhinweis(grund, gestartetAm),
+    kurz: positionsgrundtext(grund, gestartetAm),
+  };
 }
 
 // ----- Die Ziehgeste der Zentralbefehle --------------------------------------

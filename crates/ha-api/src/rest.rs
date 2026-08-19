@@ -21,10 +21,11 @@ use serde_json::{json, Value};
 
 use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Gruppe, Rolle, Szene, Ziel};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
+use ha_kern::fahrstrecke::Positionsgrund;
 use ha_kern::quelle::Scanergebnis;
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
 
-use crate::{jetzt, sperren, ws, zugang, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
+use crate::{gestartet_am, jetzt, sperren, ws, zugang, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
 
 /// Alle Wege, geteilt in zwei Router: frei und geschuetzt.
 ///
@@ -622,7 +623,21 @@ async fn raeume_sortieren(
 // ----- Geraete -------------------------------------------------------------
 
 async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
-    let zeilen = sperren(&welt.konfiguration).geraete()?;
+    let (zeilen, gespeichert) = {
+        let konfiguration = sperren(&welt.konfiguration);
+        let zeilen = konfiguration.geraete()?;
+        // Der zuletzt gespeicherte Stand je Geraet. Er geht **immer** mit
+        // hinaus, auch wenn die Position gerade gilt: die Detailansicht
+        // zeigt ihn, wenn sie erklaeren muss, warum sie nicht gilt, und einen
+        // zweiten Endpunkt dafuer zu oeffnen hiesse, denselben Stand zweimal
+        // zu holen.
+        let gespeichert: BTreeMap<i64, ha_konfiguration::AntriebspositionZeile> = konfiguration
+            .antriebspositionen()?
+            .into_iter()
+            .map(|zeile| (zeile.geraet_id, zeile))
+            .collect();
+        (zeilen, gespeichert)
+    };
     let stand = welt.verteiler.lesen();
     let zuordnung = welt.zuordnung();
 
@@ -691,7 +706,18 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // Geber am Rollladen. `null` heisst unbekannt und ist nicht
                 // null Prozent.
                 "antrieb": antriebsname.as_ref().map(|id| id.text()),
-                "position_prozent": antrieb.map(|stand| prozent(stand.position)).unwrap_or(Value::Null),
+                "position_prozent": antrieb.map(|stand| prozent(stand.position())).unwrap_or(Value::Null),
+                // **Warum es keine gibt** — und zwar der konkrete Grund, nicht
+                // „unbekannt". Eine Sammelmeldung zwang den Bediener bei jedem
+                // Vorkommnis zum Raten, ob er messen, referenzieren oder gar
+                // nichts tun muss. `null`, solange es eine Position gibt.
+                "position_grund": antrieb
+                    .and_then(|stand| stand.lage.grund())
+                    .map(Positionsgrund::als_text),
+                // Der zuletzt gespeicherte Stand, datiert. Die Detailansicht
+                // zeigt ihn neben dem Grund: „62 % von gestern abend" ist eine
+                // Auskunft, „unbekannt" allein ist keine.
+                "letzte_position": letzte_position(gespeichert.get(&zeile.id)),
                 "fahrziel_prozent": antrieb.map(|stand| prozent(stand.ziel)).unwrap_or(Value::Null),
                 // Die gemessene Fahrdauer, oder `null`. Ohne sie gibt es keine
                 // Position — die Oberflaeche macht daran ihren Hinweis fest
@@ -712,7 +738,36 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
         })
         .collect();
 
-    Ok(Json(json!({ "stand": stand.stand(), "geraete": geraete })))
+    Ok(Json(json!({
+        "stand": stand.stand(),
+        // Seit wann dieser Prozess laeuft, in Unix-Sekunden. Die Oberflaeche
+        // baut daraus „seit dem Neustart um HH:MM" — sie kennt die Zeitzone
+        // des Panels, dieses Crate nicht.
+        "gestartet_am": gestartet_am(),
+        "geraete": geraete,
+    })))
+}
+
+/// Der zuletzt gespeicherte Stand eines Antriebs, wie die Oberflaeche ihn
+/// anzeigt.
+///
+/// `null`, wo noch nie etwas gespeichert wurde. Die Position steht in
+/// **Prozent** wie ueberall nach aussen; `gespeichert_am` ist `null` bei
+/// Saetzen aus der Zeit vor Schemaversion 12, und die Oberflaeche sagt dann
+/// „Zeitpunkt unbekannt", statt zu raten.
+fn letzte_position(zeile: Option<&ha_konfiguration::AntriebspositionZeile>) -> Value {
+    let Some(zeile) = zeile else {
+        return Value::Null;
+    };
+    json!({
+        "prozent": zeile
+            .position
+            .map(|wert| prozent(Some(wert.clamp(0, 1000) as u16)))
+            .unwrap_or(Value::Null),
+        "richtung": zeile.richtung,
+        "fuhr": zeile.fuhr,
+        "gespeichert_am": zeile.gespeichert_am,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1678,7 +1733,7 @@ async fn szene_abrufen(
             // Projekt steht auf 1.75.
             Ok(ha_kern::befehl::Befehl::FahrenNach { datenpunkt, .. }) => stand
                 .antrieb_von(datenpunkt)
-                .map_or(true, |antrieb| antrieb.position.is_none()),
+                .map_or(true, |antrieb| antrieb.position().is_none()),
             _ => false,
         };
         if ohne_position {

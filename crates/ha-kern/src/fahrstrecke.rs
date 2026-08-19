@@ -71,6 +71,93 @@ pub const OBEN: Promille = 0;
 /// Ganz unten, geschlossen.
 pub const UNTEN: Promille = 1000;
 
+/// Warum es keine Position gibt.
+///
+/// # Warum ein Grund und keine Sammelmeldung
+///
+/// „Die Position ist unbekannt" war die einzige Auskunft, und sie zwang bei
+/// jedem Vorkommnis zum Raten. Die Lagen dahinter sind verschieden und
+/// verlangen Verschiedenes: eine fehlende Fahrdauer geht erst weg, wenn jemand
+/// misst; eine unterbrochene Fahrt schon mit der naechsten Endlagenfahrt; und
+/// ein von Hand verstellbarer Antrieb ist nach **jedem** Neustart so — daran
+/// ist gar nichts kaputt.
+///
+/// Der Grund entsteht deshalb dort, wo die Position verlorengeht, und reist mit
+/// ihr bis in die Oberflaeche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Positionsgrund {
+    /// Seit dem Start war dieser Antrieb nie in einer Endlage, und es gab beim
+    /// Start nichts zu laden.
+    NieReferenziert,
+    /// Keine gemessene Fahrdauer. Ohne Mass gibt es keine Position, in die sich
+    /// eine Zahl uebersetzen liesse.
+    FahrdauerFehlt,
+    /// Beim Start bewusst verworfen: das Geraet ist als von Hand verstellbar
+    /// eingerichtet, also kann jemand zwischen zwei Laeufen gekurbelt haben.
+    SeitNeustart,
+    /// Eine laufende Fahrt wurde von einer Busstoerung unterbrochen. Wie weit
+    /// der Behang dabei noch gekommen ist, weiss niemand.
+    FahrtUnterbrochen,
+    /// Die Fahrdauer wurde geaendert. Jede daraus gerechnete Position waere
+    /// eine Zahl aus der alten Rechnung.
+    FahrdauerGeaendert,
+}
+
+impl Positionsgrund {
+    /// Der Name, unter dem dieser Grund die Oberflaeche erreicht.
+    ///
+    /// Kurz und ohne Umlaute wie jede Kennung in diesem Projekt. Den Satz, den
+    /// ein Mensch liest, baut die Oberflaeche daraus — sie kennt dabei den
+    /// Neustartzeitpunkt, den diese Ebene nicht hat.
+    pub fn als_text(self) -> &'static str {
+        match self {
+            Self::NieReferenziert => "nie-referenziert",
+            Self::FahrdauerFehlt => "fahrdauer-fehlt",
+            Self::SeitNeustart => "seit-neustart",
+            Self::FahrtUnterbrochen => "fahrt-unterbrochen",
+            Self::FahrdauerGeaendert => "fahrdauer-geaendert",
+        }
+    }
+}
+
+/// Wo ein Antrieb steht — oder, wenn das niemand weiss, warum nicht.
+///
+/// **Ein Feld und nicht zwei.** Eine Position neben einem Grund waeren zwei
+/// Angaben, die einander widersprechen koennen: eine Zahl mit Grund daneben
+/// oder ein Nichts ohne. Hier gibt es beides nie zugleich und nie keines von
+/// beiden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Positionslage {
+    Bekannt(Promille),
+    Unbekannt(Positionsgrund),
+}
+
+impl Positionslage {
+    /// Die Position, falls es eine gibt. `None` heisst unbekannt — nicht null.
+    pub fn position(self) -> Option<Promille> {
+        match self {
+            Self::Bekannt(position) => Some(position),
+            Self::Unbekannt(_) => None,
+        }
+    }
+
+    /// Der Grund, falls es keine gibt.
+    pub fn grund(self) -> Option<Positionsgrund> {
+        match self {
+            Self::Bekannt(_) => None,
+            Self::Unbekannt(grund) => Some(grund),
+        }
+    }
+}
+
+impl Default for Positionslage {
+    /// Unbekannt, und zwar mangels Referenzfahrt — die Lage, in der ein
+    /// Antrieb ohne gespeicherten Stand hochkommt.
+    fn default() -> Self {
+        Self::Unbekannt(Positionsgrund::NieReferenziert)
+    }
+}
+
 /// Worauf eine Fahrt zulaeuft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Fahrziel {
@@ -222,6 +309,14 @@ struct Strecke {
     bestromt_auf: Duration,
     /// Dasselbe abwaerts. Siehe [`Strecke::bestromt_auf`].
     bestromt_ab: Duration,
+    /// Warum es gerade keine Position gibt.
+    ///
+    /// Nur von Bedeutung, solange der Bereich offen ist; faellt er zusammen,
+    /// gibt es eine Position und der Grund ist gegenstandslos. Er wird
+    /// trotzdem mitgefuehrt und nicht bei jeder Frage neu hergeleitet: die
+    /// Lagen unterscheiden sich allein durch **ihre Vorgeschichte**, und die
+    /// steht sonst nirgends.
+    grund: Positionsgrund,
 }
 
 impl Strecke {
@@ -234,15 +329,21 @@ impl Strecke {
             richtung: None,
             bestromt_auf: Duration::ZERO,
             bestromt_ab: Duration::ZERO,
+            grund: match fahrdauer {
+                Some(_) => Positionsgrund::NieReferenziert,
+                None => Positionsgrund::FahrdauerFehlt,
+            },
         }
     }
 
-    /// Setzt den Bereich auf den ganzen Weg zurueck: Position unbekannt.
-    fn vergessen(&mut self) {
+    /// Setzt den Bereich auf den ganzen Weg zurueck: Position unbekannt, und
+    /// hier steht, warum.
+    fn vergessen(&mut self, grund: Positionsgrund) {
         self.frueheste = Duration::ZERO;
         self.spaeteste = self.fahrdauer.unwrap_or(Duration::ZERO);
         self.ziel = None;
         self.richtung = None;
+        self.grund = grund;
     }
 
     /// Setzt beide Schranken auf eine gespeicherte Position.
@@ -269,6 +370,11 @@ impl Strecke {
     /// Nur bei **unveraenderter** Fahrdauer: eine neue Fahrdauer heisst, dass
     /// der Nutzer nachgemessen hat, und dann ist jede daraus gerechnete
     /// Position eine Zahl aus der alten Rechnung.
+    ///
+    /// Faellt die Position dabei weg, sagt der Grund das auch so: **geaendert**
+    /// heisst nicht **nie referenziert**. Nur wenn es vorher gar keine
+    /// Fahrdauer gab, wurde auch nichts verworfen — dann bleibt es beim
+    /// Grundsatz.
     fn erben_von(&mut self, alt: &Strecke) {
         // Die Bestromungszaehler ueberdauern jede Umkonfiguration. Sie sind
         // keine Position, sondern rohe Zeit, und eine laufende Messfahrt soll
@@ -279,6 +385,24 @@ impl Strecke {
         if self.fahrdauer == alt.fahrdauer {
             self.frueheste = alt.frueheste;
             self.spaeteste = alt.spaeteste;
+            self.grund = alt.grund;
+        } else if alt.fahrdauer.is_some() {
+            self.grund = Positionsgrund::FahrdauerGeaendert;
+        }
+    }
+
+    /// Wo dieser Antrieb steht — oder warum das niemand weiss.
+    ///
+    /// Ohne Fahrdauer wird der mitgefuehrte Grund **nicht** befragt: es gibt
+    /// dann gar keine Groesse, in der eine Position ausgedrueckt waere, und
+    /// jeder andere Grund waere daneben die kleinere Wahrheit.
+    fn lage(&self) -> Positionslage {
+        if self.fahrdauer.is_none() {
+            return Positionslage::Unbekannt(Positionsgrund::FahrdauerFehlt);
+        }
+        match self.promille() {
+            Some(position) => Positionslage::Bekannt(position),
+            None => Positionslage::Unbekannt(self.grund),
         }
     }
 }
@@ -332,25 +456,36 @@ impl Fahrstrecken {
     /// wegzuwerfen, das noch stimmt.
     ///
     /// Das gilt **nicht allgemein**, und deshalb entscheidet diese Ebene es
-    /// nicht: was hier ankommt, hat die Bedien-Welt bereits geprueft — das
-    /// Geraet ist als nicht von Hand verstellbar eingerichtet, und der
-    /// gespeicherte Stand sagt, dass der Antrieb dabei stillstand. Fuhr er,
-    /// weiss niemand, wie weit er noch gekommen ist, und dann steht der
-    /// Antrieb hier gar nicht erst drin.
+    /// nicht: geprueft hat das die Bedien-Welt, und was hier ankommt, ist ihr
+    /// Urteil — je Antrieb entweder eine Position oder der Grund, warum es
+    /// keine gibt. Der Grund wird uebernommen wie die Position: er ist die
+    /// Auskunft, die der Bediener spaeter liest.
+    ///
+    /// Wer gar nicht vorkommt, bleibt bei dem, was [`Fahrstrecken::neu`]
+    /// gesetzt hat.
     ///
     /// Zugeordnet wird ueber den **Auf-Datenpunkt** und nicht ueber den
     /// Listenplatz: die Nummer eines Antriebs ergibt sich aus der Reihenfolge
     /// der Geraeteliste, und [`Fahrpaare::neu`] verwirft dabei
     /// widerspruechliche Paare. Ein Platz waere nach jeder Umkonfiguration ein
     /// anderer Antrieb.
-    pub fn beim_start(paare: &Fahrpaare, gespeichert: &BTreeMap<DatenpunktId, Promille>) -> Self {
+    pub fn beim_start(
+        paare: &Fahrpaare,
+        gespeichert: &BTreeMap<DatenpunktId, Positionslage>,
+    ) -> Self {
         let mut strecken = Self::neu(paare);
         for (nummer, paar) in paare.alle().enumerate() {
-            let Some(position) = gespeichert.get(&paar.auf) else {
+            let Some(lage) = gespeichert.get(&paar.auf) else {
                 continue;
             };
-            if let Some(strecke) = strecken.strecken.get_mut(nummer) {
-                strecke.gespeicherte_position_uebernehmen(*position);
+            let Some(strecke) = strecken.strecken.get_mut(nummer) else {
+                continue;
+            };
+            match lage {
+                Positionslage::Bekannt(position) => {
+                    strecke.gespeicherte_position_uebernehmen(*position)
+                }
+                Positionslage::Unbekannt(grund) => strecke.vergessen(*grund),
             }
         }
         strecken
@@ -387,8 +522,22 @@ impl Fahrstrecken {
     ///
     /// **Eine Schaetzung aus Fahrdauer, keine Messung** — siehe den Kopf dieses
     /// Moduls. Wer sie herausreicht, sagt das dazu.
+    ///
+    /// Wer die Auskunft anzeigt statt mit ihr zu rechnen, nimmt
+    /// [`Fahrstrecken::lage`]: dort steht bei `None` auch, warum.
     pub fn position(&self, nummer: usize) -> Option<Promille> {
         self.strecken.get(nummer)?.promille()
+    }
+
+    /// Wie [`Fahrstrecken::position`], nur mit dem Grund im Fall „unbekannt".
+    ///
+    /// Ein Antrieb, den es gar nicht gibt, hat keine Vorgeschichte — daher der
+    /// Grundsatz als Antwort.
+    pub fn lage(&self, nummer: usize) -> Positionslage {
+        match self.strecken.get(nummer) {
+            Some(strecke) => strecke.lage(),
+            None => Positionslage::default(),
+        }
     }
 
     /// Das laufende Fahrziel, solange eine Fahrt darauf zulaeuft.
@@ -403,9 +552,17 @@ impl Fahrstrecken {
     /// wer das als Fahrt festhielte, verwuerfe beim naechsten Start eine
     /// Position, die noch stimmt.
     pub fn faehrt(&self, nummer: usize) -> bool {
-        self.strecken
-            .get(nummer)
-            .is_some_and(|strecke| strecke.richtung.is_some())
+        self.richtung(nummer).is_some()
+    }
+
+    /// Wohin dieser Antrieb im letzten Takt bestromt wurde. `None` heisst
+    /// Stillstand.
+    ///
+    /// Die Bedien-Welt haelt die Richtung mit der Position fest: ein Satz aus
+    /// einer laufenden Fahrt bekommt beim naechsten Start einen Zuschlag, und
+    /// der geht in Fahrtrichtung.
+    pub fn richtung(&self, nummer: usize) -> Option<Fahrtrichtung> {
+        self.strecken.get(nummer)?.richtung
     }
 
     /// Was dieser Antrieb je in eine Richtung bestromt wurde — eine Zahl, die
@@ -467,9 +624,10 @@ impl Fahrstrecken {
         Ok(richtung)
     }
 
-    /// Verwirft jede Position. Nach einer Busstoerung.
+    /// Verwirft die Position jedes Antriebs, der gerade **fuhr**. Nach einer
+    /// Busstoerung.
     ///
-    /// # Warum die Position eine Stoerung nicht ueberlebt
+    /// # Warum eine laufende Fahrt die Stoerung nicht ueberlebt
     ///
     /// Waehrend der Toleranz von fuenf Takten zaehlt dieses Modul bestromte
     /// Zeit, von der niemand weiss, ob die Klemmen sie ausgefuehrt haben — der
@@ -480,9 +638,27 @@ impl Fahrstrecken {
     /// sieht genauso aus wie eine, die stimmt, und niemand kann ihr ansehen,
     /// dass sie geraten ist. Die naechste Fahrt in eine Endlage stellt sie
     /// wieder her, und das ist im Alltag taeglich der Fall.
+    ///
+    /// # Warum ein stehender Antrieb seine behaelt
+    ///
+    /// Weil an ihm nichts unsicher geworden ist. Ein Behang, der beim Beginn
+    /// der Stoerung stillstand, bekommt waehrenddessen keinen Strom — die
+    /// Klemme haelt ihn nicht nur nicht, sie schaltet ihn ab. Es gibt keine
+    /// gezaehlte Zeit, die falsch sein koennte, und keinen Weg, den er
+    /// zurueckgelegt haben koennte. Ihn trotzdem zu vergessen war eine
+    /// Sammelabschreibung: nach jedem Netzwerkzucken stand das halbe Haus auf
+    /// „unbekannt" und musste referenziert werden.
+    ///
+    /// Was **jeden** trifft, ist das Fahrziel. Die Sicherheitsschicht haelt in
+    /// der Stoerung alles an; ein Ziel, das sie ueberlebte, liefe danach von
+    /// selbst wieder los.
     pub fn bus_gestoert(&mut self) {
         for strecke in &mut self.strecken {
-            strecke.vergessen();
+            if strecke.richtung.is_some() {
+                strecke.vergessen(Positionsgrund::FahrtUnterbrochen);
+            } else {
+                strecke.ziel = None;
+            }
         }
     }
 
@@ -977,11 +1153,11 @@ mod tests {
         assert_eq!(strecken.ziel(0), None);
     }
 
-    /// Eine Busstoerung macht die Position unbekannt. Waehrend der Toleranz
-    /// wurde Zeit gezaehlt, von der niemand weiss, ob die Klemmen sie
-    /// ausgefuehrt haben.
+    /// Eine Busstoerung macht die Position des **fahrenden** Antriebs
+    /// unbekannt. Waehrend der Toleranz wurde Zeit gezaehlt, von der niemand
+    /// weiss, ob die Klemmen sie ausgefuehrt haben.
     #[test]
-    fn eine_busstoerung_verwirft_die_position() {
+    fn eine_busstoerung_verwirft_die_position_der_laufenden_fahrt() {
         let (mut strecken, start) = anlage(Some(FAHRDAUER));
         fahren(
             &mut strecken,
@@ -994,6 +1170,57 @@ mod tests {
         strecken.bus_gestoert();
         assert_eq!(strecken.position(0), None);
         assert_eq!(strecken.ziel(0), None);
+        assert_eq!(
+            strecken.lage(0),
+            Positionslage::Unbekannt(Positionsgrund::FahrtUnterbrochen)
+        );
+    }
+
+    /// **Und die des stehenden nicht.** Ein Behang, der beim Beginn der
+    /// Stoerung stillstand, bekommt waehrenddessen keinen Strom — es gibt keine
+    /// gezaehlte Zeit, die falsch sein koennte. Ihn mitzuverwerfen hiess: nach
+    /// jedem Netzwerkzucken steht das halbe Haus auf „unbekannt".
+    #[test]
+    fn eine_busstoerung_laesst_den_stehenden_antrieb_in_ruhe() {
+        let (mut strecken, start) = anlage(Some(FAHRDAUER));
+        let (jetzt, _) = fahren(
+            &mut strecken,
+            start,
+            Some(Fahrtrichtung::Auf),
+            FAHRDAUER + FAHRDAUER / 10,
+        );
+        // Der Finger geht, der Behang steht.
+        fahren(&mut strecken, jetzt, None, TAKT * 4);
+        assert_eq!(strecken.position(0), Some(OBEN));
+
+        strecken.bus_gestoert();
+        assert_eq!(strecken.lage(0), Positionslage::Bekannt(OBEN));
+    }
+
+    /// Das **Ziel** faellt auch beim stehenden Antrieb. Die
+    /// Sicherheitsschicht haelt in der Stoerung alles an; ein Ziel, das sie
+    /// ueberlebte, liefe danach von selbst wieder los.
+    #[test]
+    fn eine_busstoerung_verwirft_jedes_ziel() {
+        let (mut strecken, start) = anlage(Some(FAHRDAUER));
+        let (jetzt, _) = fahren(
+            &mut strecken,
+            start,
+            Some(Fahrtrichtung::Auf),
+            FAHRDAUER + FAHRDAUER / 10,
+        );
+        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Fahrtrichtung::Ab));
+        // Noch nicht angelaufen: die Umschaltpause laeuft, es steht alles.
+        fahren(&mut strecken, jetzt, None, TAKT);
+        assert_eq!(strecken.ziel(0), Some(500));
+
+        strecken.bus_gestoert();
+        assert_eq!(strecken.ziel(0), None, "das Ziel hat die Stoerung ueberlebt");
+        assert_eq!(
+            strecken.lage(0),
+            Positionslage::Bekannt(OBEN),
+            "die Position stand still und gilt weiter"
+        );
     }
 
     /// **Die Ausnahme von Sicherheitsregel 4.** Ein Antrieb, den niemand von
@@ -1002,7 +1229,7 @@ mod tests {
     fn eine_gespeicherte_position_gilt_beim_start() {
         let paare = paare(Some(FAHRDAUER));
         let mut strecken =
-            Fahrstrecken::beim_start(&paare, &BTreeMap::from([(DatenpunktId::neu("r.auf"), 500)]));
+            Fahrstrecken::beim_start(&paare, &BTreeMap::from([(DatenpunktId::neu("r.auf"), Positionslage::Bekannt(500))]));
 
         assert_eq!(strecken.position(0), Some(500));
 
@@ -1025,7 +1252,7 @@ mod tests {
     fn eine_gespeicherte_position_ohne_fahrdauer_gilt_nicht() {
         let strecken = Fahrstrecken::beim_start(
             &paare(None),
-            &BTreeMap::from([(DatenpunktId::neu("r.auf"), 500)]),
+            &BTreeMap::from([(DatenpunktId::neu("r.auf"), Positionslage::Bekannt(500))]),
         );
 
         assert_eq!(strecken.position(0), None);
@@ -1041,7 +1268,7 @@ mod tests {
         // Listenplatz eines anderen Antriebs landen.
         let fremd = Fahrstrecken::beim_start(
             &paare(Some(FAHRDAUER)),
-            &BTreeMap::from([(DatenpunktId::neu("r.west.auf"), 500)]),
+            &BTreeMap::from([(DatenpunktId::neu("r.west.auf"), Positionslage::Bekannt(500))]),
         );
         assert_eq!(fremd.position(0), None);
     }

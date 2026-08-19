@@ -1212,7 +1212,20 @@ dialog h2 {
 }
 
 .detail-zustand {
-  margin: 0 0 var(--abstand-gross);
+  margin: 0;
+}
+
+/*
+ * Warum es keine Position gibt, samt letztem gespeicherten Wert.
+ *
+ * Steht direkt unter dem Strich, wo sonst nichts stuende — die Frage „warum
+ * steht da kein Prozentwert" entsteht genau dort. Nur sichtbar, solange es
+ * keine Position gibt; sonst waere es eine Zeile, die staendig da ist und
+ * nichts sagt.
+ */
+.detail-grund {
+  margin: var(--abstand-klein) 0 0;
+  text-wrap: balance;
 }
 
 .detail-fein,

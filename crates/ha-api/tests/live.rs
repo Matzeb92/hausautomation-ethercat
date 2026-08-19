@@ -157,11 +157,11 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
     // Sekunden abwaerts bestromt wurde. Genau die Lage waehrend einer Messung.
     aufbau.antriebe_melden(
         &[ha_kern::verteilung::Antriebsstand {
-            position: None,
+            lage: ha_kern::fahrstrecke::Positionslage::default(),
             ziel: None,
             bestromt_auf: Duration::ZERO,
             bestromt_ab: Duration::from_millis(8_000),
-            faehrt: true,
+            richtung: Some(ha_kern::befehl::Fahrtrichtung::Ab),
         }],
         &["rollladen.sued.auf"],
     );
@@ -177,6 +177,11 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
     // Und sie steht **neben** der Position, nicht an ihrer Stelle: gemessen
     // wird gerade der Antrieb, der noch keine hat.
     assert_eq!(antrieb["position_prozent"], Value::Null);
+    // Mit dem Grund daneben, und zwar live: eine Busstörung macht aus einer
+    // bekannten Position eine unbekannte, während die Bedienseite offen steht.
+    // Käme der Grund nur beim Laden mit, stünde dort danach ein Strich ohne
+    // Erklärung.
+    assert_eq!(antrieb["position_grund"], json!("nie-referenziert"));
     // Und er traegt seinen Namen: darueber findet die Oberflaeche ihn wieder,
     // nicht ueber den Platz in der Liste.
     assert_eq!(antrieb["antrieb"], json!("rollladen.sued.auf"));

@@ -21,6 +21,7 @@ mod gemeinsam;
 
 use std::time::{Duration, Instant};
 
+use ha_kern::befehl::Fahrtrichtung;
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Wert};
 
 use gemeinsam::{aufbauen_mit_kalibrierten_wandtastern, aufbauen_nach_neustart};
@@ -40,7 +41,7 @@ fn position(anlage: &Anlage) -> Option<u16> {
         .verteiler
         .lesen()
         .antrieb_von(&DatenpunktId::neu(ANTRIEB_AUF))
-        .and_then(|stand| stand.position)
+        .and_then(|stand| stand.position())
 }
 
 fn takte(anlage: &mut Anlage, jetzt: Instant, anzahl: u32) -> Instant {
@@ -343,12 +344,12 @@ fn eine_busstoerung_beendet_die_geste_ohne_sie_zu_deuten() {
 /// Promille festgehalten wurde: die Anlage kommt mit genau dieser Position
 /// hoch, ohne dass jemand eine Referenzfahrt machen müsste.
 ///
-/// Geprüft wird die **ganze Kette** — Datenbank, `startpositionen_lesen`,
+/// Geprüft wird die **ganze Kette** — Datenbank, `startlagen_lesen`,
 /// `Ausstattung`, `Fahrstrecken::beim_start` —, so wie `main.rs` sie beim
 /// Anlauf durchläuft.
 #[test]
 fn eine_gespeicherte_position_steht_nach_dem_start_bereit() {
-    let (mut anlage, _) = aufbauen_nach_neustart(FAHRDAUER, ABSCHALTGRENZE, (500, false));
+    let (mut anlage, _) = aufbauen_nach_neustart(FAHRDAUER, ABSCHALTGRENZE, (500, None));
     let jetzt = takte(&mut anlage, Instant::now(), 2);
 
     assert_eq!(
@@ -371,20 +372,25 @@ fn eine_gespeicherte_position_steht_nach_dem_start_bereit() {
     );
 }
 
-/// **Fuhr der Antrieb, gilt die Position nicht.** Stirbt der Prozess mitten in
-/// der Fahrt, weiß niemand, wie weit der Behang noch gekommen ist — dann ist
-/// „unbekannt" die einzige ehrliche Auskunft.
+/// **Fuhr der Antrieb, gilt die Position mit Zuschlag.** Er kann sich ohne
+/// Strom nicht bewegen, und die Klemme hat ihn nach 100 ms abgeschaltet — was
+/// fehlt, ist ein Prozent Schreibschritt und dieser Nachlauf, nicht die
+/// Position.
 ///
-/// Derselbe Aufbau wie oben, nur mit gesetzter Fahrtmarke.
+/// Derselbe Aufbau wie oben, nur mit laufender Abwärtsfahrt. Wie groß der
+/// Zuschlag genau ausfällt, steht in `ha-api/tests/startposition.rs`; hier
+/// zählt, dass er die Kette überhaupt durchläuft und in die richtige Richtung
+/// geht.
 #[test]
-fn eine_position_aus_einer_abgebrochenen_fahrt_gilt_nicht() {
-    let (mut anlage, _) = aufbauen_nach_neustart(FAHRDAUER, ABSCHALTGRENZE, (500, true));
+fn eine_position_aus_einer_abgebrochenen_fahrt_gilt_mit_zuschlag() {
+    let (mut anlage, _) =
+        aufbauen_nach_neustart(FAHRDAUER, ABSCHALTGRENZE, (500, Some(Fahrtrichtung::Ab)));
     takte(&mut anlage, Instant::now(), 2);
 
-    assert_eq!(
-        position(&anlage),
-        None,
-        "die Position einer abgebrochenen Fahrt wurde übernommen"
+    let geladen = position(&anlage).expect("die Position einer Fahrt wurde verworfen");
+    assert!(
+        (501..=530).contains(&geladen),
+        "geladen wurde {geladen} statt eines kleinen Zuschlags oberhalb von 500"
     );
 }
 

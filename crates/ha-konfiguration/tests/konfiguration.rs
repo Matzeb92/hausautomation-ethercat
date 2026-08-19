@@ -845,7 +845,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -953,7 +953,7 @@ fn die_position_wird_gespeichert_aber_nicht_gesichert() {
     let id = rollladen_anlegen(&mut konfiguration);
 
     konfiguration
-        .antriebsposition_sichern(id, Some(500), false)
+        .antriebsposition_sichern(id, Some(500), None, 1000)
         .expect("sichern");
     let zeilen = konfiguration.antriebspositionen().expect("lesen");
     assert_eq!(zeilen.len(), 1);
@@ -961,13 +961,20 @@ fn die_position_wird_gespeichert_aber_nicht_gesichert() {
     assert_eq!(zeilen[0].position, Some(500));
     assert!(!zeilen[0].fuhr);
 
+    assert_eq!(zeilen[0].richtung, None, "im Stillstand keine Richtung");
+    assert_eq!(zeilen[0].gespeichert_am, Some(1000));
+
     // Zweimal sichern legt keine zweite Zeile an, sondern schreibt fort.
     konfiguration
-        .antriebsposition_sichern(id, Some(500), true)
+        .antriebsposition_sichern(id, Some(500), Some("ab"), 2000)
         .expect("sichern");
     let zeilen = konfiguration.antriebspositionen().expect("lesen");
     assert_eq!(zeilen.len(), 1);
+    // `fuhr` ergibt sich aus der Richtung — zwei Angaben, die dasselbe sagen,
+    // könnten auseinanderlaufen.
     assert!(zeilen[0].fuhr);
+    assert_eq!(zeilen[0].richtung.as_deref(), Some("ab"));
+    assert_eq!(zeilen[0].gespeichert_am, Some(2000));
 
     // Eine Sicherung von gestern brächte sonst die Rollladenstellung von
     // gestern zurück.
@@ -1002,7 +1009,7 @@ fn von_hand_verstellbar_wirft_die_gespeicherte_position_weg() {
         )
         .expect("ändern");
     konfiguration
-        .antriebsposition_sichern(id, Some(500), false)
+        .antriebsposition_sichern(id, Some(500), None, 1000)
         .expect("sichern");
 
     // Eine Änderung, die die Angabe nicht anfasst, lässt die Position stehen.
