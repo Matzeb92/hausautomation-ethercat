@@ -50,6 +50,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 use ha_geraete::{Geraeteart, Rolle};
+use ha_kern::ablehnung::Ablehnungsbuch;
 use ha_kern::befehl::{Absender, Fahrtrichtung};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
@@ -120,6 +121,12 @@ pub struct Bedienwelt {
     standgeber: Standgeber,
     scanauftrag: Arc<Scanauftrag>,
     aufsicht: Arc<Busaufsicht>,
+    /// Warum der Zyklus zuletzt einen Befehl abgelehnt hat.
+    ///
+    /// Der Zaehler daneben sagt **dass**, dieses Buch sagt **warum**. Gelesen
+    /// wird es im Abholtakt von [`ws::verteilen`] — dort faellt eine gestiegene
+    /// Nummer auf, und der Grund geht als Meldung an alle Browser.
+    ablehnungen: Arc<Ablehnungsbuch>,
     bus: Bus,
     /// Nummer des zuletzt verarbeiteten Scanergebnisses.
     ///
@@ -202,6 +209,7 @@ impl Bedienwelt {
         standgeber: Standgeber,
         scanauftrag: Arc<Scanauftrag>,
         aufsicht: Arc<Busaufsicht>,
+        ablehnungen: Arc<Ablehnungsbuch>,
         bus: Bus,
         zuordnung: Zuordnung,
         fahrpaare: Fahrpaare,
@@ -226,6 +234,7 @@ impl Bedienwelt {
             standgeber,
             scanauftrag,
             aufsicht,
+            ablehnungen,
             bus,
             verarbeiteter_scan: Mutex::new(verarbeiteter_scan),
             zuordnung: Mutex::new(Arc::new(zuordnung)),

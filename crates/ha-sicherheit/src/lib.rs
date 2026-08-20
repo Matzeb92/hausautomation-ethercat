@@ -736,6 +736,19 @@ pub enum Sicherheitsfehler {
     Abgelehnt(&'static str),
 }
 
+impl Sicherheitsfehler {
+    /// Der Wortlaut ohne den Vorsatz „Befehl abgelehnt".
+    ///
+    /// Damit reist der Grund aus dem Takt heraus, **ohne dass etwas angelegt
+    /// wird**: er steht im Programmtext, und was hier herauskommt, ist ein
+    /// Zeiger darauf. Siehe `ha_kern::ablehnung`.
+    pub fn grund(&self) -> &'static str {
+        match self {
+            Self::Abgelehnt(grund) => grund,
+        }
+    }
+}
+
 impl fmt::Display for Sicherheitsfehler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

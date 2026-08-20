@@ -43,6 +43,13 @@ use crate::{Bedienwelt, ABHOLTAKT};
 pub async fn verteilen(welt: Arc<Bedienwelt>) {
     let mut letzter = welt.verteiler.lesen();
     let mut letzter_busstand = welt.aufsicht.stand();
+    // Was beim Start schon im Buch stand, ist nicht neu. Ohne diesen Anfangs-
+    // wert bekaeme jeder Browser beim Verbinden die letzte Ablehnung noch
+    // einmal — auch die von gestern Abend.
+    let mut letzte_ablehnung = welt
+        .ablehnungen
+        .juengste()
+        .map_or(0, |ablehnung| ablehnung.stand);
     let mut takt = tokio::time::interval(ABHOLTAKT);
     takt.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -63,6 +70,35 @@ pub async fn verteilen(welt: Arc<Bedienwelt>) {
                 })
                 .to_string(),
             );
+        }
+
+        // Ein abgelehnter Befehl. Der Zaehler sagte bisher nur, **dass** einer
+        // abgelehnt wurde; hier faehrt der Grund mit und landet im
+        // Meldungsstapel der Oberflaeche.
+        //
+        // Ueber denselben Weg wie alles andere und nicht ueber eine Antwort auf
+        // die urspruengliche Anfrage: die ist laengst mit „angenommen"
+        // beantwortet, denn zwischen dem Absetzen und dem Takt, der ablehnt,
+        // liegt die Befehlsqueue. Und **alle** Browser sollen es sehen: wer am
+        // Panel steht, hat unter Umstaenden ein anderes Geraet in der Hand.
+        if let Some(ablehnung) = welt.ablehnungen.juengste() {
+            if ablehnung.stand > letzte_ablehnung {
+                // Wie viele seit dem letzten Blick — die Luecke in der Nummer.
+                // Bei einer Bedienung im Sekundentakt ist das immer eins; wer
+                // eine Sicherheitsregel automatisiert anrennt, sieht es hier.
+                let uebersprungen = ablehnung.stand - letzte_ablehnung - 1;
+                letzte_ablehnung = ablehnung.stand;
+                let _ = welt.live.send(
+                    json!({
+                        "art": "ablehnung",
+                        "stand": ablehnung.stand,
+                        "grund": ablehnung.grund,
+                        "datenpunkt": ablehnung.datenpunkt,
+                        "uebersprungen": uebersprungen,
+                    })
+                    .to_string(),
+                );
+            }
         }
 
         let jetzt = welt.verteiler.lesen();

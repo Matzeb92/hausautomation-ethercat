@@ -11,6 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ha_kern::ablehnung::ablehnungen_starten;
 use ha_kern::befehl::{befehlsqueue, Absender, Fahrtrichtung};
 use ha_kern::datenpunkt::{Kanaladresse, QuellenId, Wert};
 use ha_kern::fahrpaar::Fahrpaare;
@@ -440,6 +441,7 @@ fn verdrahten(
     let zaehler = Arc::new(Betriebszaehler::default());
     let aufsicht = Busaufsicht::neu();
     let scanauftrag = Scanauftrag::neu();
+    let (_ablehnungsbuch, ablehnungen) = ablehnungen_starten();
 
     // Gestoert, bevor der erste Takt gelaufen ist: das Band steht damit, bevor
     // der erste Browser fragt.
@@ -460,6 +462,7 @@ fn verdrahten(
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
+        ablehnungen,
         scanauftrag: Arc::clone(&scanauftrag),
         aufsicht: Arc::clone(&aufsicht),
         regeln,

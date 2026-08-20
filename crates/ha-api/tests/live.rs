@@ -186,3 +186,64 @@ async fn der_antriebsstand_traegt_die_bestromte_zeit() {
     // nicht ueber den Platz in der Liste.
     assert_eq!(antrieb["antrieb"], json!("rollladen.sued.auf"));
 }
+
+/// **Der Grund einer Ablehnung erreicht den Browser.**
+///
+/// Bis hierher war eine abgelehnte Bedienung nur eine Zahl in
+/// `Betriebszaehler::abgelehnte_befehle` — am Panel blieb ein Bedienelement
+/// stehen, und niemand erfuhr, woran es lag. Der Zaehler sagt **dass**, dieser
+/// Weg sagt **warum**.
+///
+/// Geprueft wird der ganze Weg: der Vermerk aus dem Takt, der Abholtakt der
+/// Bedien-Welt und die Nachricht auf der Leitung.
+#[tokio::test(flavor = "multi_thread")]
+async fn der_grund_einer_ablehnung_erreicht_den_client() {
+    let mut aufbau = gemeinsam::aufbauen();
+    let adresse = freier_port();
+
+    let bedienwelt = Arc::clone(&aufbau.bedienwelt);
+    let weiterlaufen = Arc::new(AtomicBool::new(true));
+    let signal = Arc::clone(&weiterlaufen);
+    let horcher = ha_api::adresse_belegen(adresse).expect("Adresse belegbar");
+    thread::Builder::new()
+        .name(String::from("testserver"))
+        .spawn(move || {
+            let _ = ha_api::bedienen(bedienwelt, horcher, signal);
+        })
+        .expect("Thread startbar");
+
+    let (mut verbindung, _) = verbinden(adresse).await;
+    let vollbild = naechste_nachricht(&mut verbindung).await;
+    assert_eq!(vollbild["art"], json!("vollbild"));
+
+    // Der „Buszyklus" lehnt ab — mit demselben Wortlaut, den die
+    // Sicherheitsschicht benutzt.
+    aufbau.ablehnungen.vermerken(
+        "der Ausgang gehört zu einem Antrieb und lässt sich nur fahren, nicht schalten",
+        AUSGANG,
+    );
+
+    let meldung = naechste_nachricht(&mut verbindung).await;
+    assert_eq!(meldung["art"], json!("ablehnung"));
+    assert_eq!(
+        meldung["grund"],
+        json!("der Ausgang gehört zu einem Antrieb und lässt sich nur fahren, nicht schalten"),
+        "der Grund fehlt oder ist verstuemmelt: {meldung}"
+    );
+    // Wem der Befehl galt: ohne das muesste der Bediener in einer Anlage mit
+    // zweihundert Kanaelen raten, welcher gemeint war.
+    assert_eq!(meldung["datenpunkt"], json!(AUSGANG));
+    assert_eq!(meldung["stand"], json!(1));
+    assert_eq!(meldung["uebersprungen"], json!(0));
+
+    // Eine zweite Ablehnung ist eine zweite Meldung — sie ersetzt die erste
+    // nicht. Am Panel stapeln sich beide, wie `docs/gestaltung.md` es verlangt.
+    aufbau
+        .ablehnungen
+        .vermerken("der Datenpunkt gehört zu keinem Antrieb", ANDERER_AUSGANG);
+
+    let zweite = naechste_nachricht(&mut verbindung).await;
+    assert_eq!(zweite["art"], json!("ablehnung"));
+    assert_eq!(zweite["datenpunkt"], json!(ANDERER_AUSGANG));
+    assert_eq!(zweite["stand"], json!(2));
+}

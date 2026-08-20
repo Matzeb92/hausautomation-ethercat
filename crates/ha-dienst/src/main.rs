@@ -33,6 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod anlauf;
 
 use ha_api::{Bedienwelt, Bus};
+use ha_kern::ablehnung::ablehnungen_starten;
 use ha_kern::befehl::befehlsqueue;
 use ha_kern::quelle::{Busaufsicht, Quelle, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler};
@@ -221,6 +222,10 @@ fn starten() -> Result<(), Box<dyn Error>> {
     let (standgeber, konfigurationspost) = konfigurationspost();
     let (verteiler, veroeffentlicher) = verteilung_starten();
     let zaehler = Arc::new(Betriebszaehler::default());
+    // Der Zaehler sagt, **dass** ein Befehl abgelehnt wurde; das Buch sagt,
+    // **warum**. Beides geht getrennt in den Zyklus und kommt in der
+    // Bedien-Welt wieder zusammen.
+    let (ablehnungsbuch, ablehnungsschreiber) = ablehnungen_starten();
     let scanauftrag = Scanauftrag::neu();
     // Der geteilte Blick auf die Gesundheit des Busses: der Zyklus schreibt,
     // die Bedien-Welt liest. Ohne ihn wuesste die Oberflaeche nicht, warum
@@ -271,6 +276,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         konfigurationspost,
         veroeffentlicher,
         zaehler: Arc::clone(&zaehler),
+        ablehnungen: ablehnungsschreiber,
         scanauftrag: Arc::clone(&scanauftrag),
         aufsicht: Arc::clone(&aufsicht),
         regeln: Busregeln::default(),
@@ -284,6 +290,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         standgeber,
         scanauftrag,
         aufsicht,
+        ablehnungsbuch,
         Bus {
             id: bus_id,
             quellen_id: kennung.text().to_owned(),

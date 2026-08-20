@@ -150,12 +150,35 @@ Neuere Sicherungen bleiben abgewiesen. Das ist richtig so.
 
 **Eigener Auftrag.**
 
-### Ein abgelehnter Befehl wird nur gezählt, nicht erklärt
+### ~~Ein abgelehnter Befehl wird nur gezählt, nicht erklärt~~ — geschlossen
 
 Mit den Fahrregeln kann die Sicherheitsschicht Befehle ablehnen. Der Zyklus
-zählt das in `Betriebszaehler::abgelehnte_befehle` und läuft weiter; **der
-Grund geht dabei verloren.** Der Zähler wohnt im Kern, und der kennt
-`ha-sicherheit` nicht.
+zählte das in `Betriebszaehler::abgelehnte_befehle` und lief weiter; **der
+Grund ging dabei verloren.** Am Panel blieb ein Bedienelement stehen, und
+niemand erfuhr, woran es lag.
+
+**Geschlossen mit `ha_kern::ablehnung`.** Der Zähler sagt weiterhin *dass*, das
+`Ablehnungsbuch` daneben sagt *warum*. Der Weg heraus geht über denselben
+WebSocket wie alles andere und landet als Fehlermeldung im Meldungsstapel —
+also dort, wo sie stehen bleibt, bis jemand sie wegklickt.
+
+Das vermeintliche Hindernis — „der Zähler wohnt im Kern, und der kennt
+`ha-sicherheit` nicht" — trug nicht: der Kern muss den Fehlertyp gar nicht
+kennen. `Sicherheitsfehler::Abgelehnt` trägt seinen Grund schon immer als
+`&'static str`, und der Kern reicht eine Zeichenkette weiter, ohne sie zu
+deuten. Die Abhängigkeitsrichtung bleibt, wie sie war.
+
+**Im Takt wird dabei nichts angelegt.** Der Grund steht im Programmtext, es
+gibt nichts zusammenzusetzen; der Datenpunktname wandert per `clear` und
+`push_str` in einen `String`, der seine Kapazität behält, und der `Arc` wird
+nach demselben Puffertausch wiederverwendet, den `Veroeffentlicher` schon
+benutzt. Nach dem Einschwingen kostet eine Ablehnung einen Zeigertausch und ein
+memcpy — keine Allokation, keine Freigabe. Nachgewiesen in
+`ablehnung::tests::ab_dem_dritten_vermerk_wird_der_puffer_wiederverwendet`.
+
+Veröffentlicht wird nur die **jüngste** Ablehnung samt laufender Nummer. Kommen
+zwei zwischen zwei Abholungen, sieht die Oberfläche die neuere und meldet über
+die Lücke in der Nummer, dass sie eine verpasst hat.
 
 Die Fälle, die den Nutzer heute treffen könnten, sind deshalb **vorverlegt**:
 jeder Schreibvorgang an der Konfiguration läuft durch den Stimmigkeitstrichter
@@ -170,11 +193,15 @@ nichts und kann deshalb nicht über den Stand abgenommen werden. Er wird in
 mit demselben Kode wie der Trichter, weil es für den Bediener dieselbe Lage
 ist.
 
-Was bleibt, ist der Rest: eine Ablehnung, die **zur Laufzeit** entsteht — etwa
-weil zwei Bedienstellen sich überholen. Sie ist heute nur eine Zahl.
+Beides bleibt, wie es ist: was sich vorverlegen lässt, wird weiter vorverlegt.
+Eine Meldung beim Speichern ist besser als eine im Betrieb, weil sie dort
+ankommt, wo jemand gerade etwas eingerichtet hat.
 
-**Zu schließen mit dem strukturierten Logging** (nächster Abschnitt) und mit
-der Bedienung, die den Fahrbefehl absetzt.
+Was der neue Weg trägt, ist der Rest: eine Ablehnung, die **zur Laufzeit**
+entsteht — etwa weil zwei Bedienstellen sich überholen, oder weil ein Fahrziel
+auf einen Antrieb trifft, dessen Position seit einer Busstörung unbekannt ist.
+Sie war nur eine Zahl; jetzt trägt sie ihren Grund und den Datenpunkt, dem der
+Befehl galt.
 
 ### Die Abschaltgrenze schützt eine Fahrt, nicht eine Folge von Fahrten
 

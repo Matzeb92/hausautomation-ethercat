@@ -17,6 +17,7 @@ use std::time::Duration;
 use axum::Router;
 
 use ha_api::{Bedienwelt, Bus};
+use ha_kern::ablehnung::{ablehnungen_starten, Ablehnungsschreiber};
 use ha_kern::befehl::{befehlsqueue, Befehl, Empfaenger};
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
 use ha_kern::quelle::{Busaufsicht, Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Scanauftrag};
@@ -61,6 +62,9 @@ pub struct Aufbau {
     /// Der Scanauftrag, ueber den der Zyklus ein Ergebnis meldet — auch ein
     /// unaufgefordertes, wie nach einer ueberstandenen Stoerung.
     pub scanauftrag: Arc<Scanauftrag>,
+    /// Die Schreibseite des Ablehnungsbuchs — sonst im Zyklus. Ein Test
+    /// vermerkt damit eine Ablehnung, ohne einen Zyklus zu haben.
+    pub ablehnungen: Ablehnungsschreiber,
     befehle: Empfaenger,
     abbild: Zustandsabbild,
     recht: Schreibrecht,
@@ -210,6 +214,9 @@ pub fn aufbauen_mit(funde: Vec<Kanalfund>) -> Aufbau {
     // dann immer noch sagen koennen, was los ist.
     let aufsicht = Busaufsicht::neu();
     let scanauftrag = Scanauftrag::neu();
+    // Die Schreibseite gehoert sonst dem Zyklus, den es hier nicht gibt. Ein
+    // Test, der eine Ablehnung braucht, vermerkt sie ueber `Aufbau::ablehnungen`.
+    let (ablehnungsbuch, ablehnungen) = ablehnungen_starten();
     let bedienwelt = Bedienwelt::neu(
         konfiguration,
         verteiler,
@@ -218,6 +225,7 @@ pub fn aufbauen_mit(funde: Vec<Kanalfund>) -> Aufbau {
         standgeber,
         Arc::clone(&scanauftrag),
         Arc::clone(&aufsicht),
+        ablehnungsbuch,
         Bus {
             id: bus_id,
             quellen_id: String::from("mock"),
@@ -234,6 +242,7 @@ pub fn aufbauen_mit(funde: Vec<Kanalfund>) -> Aufbau {
         bedienwelt,
         aufsicht,
         scanauftrag,
+        ablehnungen,
         befehle: empfaenger,
         abbild,
         recht,

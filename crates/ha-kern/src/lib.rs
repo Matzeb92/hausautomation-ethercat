@@ -4,6 +4,7 @@
 //! Crate des Projekts ab und kennt weder Klemmen noch Bytes noch Bits.
 //! Begruendung in `docs/architektur.md`, Abschnitt "Abhaengigkeitsregeln".
 
+pub mod ablehnung;
 pub mod befehl;
 pub mod datenpunkt;
 pub mod fahrpaar;

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ha_kern::ablehnung::Ablehnungsschreiber;
 use ha_kern::befehl::{Absender, Befehl, Empfaenger, Fahrt, Fahrtrichtung, Hoechstdauer};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::Fahrpaare;
@@ -128,6 +129,22 @@ pub struct Zyklus {
     konfigurationspost: Standposteingang,
     veroeffentlicher: Veroeffentlicher,
     zaehler: Arc<Betriebszaehler>,
+    /// Wohin der Grund einer Ablehnung geht.
+    ///
+    /// Der Zaehler daneben sagt **dass**, dieser Schreiber sagt **warum**.
+    /// Beides zusammen, weil eine Zahl ohne Grund am Panel niemandem hilft
+    /// und ein Grund ohne Zahl verschweigt, wie oft es schon passiert ist.
+    ablehnungen: Ablehnungsschreiber,
+    /// Der Datenpunkt des Befehls, der gerade geprueft wird.
+    ///
+    /// Ein Feld und keine Ortsvariable, aus demselben Grund wie
+    /// `antriebsstaende`: er wird vor jedem Befehl neu befuellt, behaelt dabei
+    /// seine Kapazitaet und allokiert nach dem ersten Mal nicht mehr.
+    ///
+    /// Gebraucht wird er, weil `Sicherheitsschicht::anwenden` den Befehl
+    /// **verbraucht**: nach der Ablehnung gibt es ihn nicht mehr, und wem sie
+    /// galt, waere ohne diese Abschrift nicht mehr zu sagen.
+    gepruefter_datenpunkt: String,
     scanauftrag: Arc<Scanauftrag>,
     aufsicht: Arc<Busaufsicht>,
     regeln: Busregeln,
@@ -172,6 +189,8 @@ pub struct Ausstattung {
     pub konfigurationspost: Standposteingang,
     pub veroeffentlicher: Veroeffentlicher,
     pub zaehler: Arc<Betriebszaehler>,
+    /// Wohin der Grund einer Ablehnung geht. Siehe `ha_kern::ablehnung`.
+    pub ablehnungen: Ablehnungsschreiber,
     pub scanauftrag: Arc<Scanauftrag>,
     pub aufsicht: Arc<Busaufsicht>,
     pub regeln: Busregeln,
@@ -204,6 +223,8 @@ impl Zyklus {
             konfigurationspost: ausstattung.konfigurationspost,
             veroeffentlicher: ausstattung.veroeffentlicher,
             zaehler: ausstattung.zaehler,
+            ablehnungen: ausstattung.ablehnungen,
+            gepruefter_datenpunkt: String::new(),
             scanauftrag: ausstattung.scanauftrag,
             aufsicht: ausstattung.aufsicht,
             wartezeit: ausstattung.regeln.erste_wartezeit,
@@ -319,8 +340,22 @@ impl Zyklus {
             // Ablehnung ein gewoehnlicher Vorgang: wer einen Rollladenausgang
             // schalten will, bekommt ein Nein, und das Haus laeuft weiter. Ein
             // Bedienfehler darf nicht die Anlage abschalten.
-            if self.sicherheit.anwenden(befehl, jetzt).is_err() {
+            // Wem der Befehl galt, **vor** dem Anwenden abschreiben: `anwenden`
+            // verbraucht ihn, und nach der Ablehnung waere nicht mehr zu sagen,
+            // welcher Ausgang gemeint war. Ein `clear` und ein `push_str` in
+            // einen Puffer, der seine Kapazitaet behaelt — im Takt wird nichts
+            // angelegt.
+            self.gepruefter_datenpunkt.clear();
+            self.gepruefter_datenpunkt
+                .push_str(befehl.datenpunkt().text());
+
+            if let Err(fehler) = self.sicherheit.anwenden(befehl, jetzt) {
+                // Zaehlen sagt **dass**, vermerken sagt **warum**. Ohne das
+                // Zweite stand am Panel ein Bedienelement still, und niemand
+                // erfuhr, woran es lag.
                 self.zaehler.befehl_abgelehnt();
+                self.ablehnungen
+                    .vermerken(fehler.grund(), &self.gepruefter_datenpunkt);
             }
         }
 
@@ -500,6 +535,8 @@ impl Zyklus {
     fn fahrziel_aufloesen(&mut self, datenpunkt: &DatenpunktId, ziel: u16) {
         let Some(nummer) = self.fahrpaare.nummer(datenpunkt) else {
             self.zaehler.befehl_abgelehnt();
+            self.ablehnungen
+                .vermerken("der Datenpunkt gehört zu keinem Antrieb", datenpunkt.text());
             return;
         };
 
@@ -527,7 +564,13 @@ impl Zyklus {
                     dauer: Hoechstdauer::Voll,
                 });
             }
-            Err(_) => self.zaehler.befehl_abgelehnt(),
+            Err(fehler) => {
+                self.zaehler.befehl_abgelehnt();
+                // `Fahrzielfehler` traegt seine Begruendung ebenfalls im
+                // Programmtext — nichts zusammenzusetzen, nichts anzulegen.
+                self.ablehnungen
+                    .vermerken(fehler.grund(), datenpunkt.text());
+            }
         }
     }
 
@@ -858,6 +901,7 @@ mod tests {
 
     use std::collections::BTreeMap;
 
+    use ha_kern::ablehnung::ablehnungen_starten;
     use ha_kern::befehl::{befehlsqueue, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
     use ha_kern::quelle::{Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quellenzustand};
@@ -1089,6 +1133,7 @@ mod tests {
         let (geber, posteingang) = konfigurationspost();
         let aufsicht = Busaufsicht::neu();
         let scanauftrag = Scanauftrag::neu();
+        let (_ablehnungsbuch, ablehnungsschreiber) = ablehnungen_starten();
 
         let zyklus = Zyklus::neu(Ausstattung {
             quelle: Box::new(quelle),
@@ -1103,6 +1148,7 @@ mod tests {
             konfigurationspost: posteingang,
             veroeffentlicher,
             zaehler: Arc::new(Betriebszaehler::default()),
+            ablehnungen: ablehnungsschreiber,
             scanauftrag: Arc::clone(&scanauftrag),
             aufsicht: Arc::clone(&aufsicht),
             regeln,

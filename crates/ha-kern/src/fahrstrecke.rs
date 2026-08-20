@@ -221,21 +221,33 @@ pub enum Fahrzielfehler {
     PositionUnbekannt,
 }
 
-impl std::fmt::Display for Fahrzielfehler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Fahrzielfehler {
+    /// Der Wortlaut als `&'static str`.
+    ///
+    /// Damit reist der Grund aus dem Takt heraus, **ohne dass etwas angelegt
+    /// wird** — `to_string()` waere eine Allokation je Ablehnung. Siehe
+    /// [`crate::ablehnung`].
+    pub fn grund(&self) -> &'static str {
         match self {
-            Self::KeinAntrieb => write!(f, "der Datenpunkt gehört zu keinem Antrieb"),
-            Self::OhneFahrdauer => write!(
-                f,
+            Self::KeinAntrieb => "der Datenpunkt gehört zu keinem Antrieb",
+            Self::OhneFahrdauer => {
                 "für diesen Antrieb ist keine Fahrdauer eingetragen — ohne sie gibt es keine \
                  Position. Die Fahrdauer lässt sich in der Konfiguration nachtragen."
-            ),
-            Self::PositionUnbekannt => write!(
-                f,
+            }
+            Self::PositionUnbekannt => {
                 "die Position dieses Antriebs ist unbekannt — erreichbar sind nur die Endlagen. \
                  Einmal ganz auf oder ganz zu fahren stellt sie wieder her."
-            ),
+            }
         }
+    }
+}
+
+impl std::fmt::Display for Fahrzielfehler {
+    /// Reicht [`Fahrzielfehler::grund`] durch. Zwei Wortlaute fuer denselben
+    /// Fehler liefen mit der Zeit auseinander, und dann stuende am Panel etwas
+    /// anderes als in der Meldung aus dem Takt.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.grund())
     }
 }
 
@@ -984,7 +996,12 @@ mod tests {
         let (mut strecken, start) = anlage(Some(FAHRDAUER));
 
         let (jetzt, _) = fahren(&mut strecken, start, Some(Fahrtrichtung::Ab), FAHRDAUER / 2);
-        let (jetzt, _) = fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Auf), FAHRDAUER / 4);
+        let (jetzt, _) = fahren(
+            &mut strecken,
+            jetzt,
+            Some(Fahrtrichtung::Auf),
+            FAHRDAUER / 4,
+        );
         // Ein Viertel zurueck, dann die zweite Haelfte: zusammen drei Viertel
         // ab dem hoechsten denkbaren Stand — noch nicht sicher unten.
         fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Ab), FAHRDAUER / 2);
@@ -1298,7 +1315,11 @@ mod tests {
         assert_eq!(strecken.ziel(0), Some(500));
 
         strecken.bus_gestoert();
-        assert_eq!(strecken.ziel(0), None, "das Ziel hat die Stoerung ueberlebt");
+        assert_eq!(
+            strecken.ziel(0),
+            None,
+            "das Ziel hat die Stoerung ueberlebt"
+        );
         assert_eq!(
             strecken.lage(0),
             Positionslage::Bekannt(OBEN),
@@ -1311,8 +1332,10 @@ mod tests {
     #[test]
     fn eine_gespeicherte_position_gilt_beim_start() {
         let paare = paare(Some(FAHRDAUER));
-        let mut strecken =
-            Fahrstrecken::beim_start(&paare, &BTreeMap::from([(DatenpunktId::neu("r.auf"), Positionslage::Bekannt(500))]));
+        let mut strecken = Fahrstrecken::beim_start(
+            &paare,
+            &BTreeMap::from([(DatenpunktId::neu("r.auf"), Positionslage::Bekannt(500))]),
+        );
 
         assert_eq!(strecken.position(0), Some(500));
 

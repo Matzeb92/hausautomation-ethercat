@@ -13,7 +13,13 @@ import * as diagnose from "./diagnose.js";
 import * as konfiguration from "./konfiguration.js";
 import { melden } from "./meldung.js";
 import * as thema from "./thema.js";
-import { beobachten, buszustand, starten, verbunden } from "./verbindung.js";
+import {
+  ablehnungBeobachten,
+  beobachten,
+  buszustand,
+  starten,
+  verbunden,
+} from "./verbindung.js";
 import * as zugang from "./zugang.js";
 
 const ANSICHTEN = ["bedienung", "konfiguration", "diagnose"];
@@ -285,6 +291,23 @@ async function aufsetzen() {
 
   beobachten(zeichnen);
   befehle.beobachten(zeichnen);
+
+  // Ein Befehl, den die Anlage abgelehnt hat.
+  //
+  // Als **Fehler** und nicht als Hinweis: er bleibt damit stehen, bis ihn
+  // jemand wegklickt. Eine Begründung, die sich nach ein paar Sekunden
+  // wegstiehlt, ist so gut wie keine — und wer gerade auf den Rollladen
+  // geschaut hat statt auf das Panel, hätte sie nie gesehen.
+  ablehnungBeobachten(({ grund, datenpunkt, uebersprungen }) => {
+    // Die Lücke in der Nummer: kommen zwei Ablehnungen zwischen zwei
+    // Abholungen, sieht der Browser nur die jüngere. Sie zu verschweigen
+    // hieße, eine Bedienung spurlos verschwinden zu lassen.
+    const weitere =
+      uebersprungen > 0
+        ? ` (${uebersprungen} weitere Ablehnung${uebersprungen === 1 ? "" : "en"} davor)`
+        : "";
+    melden(`${datenpunkt}: ${grund}${weitere}`, "fehler");
+  });
 
   themaKnopfSetzen();
 

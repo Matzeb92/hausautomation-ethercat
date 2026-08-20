@@ -46,6 +46,16 @@ let bus = null;
 
 const horcher = new Set();
 
+/**
+ * Wer erfahren will, dass die Anlage einen Befehl abgelehnt hat.
+ *
+ * Ein eigener Satz Horcher und nicht [`beobachten`]: eine Ablehnung ist ein
+ * **Ereignis** und kein Zustand. Sie geschieht einmal und gehoert einmal in den
+ * Meldungsstapel — die Zustandshorcher laufen dagegen bei jedem Zeichenlauf und
+ * wuerden dieselbe Ablehnung wieder und wieder melden.
+ */
+const ablehnungshorcher = new Set();
+
 let steckdose = null;
 let offen = false;
 let wartezeit = ERSTE_WARTEZEIT;
@@ -59,6 +69,17 @@ let unlesbaresGemeldet = false;
 export function beobachten(rueckruf) {
   horcher.add(rueckruf);
   return () => horcher.delete(rueckruf);
+}
+
+/**
+ * Meldet sich, wenn die Anlage einen Befehl abgelehnt hat.
+ *
+ * Der Rueckruf bekommt `{ grund, datenpunkt, uebersprungen }`. Liefert eine
+ * Funktion zum Abmelden.
+ */
+export function ablehnungBeobachten(rueckruf) {
+  ablehnungshorcher.add(rueckruf);
+  return () => ablehnungshorcher.delete(rueckruf);
 }
 
 /**
@@ -135,6 +156,25 @@ function uebernehmen(nachricht) {
 
   if (nachricht.art === "bus") {
     offen = true;
+    benachrichtigen();
+    return;
+  }
+
+  // Eine abgelehnte Bedienung. Sie geht nicht in den Zustand, sondern einmal
+  // an die Horcher — der Meldungsstapel haelt sie danach selbst fest.
+  if (nachricht.art === "ablehnung") {
+    offen = true;
+    for (const rueckruf of ablehnungshorcher) {
+      try {
+        rueckruf({
+          grund: nachricht.grund,
+          datenpunkt: nachricht.datenpunkt,
+          uebersprungen: nachricht.uebersprungen || 0,
+        });
+      } catch (fehler) {
+        console.error("Fehler beim Melden einer Ablehnung:", fehler);
+      }
+    }
     benachrichtigen();
     return;
   }
