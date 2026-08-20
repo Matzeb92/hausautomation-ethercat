@@ -590,11 +590,27 @@ impl Fahrstrecken {
     /// ableiten liesse. Das ist keine Sicherheitsregel, sondern schlichte
     /// Unmoeglichkeit — und der Nutzer soll den Grund erfahren, statt auf eine
     /// Fahrt zu warten, die nie beginnt.
+    ///
+    /// # Warum `Ok(None)` und kein Fehler
+    ///
+    /// `None` heisst: der Antrieb steht bereits auf der gewuenschten Position.
+    /// Dann gibt es **nichts zu fahren**, und das ist der Unterschied zwischen
+    /// einem erfuellten und einem gescheiterten Befehl. „Fahre auf 50 %" an
+    /// einem Behang, der auf 50 % steht, hat sein Ziel erreicht, bevor er
+    /// losfuhr.
+    ///
+    /// Frueher stand hier `Err(PositionUnbekannt)`, und das war in beide
+    /// Richtungen falsch: der Zyklus zaehlte einen abgelehnten Befehl, wo
+    /// keiner abzulehnen war, und die Meldung nach aussen behauptete, die
+    /// Position sei unbekannt — dabei ist sie gerade so genau bekannt, dass
+    /// sie mit dem Ziel zusammenfaellt. Wer daraufhin eine Referenzfahrt
+    /// machte, um eine Position wiederherzustellen, die nie fort war, wurde
+    /// von der Meldung dorthin geschickt.
     pub fn ziel_setzen(
         &mut self,
         nummer: usize,
         ziel: Promille,
-    ) -> Result<Fahrtrichtung, Fahrzielfehler> {
+    ) -> Result<Option<Fahrtrichtung>, Fahrzielfehler> {
         let strecke = self
             .strecken
             .get_mut(nummer)
@@ -612,7 +628,12 @@ impl Fahrstrecken {
             std::cmp::Ordering::Less => Fahrtrichtung::Auf,
             // Schon da. Ein Ziel zu setzen waere eine Fahrt, die im selben
             // Takt endet — sie wuerde den Antrieb nur kurz zucken lassen.
-            std::cmp::Ordering::Equal => return Err(Fahrzielfehler::PositionUnbekannt),
+            //
+            // **Kein Ziel eintragen.** Ein Fahrziel auf der eigenen Position
+            // haette keine Fahrt, die es abtruege; es bliebe stehen und
+            // erschiene am Panel als Soll-Marke neben der Ist-Marke, also als
+            // Fahrt, die nie ankommt.
+            std::cmp::Ordering::Equal => return Ok(None),
         };
 
         strecke.ziel = Some(Fahrziel {
@@ -621,7 +642,7 @@ impl Fahrstrecken {
             angelaufen: false,
             wartet: Duration::ZERO,
         });
-        Ok(richtung)
+        Ok(Some(richtung))
     }
 
     /// Verwirft die Position jedes Antriebs, der gerade **fuhr**. Nach einer
@@ -1089,6 +1110,68 @@ mod tests {
         assert!(meldung.contains("Endlagen"), "Meldung war: {meldung}");
     }
 
+    /// Ein Ziel auf der Position, auf der der Antrieb schon steht, ist
+    /// **erfuellt** — nicht gescheitert.
+    ///
+    /// Frueher kam hier `Err(PositionUnbekannt)` heraus, und das war in beide
+    /// Richtungen falsch: der Zyklus zaehlte einen abgelehnten Befehl, und die
+    /// Meldung behauptete, die Position sei unbekannt, obwohl sie gerade so
+    /// genau bekannt ist, dass sie mit dem Ziel zusammenfaellt.
+    #[test]
+    fn ein_ziel_auf_der_eigenen_position_ist_erfuellt_und_faehrt_nicht() {
+        let (mut strecken, start) = anlage(Some(FAHRDAUER));
+        // Erst referenzieren, damit es ueberhaupt eine Position gibt.
+        fahren(
+            &mut strecken,
+            start,
+            Some(Fahrtrichtung::Auf),
+            FAHRDAUER + FAHRDAUER / 10,
+        );
+        assert_eq!(strecken.position(0), Some(OBEN));
+
+        // Genau dorthin, wo er schon steht.
+        assert_eq!(strecken.ziel_setzen(0, OBEN), Ok(None));
+
+        // Und **kein** Ziel eingetragen: ein Fahrziel auf der eigenen Position
+        // haette keine Fahrt, die es abtruege. Es bliebe stehen und erschiene
+        // am Panel als Soll-Marke neben der Ist-Marke — als Fahrt, die nie
+        // ankommt.
+        assert_eq!(strecken.ziel(0), None, "ein Ziel blieb stehen");
+    }
+
+    /// Dasselbe an der unteren Endlage — damit die Regel nicht zufaellig an
+    /// der Null haengt, auf die eine ungesetzte Position ebenfalls fiele.
+    #[test]
+    fn ein_ziel_auf_der_unteren_endlage_faehrt_ebenfalls_nicht() {
+        let (mut strecken, start) = anlage(Some(FAHRDAUER));
+        fahren(
+            &mut strecken,
+            start,
+            Some(Fahrtrichtung::Ab),
+            FAHRDAUER + FAHRDAUER / 10,
+        );
+        assert_eq!(strecken.position(0), Some(UNTEN));
+
+        assert_eq!(strecken.ziel_setzen(0, UNTEN), Ok(None));
+        assert_eq!(strecken.ziel(0), None, "ein Ziel blieb stehen");
+    }
+
+    /// Ein Ziel jenseits der unteren Endlage wird auf sie beschnitten — steht
+    /// der Antrieb schon dort, ist auch das erfuellt und keine Fahrt.
+    #[test]
+    fn ein_ziel_ueber_der_endlage_hinaus_faehrt_nicht_ins_leere() {
+        let (mut strecken, start) = anlage(Some(FAHRDAUER));
+        fahren(
+            &mut strecken,
+            start,
+            Some(Fahrtrichtung::Ab),
+            FAHRDAUER + FAHRDAUER / 10,
+        );
+
+        assert_eq!(strecken.ziel_setzen(0, UNTEN + 200), Ok(None));
+        assert_eq!(strecken.ziel(0), None);
+    }
+
     /// **Der Stopp am Ziel.** Eine Fahrt auf eine Zwischenposition meldet beim
     /// Erreichen, dass sie da ist — genau einmal.
     #[test]
@@ -1101,7 +1184,7 @@ mod tests {
             FAHRDAUER + FAHRDAUER / 10,
         );
 
-        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Fahrtrichtung::Ab));
+        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Some(Fahrtrichtung::Ab)));
         assert_eq!(strecken.ziel(0), Some(500));
 
         // Kurz vor dem Ziel: noch nichts gemeldet.
@@ -1145,7 +1228,7 @@ mod tests {
             Some(Fahrtrichtung::Auf),
             FAHRDAUER + FAHRDAUER / 10,
         );
-        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Fahrtrichtung::Ab));
+        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Some(Fahrtrichtung::Ab)));
 
         let (jetzt, _) = fahren(&mut strecken, jetzt, Some(Fahrtrichtung::Ab), FAHRDAUER / 8);
         let (_, _) = fahren(&mut strecken, jetzt, None, TAKT * 2);
@@ -1209,7 +1292,7 @@ mod tests {
             Some(Fahrtrichtung::Auf),
             FAHRDAUER + FAHRDAUER / 10,
         );
-        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Fahrtrichtung::Ab));
+        assert_eq!(strecken.ziel_setzen(0, 500), Ok(Some(Fahrtrichtung::Ab)));
         // Noch nicht angelaufen: die Umschaltpause laeuft, es steht alles.
         fahren(&mut strecken, jetzt, None, TAKT);
         assert_eq!(strecken.ziel(0), Some(500));

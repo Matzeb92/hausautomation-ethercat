@@ -504,7 +504,13 @@ impl Zyklus {
         };
 
         match self.fahrstrecken.ziel_setzen(nummer, ziel) {
-            Ok(richtung) => {
+            // Schon da. Der Befehl ist **erfuellt**, nicht gescheitert: es gibt
+            // nichts zu fahren, weil der Behang bereits steht, wo er stehen
+            // soll. Kein Fahrbefehl, und vor allem kein abgelehnter Befehl —
+            // der Zaehler ist eine Stoerungsanzeige, und hier ist nichts
+            // gestoert.
+            Ok(None) => {}
+            Ok(Some(richtung)) => {
                 let fahrt = match richtung {
                     Fahrtrichtung::Auf => Fahrt::Auf,
                     Fahrtrichtung::Ab => Fahrt::Ab,
