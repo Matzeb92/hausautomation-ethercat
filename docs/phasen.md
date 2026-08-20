@@ -58,25 +58,32 @@ Bewusst offen gelassen, nicht übersehen. Jede Zeile hier ist eine Zusage, die
 das System **noch nicht** einhält — und der Ort, an dem nachgesehen wird,
 bevor die Anlage in den Dauerbetrieb geht.
 
-### Geräte ohne Prozessdaten fehlen im Scanergebnis
+### ~~Geräte ohne Prozessdaten fehlen im Scanergebnis~~ — geschlossen
 
-`scannen()` liefert Kanäle. Geräte, die keine Prozessdaten haben — Koppler
-(EK1100), Abzweige (EK1122) — haben keine Kanäle und tauchen deshalb im
-Ergebnis nicht auf. Für die Konfiguration ist das richtig: Es gibt an ihnen
-nichts zu benennen und nichts zu schalten. Bei der Position zählen sie mit,
-die Adressen der Klemmen dahinter bleiben also stabil.
+`scannen()` lieferte Kanäle. Geräte, die keine Prozessdaten haben — Koppler
+(EK1100), Abzweige (EK1122) — haben keine Kanäle und tauchten deshalb im
+Ergebnis nicht auf. Für die Konfiguration war das richtig: Es gibt an ihnen
+nichts zu benennen und nichts zu schalten. Für die **Diagnoseansicht** war es
+falsch: sie soll den Bus so zeigen, wie er im Schaltschrank steht — lückenlos,
+mit jedem Gerät an seiner Position.
 
-Für die **Diagnoseansicht** ist es falsch. Sie soll den Bus so zeigen, wie er
-im Schaltschrank steht — lückenlos, mit jedem Gerät an seiner Position. Fehlt
-der Koppler in der Anzeige, stimmt das Bild nicht mit dem überein, was der
-Nutzer vor sich sieht, und eine ausgefallene Abzweigklemme ist gar nicht
-erkennbar.
+**Geschlossen mit der Diagnoseansicht.** `scannen()` liefert jetzt einen
+`Scanfund` aus zwei Listen: die Kanäle wie bisher und daneben den **Strang** —
+je ein `Geraetefund` für jedes Subgerät, mit Position, Identität, erkanntem Typ
+und belegten Prozessdaten-Bytes. Beides entsteht im selben Buslauf und fährt
+zusammen zurück; ein zweiter Weg über die Thread-Grenze wäre ein zweiter
+Zeitpunkt und damit ein zweiter Stand.
 
-Was fehlt: ein zweiter Weg neben `scannen()`, der **alle** Subgeräte meldet —
-Position, Identität, erkannter Typ, Zustand — unabhängig davon, ob Kanäle
-daraus entstehen.
+Wie gut ein Gerät eingeordnet werden konnte, sagt `Erkennung` in drei Fällen:
+`Erkannt`, `KeinTreiber` und `AbbildPasstNicht`. Die letzten beiden sind
+bewusst getrennt — „die Anlage kennt diesen Typ nicht" und „der Treiber passt
+nicht zu dem, was das Gerät meldet" führen im Schaltschrank zu verschiedenen
+Handgriffen.
 
-**Zu schließen mit dem Auftrag, der die Diagnoseansicht baut.**
+Der Strang steht **nicht** in der Datenbank. Er ist eine Beobachtung des Busses;
+was in der Datenbank steht, ist die Konfiguration. Vor dem ersten gelungenen
+Scan meldet `GET /api/bus/strang` deshalb `gescannt: false` — „noch nicht
+gescannt" ist etwas anderes als „nichts am Bus".
 
 ### Ein unbekannter Klemmentyp braucht einen Codeeingriff
 

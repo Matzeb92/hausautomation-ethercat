@@ -15,12 +15,13 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
-use ha_kern::datenpunkt::{DatenpunktId, Wert};
 use gemeinsam::{
     aufbauen, aufbauen_mit, bestueckung_mit_zwei_antrieben, Aufbau, ANDERER_AUSGANG, AUSGANG,
     EINGANG,
 };
+use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
+use ha_kern::datenpunkt::{DatenpunktId, Wert};
+use ha_kern::quelle::Scanfund;
 
 async fn anfragen(
     router: &Router,
@@ -1688,6 +1689,62 @@ async fn der_bus_meldet_seine_betriebszahlen() {
     assert_eq!(inhalt["busse"].as_array().expect("Liste").len(), 1);
     assert_eq!(inhalt["busse"][0]["quellen_id"], json!("mock"));
     assert_eq!(inhalt["zyklus"]["takte"], json!(0));
+    // Der Sollwert gehoert dazu: ohne ihn sagt keine der gemessenen Zahlen
+    // etwas. 40 ms Taktluecke sind bei 5 ms Takt ein Alarm und bei 50 ms nicht.
+    assert_eq!(inhalt["zyklus"]["takt_ms"], json!(5));
+}
+
+/// Der Strang zeigt, was am Bus haengt — auch das, was keine Kanaele hat.
+///
+/// Das ist die Luecke aus `docs/phasen.md`: `scannen()` lieferte nur Kanaele,
+/// und ein Koppler hat keine. In der Diagnose fehlte er damit genau dort, wo
+/// der Nutzer im Schaltschrank auf ihn zeigt.
+#[tokio::test]
+async fn der_strang_zeigt_auch_geraete_ohne_prozessdaten() {
+    let aufbau = aufbauen();
+    let funde = gemeinsam::bestueckung();
+    aufbau.scanauftrag.ergebnis_melden(
+        Scanfund {
+            geraete: gemeinsam::strang_mit_koppler(&funde),
+            kanaele: funde,
+        },
+        None,
+    );
+    assert!(ha_api::scanergebnis_aufnehmen(&aufbau.bedienwelt));
+
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/bus/strang", None).await;
+
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(inhalt["gescannt"], json!(true));
+
+    let geraete = inhalt["geraete"].as_array().expect("Liste");
+    assert_eq!(geraete.len(), 3, "Koppler und zwei Klemmen erwartet");
+
+    // Der Koppler an Position 1 — der, der ohne den Strang gar nicht dastuende.
+    assert_eq!(geraete[0]["position"], json!(1));
+    assert_eq!(geraete[0]["typ"], json!("EK1100"));
+    assert_eq!(geraete[0]["ohne_prozessdaten"], json!(true));
+    assert_eq!(geraete[0]["erkennung"], json!("erkannt"));
+
+    // Und die Klemmen dahinter, die sehr wohl Prozessdaten haben.
+    assert_eq!(geraete[1]["typ"], json!("EL1809"));
+    assert_eq!(geraete[1]["ohne_prozessdaten"], json!(false));
+}
+
+/// Vor dem ersten Scan sagt der Strang „noch nicht gescannt" — und nicht
+/// „nichts am Bus". Das sind zwei verschiedene Auskuenfte, und die zweite waere
+/// eine Behauptung ueber einen Schaltschrank, in den niemand gesehen hat.
+#[tokio::test]
+async fn ein_ungescannter_strang_behauptet_nicht_leer_zu_sein() {
+    // Eine Anlage, die noch nie am Bus war — der Zustand nach einem Start ohne
+    // Klemmen, in dem die Diagnose am dringendsten gebraucht wird.
+    let aufbau = gemeinsam::aufbauen_mit(Vec::new());
+
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/bus/strang", None).await;
+
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(inhalt["gescannt"], json!(false));
+    assert_eq!(inhalt["geraete"].as_array().expect("Liste").len(), 0);
 }
 
 // ----- Verknuepfungen ------------------------------------------------------
@@ -2138,7 +2195,10 @@ async fn eine_gemischte_gruppe_ist_nicht_gemeinsam_bedienbar() {
         .await
     };
 
-    for (kanal, name) in [("mock.p2.k3", "rollladen.auf"), ("mock.p2.k4", "rollladen.ab")] {
+    for (kanal, name) in [
+        ("mock.p2.k3", "rollladen.auf"),
+        ("mock.p2.k4", "rollladen.ab"),
+    ] {
         anfragen(
             &aufbau.router(),
             "PUT",
@@ -2210,7 +2270,13 @@ async fn ein_mitglied_ohne_kanal_haelt_die_uebrigen_nicht_auf() {
         .into_iter()
         .filter(|fund| fund.adresse.text() != ANDERER_AUSGANG)
         .collect();
-    aufbau.scanauftrag.ergebnis_melden(ohne_zweiten, None);
+    aufbau.scanauftrag.ergebnis_melden(
+        Scanfund {
+            geraete: gemeinsam::strang_aus(&ohne_zweiten),
+            kanaele: ohne_zweiten,
+        },
+        None,
+    );
     assert!(ha_api::scanergebnis_aufnehmen(&aufbau.bedienwelt));
 
     let (kode, antwort) = anfragen(
@@ -2222,10 +2288,7 @@ async fn ein_mitglied_ohne_kanal_haelt_die_uebrigen_nicht_auf() {
     .await;
     assert_eq!(kode, StatusCode::ACCEPTED);
     assert_eq!(antwort["gesendet"], json!(1));
-    assert_eq!(
-        antwort["uebersprungen"].as_array().expect("Liste").len(),
-        1
-    );
+    assert_eq!(antwort["uebersprungen"].as_array().expect("Liste").len(), 1);
 
     assert_eq!(
         aufbau.naechster_befehl(),
@@ -2326,7 +2389,10 @@ async fn zentralbefehle_treffen_nur_ihre_eigene_art() {
         Some(json!({ "datenpunkt": "melder.flur" })),
     )
     .await;
-    for (kanal, name) in [("mock.p2.k3", "rollladen.auf"), ("mock.p2.k4", "rollladen.ab")] {
+    for (kanal, name) in [
+        ("mock.p2.k3", "rollladen.auf"),
+        ("mock.p2.k4", "rollladen.ab"),
+    ] {
         anfragen(
             &aufbau.router(),
             "PUT",
@@ -2415,7 +2481,10 @@ async fn ein_zentralbefehl_ohne_geraete_sagt_ab() {
 async fn der_zentrale_halt_ist_ein_gewoehnlicher_fahrbefehl() {
     let aufbau = aufbauen();
 
-    for (kanal, name) in [(AUSGANG, "rollladen.auf"), (ANDERER_AUSGANG, "rollladen.ab")] {
+    for (kanal, name) in [
+        (AUSGANG, "rollladen.auf"),
+        (ANDERER_AUSGANG, "rollladen.ab"),
+    ] {
         anfragen(
             &aufbau.router(),
             "PUT",
@@ -2534,7 +2603,10 @@ async fn eine_szene_legt_je_schritt_einen_gewoehnlichen_befehl_in_die_queue() {
 async fn ein_szenenschritt_ohne_position_wird_gemeldet_statt_verworfen() {
     let aufbau = aufbauen();
 
-    for (kanal, name) in [(AUSGANG, "rollladen.auf"), (ANDERER_AUSGANG, "rollladen.ab")] {
+    for (kanal, name) in [
+        (AUSGANG, "rollladen.auf"),
+        (ANDERER_AUSGANG, "rollladen.ab"),
+    ] {
         anfragen(
             &aufbau.router(),
             "PUT",
@@ -2591,7 +2663,10 @@ async fn ein_szenenschritt_ohne_position_wird_gemeldet_statt_verworfen() {
 async fn eine_szene_faehrt_auf_eine_position() {
     let mut aufbau = aufbauen();
 
-    for (kanal, name) in [(AUSGANG, "rollladen.auf"), (ANDERER_AUSGANG, "rollladen.ab")] {
+    for (kanal, name) in [
+        (AUSGANG, "rollladen.auf"),
+        (ANDERER_AUSGANG, "rollladen.ab"),
+    ] {
         anfragen(
             &aufbau.router(),
             "PUT",

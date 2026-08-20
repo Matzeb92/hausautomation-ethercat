@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Gruppe, Rolle, Szene, Ziel};
 use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
 use ha_kern::fahrstrecke::Positionsgrund;
-use ha_kern::quelle::Scanergebnis;
+use ha_kern::quelle::{Erkennung, Scanergebnis};
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
 
 use crate::{gestartet_am, jetzt, sperren, ws, zugang, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
@@ -61,6 +61,7 @@ fn frei(bedienwelt: Arc<Bedienwelt>) -> Router {
     Router::new()
         .route("/api/bus", get(bus))
         .route("/api/bus/abgleich", get(abgleich))
+        .route("/api/bus/strang", get(strang))
         .route("/api/klemmen", get(klemmen))
         .route("/api/raeume", get(raeume))
         .route("/api/geraete", get(geraete))
@@ -185,6 +186,10 @@ async fn bus(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler>
             "zuletzt_gescannt": bus.zuletzt_gescannt,
         })).collect::<Vec<_>>(),
         "zyklus": {
+            // Der Sollwert. Ohne ihn sagen die gemessenen Zahlen darunter
+            // nichts: 40 ms Taktluecke sind bei 5 ms Takt ein Alarm und bei
+            // 50 ms belanglos.
+            "takt_ms": welt.bus.takt.as_millis(),
             "takte": welt.zaehler.takte(),
             "verspaetete_takte": welt.zaehler.verspaetete_takte(),
             "laengste_taktluecke_ms": welt.zaehler.laengste_taktluecke().as_millis(),
@@ -277,12 +282,17 @@ pub(crate) fn scanergebnis_uebernehmen(
     // angeglichen und der Abgleich faende naturgemaess keine Abweichung mehr.
     let neuer_abgleich = {
         let mut konfiguration = sperren(&welt.konfiguration);
-        let neuer_abgleich = konfiguration.abgleichen(welt.bus.id, &ergebnis.funde)?;
-        konfiguration.scan_sichern(welt.bus.id, &ergebnis.funde, jetzt())?;
+        let neuer_abgleich = konfiguration.abgleichen(welt.bus.id, &ergebnis.fund.kanaele)?;
+        konfiguration.scan_sichern(welt.bus.id, &ergebnis.fund.kanaele, jetzt())?;
         neuer_abgleich
     };
 
-    *sperren(&welt.letzter_scan) = ergebnis.funde.clone();
+    *sperren(&welt.letzter_scan) = ergebnis.fund.kanaele.clone();
+    // Der Strang bleibt im Arbeitsspeicher. Er ist eine Beobachtung des Busses
+    // und keine Konfiguration — dieselbe Begruendung, aus der die
+    // Antriebsposition nicht in `geraet` steht. Wer eine Sicherung einspielt,
+    // tauscht seine Raeume aus, nicht den Schaltschrank, in dem er steht.
+    *sperren(&welt.letzter_strang) = ergebnis.fund.geraete.clone();
     *sperren(&welt.letzter_abgleich) = neuer_abgleich.clone();
     welt.stand_erneuern()?;
     *verarbeitet = ergebnis.stand;
@@ -347,6 +357,54 @@ pub fn scanergebnis_aufnehmen(welt: &Bedienwelt) -> bool {
 
 async fn abgleich(State(welt): State<Arc<Bedienwelt>>) -> Json<Value> {
     Json(abgleich_als_json(&sperren(&welt.letzter_abgleich)))
+}
+
+/// Der Strang, wie der letzte Scan ihn vorgefunden hat.
+///
+/// # Warum das nicht `/api/klemmen` ist
+///
+/// Weil `/api/klemmen` aus der **Datenbank** kommt: die benannten Kanaele, die
+/// der Nutzer eingepflegt hat, samt der Auskunft, ob sie gerade am Bus sind.
+/// Was hier zurueckkommt, ist die Beobachtung des Busses selbst — und die
+/// enthaelt auch, was in der Datenbank nie stehen wird: Koppler, Abzweige,
+/// Geraete ohne Treiber. Beides in einen Endpunkt zu legen hiesse, zwei
+/// Auskuenfte mit verschiedener Herkunft und verschiedener Lebensdauer als eine
+/// auszugeben.
+///
+/// `gescannt: false` heisst **noch nicht gescannt** und ist etwas anderes als
+/// ein leerer Strang: Letzteres waere die Aussage, am Bus haenge nichts.
+async fn strang(State(welt): State<Arc<Bedienwelt>>) -> Json<Value> {
+    let strang = sperren(&welt.letzter_strang);
+    Json(json!({
+        "gescannt": !strang.is_empty(),
+        "geraete": strang.iter().map(|geraet| json!({
+            "position": geraet.position,
+            "hersteller": geraet.hersteller,
+            "typ": geraet.typ,
+            "hersteller_id": geraet.hersteller_id,
+            "produkt_id": geraet.produkt_id,
+            "revision": geraet.revision,
+            "eingangsbytes": geraet.eingangsbytes,
+            "ausgangsbytes": geraet.ausgangsbytes,
+            // Ein Geraet ohne Prozessdaten: Koppler, Abzweig. Ausgerechnet und
+            // nicht geraten — es gibt nichts zu benennen und nichts zu
+            // schalten, und die Oberflaeche sagt genau das dazu.
+            "ohne_prozessdaten": geraet.eingangsbytes == 0 && geraet.ausgangsbytes == 0,
+            "erkennung": erkennung_als_text(geraet.erkennung),
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Die drei Faelle als Text fuer die Oberflaeche.
+///
+/// `match` ohne Auffangzweig: kommt eine vierte Variante dazu, faellt es hier
+/// beim Uebersetzen auf und nicht am Panel.
+fn erkennung_als_text(erkennung: Erkennung) -> &'static str {
+    match erkennung {
+        Erkennung::Erkannt => "erkannt",
+        Erkennung::KeinTreiber => "kein_treiber",
+        Erkennung::AbbildPasstNicht => "abbild_passt_nicht",
+    }
 }
 
 fn abgleich_als_json(abgleich: &ha_konfiguration::Abgleich) -> Value {

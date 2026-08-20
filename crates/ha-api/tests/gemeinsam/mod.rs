@@ -10,14 +10,16 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 
 use ha_api::{Bedienwelt, Bus};
 use ha_kern::befehl::{befehlsqueue, Befehl, Empfaenger};
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
-use ha_kern::quelle::{Busaufsicht, Kanalfund, Klemmenangabe, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::konfigurationspost;
 use ha_kern::zustandsabbild::{kern_starten, Schreibrecht, Zustandsabbild};
@@ -117,6 +119,67 @@ pub fn bestueckung_mit_zwei_antrieben() -> Vec<Kanalfund> {
     funde
 }
 
+/// Der Takt, mit dem die Tests rechnen. Derselbe Wert wie in `ha-dienst`.
+pub const TEST_TAKT: Duration = Duration::from_millis(5);
+
+/// Baut aus Kanalfunden den Strang, den ein Scan dazu geliefert haette.
+///
+/// Die Testbestueckung entsteht von Hand als Liste von Kanaelen; ein echter
+/// Scan liefert beides zusammen. Hier wird das Zweite aus dem Ersten
+/// abgeleitet, damit die Angaben nicht auseinanderlaufen — mit der Einbusse,
+/// dass ein Geraet **ohne** Kanaele so nicht entstehen kann. Genau dafuer gibt
+/// es [`strang_mit_koppler`].
+pub fn strang_aus(funde: &[Kanalfund]) -> Vec<Geraetefund> {
+    let mut nach_position: BTreeMap<u16, Geraetefund> = BTreeMap::new();
+
+    for fund in funde {
+        let eintrag = nach_position
+            .entry(fund.klemme.position)
+            .or_insert_with(|| Geraetefund {
+                position: fund.klemme.position,
+                hersteller_id: 0,
+                produkt_id: u32::from(fund.klemme.position),
+                revision: fund.klemme.revision,
+                hersteller: Some(fund.klemme.hersteller.clone()),
+                typ: Some(fund.klemme.typ.clone()),
+                eingangsbytes: 0,
+                ausgangsbytes: 0,
+                erkennung: Erkennung::Erkannt,
+            });
+
+        // Ein Bit je Kanal, aufgerundet auf ganze Byte — dieselbe Rechnung wie
+        // an einer echten digitalen Klemme.
+        match fund.richtung {
+            Leserichtung::Eingang => {
+                eintrag.eingangsbytes = usize::from(fund.kanal).div_ceil(8);
+            }
+            Leserichtung::Ausgang => {
+                eintrag.ausgangsbytes = usize::from(fund.kanal).div_ceil(8);
+            }
+        }
+    }
+
+    nach_position.into_values().collect()
+}
+
+/// Ein Strang mit einem Koppler an Position 1 — dem Geraet ohne Prozessdaten,
+/// das in keinem Kanalfund vorkommt und um dessentwillen es den Strang gibt.
+pub fn strang_mit_koppler(funde: &[Kanalfund]) -> Vec<Geraetefund> {
+    let mut strang = vec![Geraetefund {
+        position: 1,
+        hersteller_id: 2,
+        produkt_id: 1100,
+        revision: 0,
+        hersteller: Some(String::from("Beckhoff")),
+        typ: Some(String::from("EK1100")),
+        eingangsbytes: 0,
+        ausgangsbytes: 0,
+        erkennung: Erkennung::Erkannt,
+    }];
+    strang.extend(strang_aus(funde));
+    strang
+}
+
 pub fn aufbauen() -> Aufbau {
     aufbauen_mit(bestueckung())
 }
@@ -135,6 +198,7 @@ pub fn aufbauen_mit(funde: Vec<Kanalfund>) -> Aufbau {
         .expect("Zuordnung");
 
     let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare");
+    let strang = strang_aus(&funde);
 
     let (abbild, recht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
@@ -157,10 +221,12 @@ pub fn aufbauen_mit(funde: Vec<Kanalfund>) -> Aufbau {
         Bus {
             id: bus_id,
             quellen_id: String::from("mock"),
+            takt: TEST_TAKT,
         },
         zuordnung,
         fahrpaare,
         funde,
+        strang,
         abgleich,
     );
 

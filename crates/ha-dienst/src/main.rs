@@ -247,7 +247,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
     let sicherheit = Sicherheitsschicht::neu(schreibrecht);
 
     let anlauf::Anlauf {
-        funde,
+        fund,
         abgleich,
         zuordnung,
         verknuepfungen,
@@ -287,10 +287,12 @@ fn starten() -> Result<(), Box<dyn Error>> {
         Bus {
             id: bus_id,
             quellen_id: kennung.text().to_owned(),
+            takt: TAKT,
         },
         zuordnung,
         fahrpaare,
-        funde,
+        fund.kanaele,
+        fund.geraete,
         abgleich,
     );
 
@@ -409,7 +411,7 @@ fn anlauf_melden(anlauf: &anlauf::Anlauf) {
         println!(
             "Bus-Abgleich: entfällt — der Bus wurde beim Start nicht erreicht. \
              {} Kanäle aus dem zuletzt gespeicherten Scan.",
-            anlauf.funde.len()
+            anlauf.fund.kanaele.len()
         );
     } else {
         abgleich_melden(&anlauf.abgleich);

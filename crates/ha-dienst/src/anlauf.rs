@@ -42,14 +42,15 @@ use std::collections::BTreeMap;
 use ha_kern::datenpunkt::{DatenpunktId, QuellenId};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::fahrstrecke::Positionslage;
-use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag, Scanfund};
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::zuordnung::Zuordnung;
 use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
 
 /// Womit die Anlage in den Betrieb geht.
 pub struct Anlauf {
-    pub funde: Vec<Kanalfund>,
+    /// Kanaele und Strang aus dem Start-Scan.
+    pub fund: Scanfund,
     pub abgleich: Abgleich,
     pub zuordnung: Zuordnung,
     /// Die Verknuepfungen aus der Datenbank.
@@ -79,8 +80,9 @@ pub struct Anlauf {
     /// Ebenfalls unabhaengig vom Scan, aus demselben Grund wie die Fahrpaare:
     /// die Position gehoert dem Geraet und nicht der Klemme.
     pub startlagen: BTreeMap<DatenpunktId, Positionslage>,
-    /// Gesetzt, wenn der Bus beim Start nicht erreichbar war. Dann sind `funde`
-    /// eine Erinnerung aus der Datenbank und kein Messergebnis.
+    /// Gesetzt, wenn der Bus beim Start nicht erreichbar war. Dann sind die
+    /// Kanaele eine Erinnerung aus der Datenbank und kein Messergebnis — und
+    /// der Strang ist leer, denn ihn hat niemand gesehen.
     pub fehler: Option<QuellenFehler>,
 }
 
@@ -114,20 +116,20 @@ pub fn anlaufen(
     zeitpunkt: i64,
 ) -> Result<Anlauf, KonfigFehler> {
     let fehler = match quelle.scannen() {
-        Ok(funde) => {
+        Ok(fund) => {
             // Erst vergleichen, dann sichern: danach waere die Konfiguration
             // angeglichen und der Abgleich faende naturgemaess keine Abweichung
             // mehr.
-            let abgleich = konfiguration.abgleichen(bus_id, &funde)?;
-            konfiguration.scan_sichern(bus_id, &funde, zeitpunkt)?;
-            let zuordnung = konfiguration.zuordnung_aufbauen(kennung, &funde)?;
+            let abgleich = konfiguration.abgleichen(bus_id, &fund.kanaele)?;
+            konfiguration.scan_sichern(bus_id, &fund.kanaele, zeitpunkt)?;
+            let zuordnung = konfiguration.zuordnung_aufbauen(kennung, &fund.kanaele)?;
 
             // Damit ein spaeter angeforderter Scan an einem Stand ansetzt, der
             // schon einmal gemeldet wurde.
-            scanauftrag.ergebnis_melden(funde.clone(), None);
+            scanauftrag.ergebnis_melden(fund.clone(), None);
 
             return Ok(Anlauf {
-                funde,
+                fund,
                 abgleich,
                 zuordnung,
                 verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
@@ -151,7 +153,16 @@ pub fn anlaufen(
     aufsicht.stoerung_erklaert(&fehler);
 
     Ok(Anlauf {
-        funde,
+        // Kanaele ja, Strang nein. Die Kanaele stehen in der Datenbank, weil
+        // der Nutzer sie benannt hat — der Strang steht dort nicht, denn er ist
+        // eine Beobachtung und keine Konfiguration. Ihn aus den gespeicherten
+        // Kanaelen zurueckzurechnen hiesse, einen Schaltschrank zu zeigen, den
+        // gerade niemand gesehen hat; die Diagnose sagt stattdessen, dass noch
+        // nicht gescannt wurde.
+        fund: Scanfund {
+            kanaele: funde,
+            geraete: Vec::new(),
+        },
         abgleich: Abgleich::default(),
         zuordnung,
         verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
@@ -165,6 +176,7 @@ pub fn anlaufen(
 mod tests {
     use super::*;
 
+    use ha_kern::quelle::Kanalfund;
     use ha_quellen::mock::{Bestueckung, MockQuelle};
 
     /// Eine Anlage, die schon einmal gescannt und benannt wurde — der Stand,
@@ -172,7 +184,7 @@ mod tests {
     fn eingerichtete_anlage() -> (Konfiguration, i64, QuellenId, Vec<Kanalfund>) {
         let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
         let kennung = quelle.kennung();
-        let funde = quelle.scannen().expect("der Mock scannt");
+        let funde = quelle.scannen().expect("der Mock scannt").kanaele;
 
         let mut konfiguration =
             Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
@@ -214,7 +226,7 @@ mod tests {
 
         assert!(anlauf.fehler.is_none());
         assert!(!aufsicht.gestoert());
-        assert!(!anlauf.funde.is_empty());
+        assert!(!anlauf.fund.kanaele.is_empty());
         assert_eq!(zuletzt_gescannt(&konfiguration), Some(2000));
         // Der Stand ist gemeldet, damit ein spaeterer Scan als neuer auffaellt.
         assert_eq!(scanauftrag.stand(), 1);
@@ -248,7 +260,7 @@ mod tests {
         assert!(stand.letzter_grund.is_some(), "der Grund fehlt");
 
         // Und das Haus steht: dieselben Kanaele wie beim letzten Scan.
-        assert_eq!(anlauf.funde.len(), funde.len());
+        assert_eq!(anlauf.fund.kanaele.len(), funde.len());
         assert!(
             anlauf
                 .zuordnung

@@ -24,7 +24,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use ha_kern::datenpunkt::{Kanaladresse, Leserichtung};
-use ha_kern::quelle::{Kanalfund, Klemmenangabe, QuellenFehler};
+use ha_kern::quelle::{Kanalfund, Klemmenangabe, QuellenFehler, Scanfund};
 
 use gemeinsam::{aufbauen, bestueckung};
 
@@ -132,7 +132,13 @@ async fn ein_unaufgeforderter_scan_wird_abgeglichen() {
         },
         kanal: 1,
     });
-    aufbau.scanauftrag.ergebnis_melden(funde, None);
+    aufbau.scanauftrag.ergebnis_melden(
+        Scanfund {
+            geraete: gemeinsam::strang_aus(&funde),
+            kanaele: funde,
+        },
+        None,
+    );
 
     // Der Wachposten laeuft nur im echten Server; hier wird sein Griff direkt
     // geprueft — dieselbe Funktion, die auch er ruft.
@@ -185,7 +191,13 @@ async fn ein_ergebnis_wird_nur_einmal_verarbeitet() {
         },
         kanal: 1,
     });
-    aufbau.scanauftrag.ergebnis_melden(funde, None);
+    aufbau.scanauftrag.ergebnis_melden(
+        Scanfund {
+            geraete: gemeinsam::strang_aus(&funde),
+            kanaele: funde,
+        },
+        None,
+    );
 
     ha_api::scanergebnis_aufnehmen(&aufbau.bedienwelt);
     ha_api::scanergebnis_aufnehmen(&aufbau.bedienwelt);

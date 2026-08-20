@@ -54,7 +54,7 @@ use ha_kern::befehl::{Absender, Fahrtrichtung};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 use ha_kern::fahrstrecke::{Positionsgrund, Positionslage, Promille, UNTEN};
-use ha_kern::quelle::{Busaufsicht, Kanalfund, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Geraetefund, Kanalfund, Scanauftrag};
 use ha_kern::verteilung::{Betriebszaehler, Zustandsverteiler};
 use ha_kern::zuordnung::{Konfigurationsstand, Standgeber, Zuordnung};
 use ha_konfiguration::{Abgleich, KonfigFehler, Konfiguration};
@@ -143,6 +143,17 @@ pub struct Bedienwelt {
     /// Das letzte Scanergebnis und der letzte Abgleich, fuer die
     /// Konfigurations- und die Diagnoseansicht.
     letzter_scan: Mutex<Vec<Kanalfund>>,
+    /// Der Strang aus demselben Scan: jedes Geraet, auch das ohne Kanaele.
+    ///
+    /// **Nur hier und nicht in der Datenbank.** Der Strang ist eine Beobachtung
+    /// des Busses; in der Datenbank steht, was der Nutzer ueber seine Anlage
+    /// weiss. Stuende er dort, naehme ihn der Export mit, und eine eingespielte
+    /// Sicherung von gestern zeigte den Schaltschrank von gestern — mit einer
+    /// Klemme, die seither getauscht ist.
+    ///
+    /// Vor dem ersten gelungenen Scan ist er leer, und die Diagnose sagt das:
+    /// „noch nicht gescannt" ist etwas anderes als „nichts am Bus".
+    letzter_strang: Mutex<Vec<Geraetefund>>,
     letzter_abgleich: Mutex<Abgleich>,
     /// Steigt mit jeder Aenderung an der Konfiguration.
     ///
@@ -168,6 +179,17 @@ pub struct Bedienwelt {
 pub struct Bus {
     pub id: i64,
     pub quellen_id: String,
+    /// Der Takt, mit dem der Buszyklus faehrt — der **Sollwert**, nicht eine
+    /// Messung.
+    ///
+    /// # Warum die Diagnose ihn braucht
+    ///
+    /// Weil die gemessenen Zahlen ohne ihn nichts bedeuten. Eine laengste
+    /// Taktluecke von 40 ms ist bei 5 ms Takt ein Alarm und bei 50 ms Takt
+    /// belanglos. Er kommt von `ha-dienst`, wo er festgelegt wird; ihn hier
+    /// noch einmal hinzuschreiben hiesse, zwei Zahlen zu pflegen, die
+    /// auseinanderlaufen koennen.
+    pub takt: Duration,
 }
 
 impl Bedienwelt {
@@ -184,6 +206,7 @@ impl Bedienwelt {
         zuordnung: Zuordnung,
         fahrpaare: Fahrpaare,
         funde: Vec<Kanalfund>,
+        strang: Vec<Geraetefund>,
         abgleich: Abgleich,
     ) -> Arc<Self> {
         // Kann die Zeile nicht gelesen werden, gilt die Anlage als geschuetzt:
@@ -208,6 +231,7 @@ impl Bedienwelt {
             zuordnung: Mutex::new(Arc::new(zuordnung)),
             fahrpaare: Mutex::new(Arc::new(fahrpaare)),
             letzter_scan: Mutex::new(funde),
+            letzter_strang: Mutex::new(strang),
             letzter_abgleich: Mutex::new(abgleich),
             konfigurationszaehler: AtomicU64::new(0),
             zugang: Zugang::neu(geschuetzt),
@@ -290,9 +314,8 @@ impl Bedienwelt {
         richtung: Option<&str>,
         zeitpunkt: i64,
     ) -> Result<(), KonfigFehler> {
-        sperren(&self.konfiguration).antriebsposition_sichern(
-            geraet_id, position, richtung, zeitpunkt,
-        )
+        sperren(&self.konfiguration)
+            .antriebsposition_sichern(geraet_id, position, richtung, zeitpunkt)
     }
 
     fn zuordnung(&self) -> Arc<Zuordnung> {

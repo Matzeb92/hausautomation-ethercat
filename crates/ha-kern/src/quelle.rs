@@ -41,6 +41,86 @@ pub struct Kanalfund {
     pub kanal: u16,
 }
 
+/// Wie gut der Scan ein Geraet am Strang einordnen konnte.
+///
+/// # Warum das drei Faelle sind und nicht zwei
+///
+/// Weil sie im Schaltschrank zu verschiedenen Handgriffen fuehren. Ein Geraet
+/// **ohne Treiber** ist der Anlage schlicht unbekannt — da hilft nur ein neuer
+/// Treiber. Ein Geraet, dessen **Prozessabbild nicht passt**, hat einen
+/// Treiber, aber der stimmt nicht mit dem ueberein, was das Geraet meldet:
+/// dann steckt eine andere Klemme im Strang, als die Kennung behauptet, oder
+/// der Treiber ist falsch. Beides als „nicht erkannt" zu melden hiesse, den
+/// Nutzer raten zu lassen, welcher der beiden Faelle vorliegt — und die beiden
+/// verlangen Verschiedenes.
+///
+/// Kein `#[non_exhaustive]`: eine neue Variante muss ueberall dort einen
+/// Uebersetzungsfehler ausloesen, wo ueber die Erkennung entschieden wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Erkennung {
+    /// Treiber vorhanden, Prozessabbild stimmt. Die Kanaele sind nutzbar.
+    Erkannt,
+    /// Kein Treiber fuer diese Kennung. Das Geraet laeuft ohne Kanaele mit und
+    /// haelt dabei seine Position besetzt.
+    KeinTreiber,
+    /// Treiber vorhanden, aber das gemeldete Prozessabbild passt nicht zu dem,
+    /// was er angibt. Der Bus ist die Wahrheit — dann lieber keine Kanaele als
+    /// falsch zugeordnete Bits.
+    AbbildPasstNicht,
+}
+
+/// Ein Geraet am Strang, wie der Scan es vorgefunden hat.
+///
+/// # Warum das neben [`Kanalfund`] steht und nicht darin
+///
+/// Weil nicht jedes Geraet Kanaele hat. Koppler (EK1100) und Abzweige (EK1122)
+/// haben keine Prozessdaten und tauchen deshalb in keinem `Kanalfund` auf. Fuer
+/// die Konfiguration ist das richtig — an ihnen gibt es nichts zu benennen und
+/// nichts zu schalten. Die Diagnose soll den Strang aber so zeigen, wie er im
+/// Schaltschrank steht: lueckenlos, mit jedem Geraet an seiner Position. Fehlt
+/// der Koppler dort, stimmt das Bild nicht mit dem ueberein, was der Nutzer vor
+/// sich sieht, und eine ausgefallene Abzweigklemme waere gar nicht erkennbar.
+///
+/// # Warum hier Zahlen stehen und keine `Geraetekennung`
+///
+/// Aus demselben Grund, aus dem [`Klemmenangabe`] Zeichenketten traegt: der
+/// Kern kennt `ha-klemmen` nicht und soll es nicht kennen. Was hier steht, ist
+/// eine Abschrift zur Anzeige, kein Typ, mit dem der Kern rechnet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Geraetefund {
+    /// Stellung im Strang, wie sie der Nutzer im Schaltschrank abzaehlt —
+    /// Koppler eingerechnet. Dieselbe Zaehlung wie in [`Klemmenangabe`].
+    pub position: u16,
+    pub hersteller_id: u32,
+    pub produkt_id: u32,
+    pub revision: u32,
+    /// Name des Herstellers, sofern ein Treiber ihn kennt.
+    pub hersteller: Option<String>,
+    /// Typbezeichnung, sofern ein Treiber sie kennt: `"EL2008"`.
+    pub typ: Option<String>,
+    /// Bytes, die das Geraet im Eingangs- und im Ausgangsabbild belegt. Bei
+    /// einem Koppler ist beides null — und genau daran ist er zu erkennen.
+    pub eingangsbytes: usize,
+    pub ausgangsbytes: usize,
+    pub erkennung: Erkennung,
+}
+
+/// Was ein Scan zutage gefoerdert hat: die nutzbaren Kanaele und der Strang.
+///
+/// # Warum beides zusammen zurueckfaehrt
+///
+/// Beide entstehen im selben Buslauf. Ein zweiter Weg ueber die Thread-Grenze
+/// — eine Abfrage, die die Bedien-Welt spaeter an der Quelle stellt — waere ein
+/// zweiter Zeitpunkt und damit ein zweiter Stand: der Strang von eben, die
+/// Kanaele von vorhin. Zusammen gemeldet koennen sie nicht auseinanderlaufen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scanfund {
+    pub kanaele: Vec<Kanalfund>,
+    /// Jedes Geraet am Strang, aufsteigend nach Position und lueckenlos — auch
+    /// die ohne Prozessdaten und die ohne Treiber.
+    pub geraete: Vec<Geraetefund>,
+}
+
 /// Betriebszustand einer Quelle. Fuer Diagnose und Oberflaeche.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Quellenzustand {
@@ -63,7 +143,10 @@ pub trait Quelle: Send {
     ///
     /// Laeuft **ausserhalb** des Takts — beim Start und wenn der Nutzer den
     /// Scan in der Oberflaeche anstoesst. Darf allokieren und dauern.
-    fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler>;
+    ///
+    /// Liefert beides: die nutzbaren Kanaele und den Strang. Siehe
+    /// [`Scanfund`].
+    fn scannen(&mut self) -> Result<Scanfund, QuellenFehler>;
 
     /// Legt einen Wert ins Ausgangsabbild der Quelle.
     ///
@@ -90,8 +173,8 @@ pub struct Scanergebnis {
     /// Laufende Nummer. Die Bedien-Welt erkennt daran, dass ihr Auftrag
     /// erledigt ist.
     pub stand: u64,
-    pub funde: Vec<Kanalfund>,
-    /// Gesetzt, wenn der Scan fehlgeschlagen ist. Dann ist `funde` leer.
+    pub fund: Scanfund,
+    /// Gesetzt, wenn der Scan fehlgeschlagen ist. Dann ist `fund` leer.
     pub fehler: Option<QuellenFehler>,
 }
 
@@ -132,11 +215,11 @@ impl Scanauftrag {
     }
 
     /// Echtzeit-Welt: legt das Ergebnis hin.
-    pub fn ergebnis_melden(&self, funde: Vec<Kanalfund>, fehler: Option<QuellenFehler>) {
+    pub fn ergebnis_melden(&self, fund: Scanfund, fehler: Option<QuellenFehler>) {
         let stand = self.stand.load(Ordering::SeqCst).wrapping_add(1);
         self.ergebnis.store(Some(Arc::new(Scanergebnis {
             stand,
-            funde,
+            fund,
             fehler,
         })));
         self.stand.store(stand, Ordering::SeqCst);

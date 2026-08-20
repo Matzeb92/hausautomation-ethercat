@@ -45,7 +45,10 @@ use ethercrab::{
 };
 
 use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
-use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand};
+use ha_kern::quelle::{
+    Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand,
+    Scanfund,
+};
 use ha_klemmen::{treiber_fuer, Geraetekennung, Richtung};
 
 /// Geraete am Strang. Grosszuegig fuer ein Haus: Koppler, Abzweige und
@@ -461,7 +464,7 @@ impl Quelle for EtherCatQuelle {
     /// Geraete ohne Prozessdaten — Koppler, Abzweige, unbekannte Typen —
     /// liefern keinen Fund, zaehlen aber bei der Position mit. Nur so bleiben
     /// die Adressen der Klemmen dahinter ueber Umbauten hinweg stabil.
-    fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler> {
+    fn scannen(&mut self) -> Result<Scanfund, QuellenFehler> {
         self.verbinden()?;
         let Verbindung::Offen(offen) = &self.verbindung else {
             return Err(QuellenFehler::NichtVerbunden);
@@ -478,6 +481,7 @@ impl Quelle for EtherCatQuelle {
         })?;
 
         let mut funde = Vec::new();
+        let mut strang = Vec::new();
         let mut lagen = Vec::new();
         let mut belegungen = BTreeMap::new();
         let mut eingang_gesamt = 0usize;
@@ -504,9 +508,28 @@ impl Quelle for EtherCatQuelle {
             ausgang_gesamt += lage.ausgang_bytes;
             lagen.push(lage);
 
+            // Jedes Geraet kommt in den Strang, auch das ohne Kanaele und das
+            // ohne Treiber. Das ist der Unterschied zwischen dieser Liste und
+            // den Kanalfunden: die Konfiguration braucht, was sich benennen
+            // laesst, die Diagnose den Schaltschrank, wie er dasteht.
+            let mut melden = |hersteller: Option<&str>, typ: Option<&str>, erkennung| {
+                strang.push(Geraetefund {
+                    position,
+                    hersteller_id: identitaet.vendor_id,
+                    produkt_id: identitaet.product_id,
+                    revision: identitaet.revision,
+                    hersteller: hersteller.map(String::from),
+                    typ: typ.map(String::from),
+                    eingangsbytes: lage.eingang_bytes,
+                    ausgangsbytes: lage.ausgang_bytes,
+                    erkennung,
+                });
+            };
+
             let Some(treiber) = treiber_fuer(kennung) else {
                 // Unbekannter Typ: kein Fund, aber die Position ist vergeben
                 // und die Bytes sind gezaehlt. Die Anlage laeuft weiter.
+                melden(None, None, Erkennung::KeinTreiber);
                 continue;
             };
 
@@ -516,8 +539,23 @@ impl Quelle for EtherCatQuelle {
             if treiber.eingangsbytes() != lage.eingang_bytes
                 || treiber.ausgangsbytes() != lage.ausgang_bytes
             {
+                // Der Typ steht trotzdem da: dass hier eine EL2008 gemeldet
+                // wird, deren Abbild nicht zu einer EL2008 passt, ist die
+                // ganze Auskunft. Ohne den Namen bliebe nur „irgendetwas
+                // stimmt nicht".
+                melden(
+                    Some(treiber.hersteller()),
+                    Some(treiber.typ()),
+                    Erkennung::AbbildPasstNicht,
+                );
                 continue;
             }
+
+            melden(
+                Some(treiber.hersteller()),
+                Some(treiber.typ()),
+                Erkennung::Erkannt,
+            );
 
             let klemme = Klemmenangabe {
                 position,
@@ -559,7 +597,10 @@ impl Quelle for EtherCatQuelle {
         self.gruppe = Some(gruppe);
         self.zustand = Quellenzustand::Bereit;
 
-        Ok(funde)
+        Ok(Scanfund {
+            kanaele: funde,
+            geraete: strang,
+        })
     }
 
     /// Setzt ein Bit im lokalen Ausgangsabbild. Kein Buskontakt.

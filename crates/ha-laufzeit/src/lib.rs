@@ -21,7 +21,7 @@ use ha_kern::befehl::{Absender, Befehl, Empfaenger, Fahrt, Fahrtrichtung, Hoechs
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::fahrstrecke::{Fahrstrecken, Positionslage, Promille};
-use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag};
+use ha_kern::quelle::{Busaufsicht, Quelle, QuellenFehler, Scanauftrag, Scanfund};
 use ha_kern::verknuepfung::Verknuepfungen;
 use ha_kern::verteilung::{Antriebsstand, Betriebszaehler, Veroeffentlicher};
 use ha_kern::zuordnung::{Standposteingang, Zuordnung};
@@ -580,19 +580,22 @@ impl Zyklus {
         };
 
         match ergebnis {
-            Ok(funde) => {
-                if let Some(funde) = funde {
+            Ok(fund) => {
+                if let Some(fund) = fund {
                     // **Vor** `wiederhergestellt`: ab dort schreibt der
                     // naechste Takt wieder Sollwerte auf den Strang, und bis
                     // die Bedien-Welt ihre neue Zuordnung geschickt hat,
                     // vergehen bis zu 250 ms. Was in dieser Zeit auf einen
                     // vertauschten Ausgang liefe, ist hier schon verworfen.
-                    self.sicherheit
-                        .bus_neu_gescannt(&mut self.abbild, &self.zuordnung, &funde);
+                    self.sicherheit.bus_neu_gescannt(
+                        &mut self.abbild,
+                        &self.zuordnung,
+                        &fund.kanaele,
+                    );
                     // Die Bedien-Welt gleicht ab und schickt die Zuordnung
                     // zurueck. Der Zyklus entscheidet nicht, was eine
                     // veraenderte Bestueckung bedeutet — er meldet sie.
-                    self.scanauftrag.ergebnis_melden(funde, None);
+                    self.scanauftrag.ergebnis_melden(fund, None);
                     self.zaehler.scan_gezaehlt();
                 }
                 self.aufsicht.wiederhergestellt();
@@ -628,16 +631,18 @@ impl Zyklus {
         }
 
         match self.quelle.scannen() {
-            Ok(funde) => {
+            Ok(fund) => {
                 // Derselbe Grund wie bei der Wiederherstellung: der Nutzer kann
                 // waehrend eines Umbaus gescannt haben, und der naechste Takt
                 // schreibt sofort wieder.
                 self.sicherheit
-                    .bus_neu_gescannt(&mut self.abbild, &self.zuordnung, &funde);
-                self.scanauftrag.ergebnis_melden(funde, None);
+                    .bus_neu_gescannt(&mut self.abbild, &self.zuordnung, &fund.kanaele);
+                self.scanauftrag.ergebnis_melden(fund, None);
             }
             Err(fehler) if fehler.endgueltig() => return Err(fehler.into()),
-            Err(fehler) => self.scanauftrag.ergebnis_melden(Vec::new(), Some(fehler)),
+            Err(fehler) => self
+                .scanauftrag
+                .ergebnis_melden(Scanfund::default(), Some(fehler)),
         }
         self.zaehler.scan_gezaehlt();
         Ok(())
@@ -849,7 +854,7 @@ mod tests {
 
     use ha_kern::befehl::{befehlsqueue, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
-    use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quellenzustand};
+    use ha_kern::quelle::{Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quellenzustand};
     use ha_kern::verknuepfung::{Eingangsart, Verknuepfung};
     use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
     use ha_kern::zuordnung::{
@@ -956,7 +961,7 @@ mod tests {
             Quellenzustand::Bereit
         }
 
-        fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler> {
+        fn scannen(&mut self) -> Result<Scanfund, QuellenFehler> {
             if let Some(fehler) = self.aussichtslos() {
                 return Err(fehler);
             }
@@ -966,17 +971,30 @@ mod tests {
             }
             self.bus.umgebaut.store(false, Ordering::SeqCst);
 
-            Ok(vec![Kanalfund {
-                adresse: Kanaladresse::neu(AUSGANG),
-                richtung: Leserichtung::Ausgang,
-                klemme: Klemmenangabe {
+            Ok(Scanfund {
+                kanaele: vec![Kanalfund {
+                    adresse: Kanaladresse::neu(AUSGANG),
+                    richtung: Leserichtung::Ausgang,
+                    klemme: Klemmenangabe {
+                        position: 1,
+                        hersteller: String::from("Test"),
+                        typ: String::from("T1"),
+                        revision: 0,
+                    },
+                    kanal: 0,
+                }],
+                geraete: vec![Geraetefund {
                     position: 1,
-                    hersteller: String::from("Test"),
-                    typ: String::from("T1"),
+                    hersteller_id: 0,
+                    produkt_id: 1,
                     revision: 0,
-                },
-                kanal: 0,
-            }])
+                    hersteller: Some(String::from("Test")),
+                    typ: Some(String::from("T1")),
+                    eingangsbytes: 0,
+                    ausgangsbytes: 1,
+                    erkennung: Erkennung::Erkannt,
+                }],
+            })
         }
 
         fn schreiben(&mut self, kanal: &Kanaladresse, wert: Wert) -> Result<(), QuellenFehler> {

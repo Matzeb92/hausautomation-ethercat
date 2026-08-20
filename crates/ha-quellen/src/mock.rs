@@ -15,7 +15,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
-use ha_kern::quelle::{Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand};
+use ha_kern::quelle::{
+    Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand,
+    Scanfund,
+};
 
 /// Eine simulierte Klemme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,14 +26,50 @@ pub struct Klemmenbestueckung {
     pub typ: String,
     pub richtung: Leserichtung,
     pub kanaele: u16,
+    /// Wie die Anlage dieses Geraet einordnet. Siehe [`Erkennung`].
+    pub erkennung: Erkennung,
 }
 
 impl Klemmenbestueckung {
+    /// Eine gewoehnliche Klemme mit Kanaelen, deren Typ die Anlage kennt.
     pub fn neu(typ: impl Into<String>, richtung: Leserichtung, kanaele: u16) -> Self {
         Self {
             typ: typ.into(),
             richtung,
             kanaele,
+            erkennung: Erkennung::Erkannt,
+        }
+    }
+
+    /// Ein Geraet ohne Prozessdaten: Koppler (EK1100), Abzweig (EK1122).
+    ///
+    /// Es hat keine Kanaele und taucht deshalb in keinem [`Kanalfund`] auf —
+    /// wohl aber im Strang. Genau dieser Unterschied ist ohne Hardware sonst
+    /// nicht nachstellbar, und er ist der Grund, aus dem es den Strang gibt.
+    ///
+    /// Die Richtung ist hier ohne Bedeutung; sie steht nur da, weil die
+    /// Bestueckung eine verlangt. Bei null Kanaelen wird sie nie gelesen.
+    pub fn koppler(typ: impl Into<String>) -> Self {
+        Self {
+            typ: typ.into(),
+            richtung: Leserichtung::Eingang,
+            kanaele: 0,
+            erkennung: Erkennung::Erkannt,
+        }
+    }
+
+    /// Ein Geraet, fuer das es keinen Treiber gibt.
+    ///
+    /// Es haelt seine Position besetzt, liefert aber keine Kanaele — und im
+    /// Strang steht es ohne Typ, weil ihn niemand kennt. Deshalb nimmt diese
+    /// Funktion auch keinen: einen Namen zu fuehren, den die Anlage nicht
+    /// zuordnen kann, waere die Behauptung, sie kenne ihn doch.
+    pub fn ohne_treiber() -> Self {
+        Self {
+            typ: String::new(),
+            richtung: Leserichtung::Eingang,
+            kanaele: 0,
+            erkennung: Erkennung::KeinTreiber,
         }
     }
 }
@@ -53,6 +92,14 @@ impl Bestueckung {
 
     /// Eine brauchbare Vorgabe fuer Entwicklung ohne Schaltschrank: eine
     /// Eingangsklemme mit 16 Kanaelen, eine Ausgangsklemme mit 8.
+    ///
+    /// **Ohne Koppler**, obwohl an einem echten Strang einer ganz links sitzt.
+    /// Ihn hier voranzustellen waere wahrheitsgetreuer, wuerde aber jede
+    /// Adresse um eine Position verschieben — `mock.p1.k1` hiesse danach
+    /// `mock.p2.k1`. Das brauecht nicht nur die Tests, die diese Adressen
+    /// nennen, sondern auch jede Entwicklungsdatenbank, in der schon Kanaele
+    /// benannt sind. Wer einen Koppler braucht, stellt ihn sich mit
+    /// [`Klemmenbestueckung::koppler`] davor.
     pub fn beispiel() -> Self {
         Self::leer()
             .mit(Klemmenbestueckung::neu("EL1809", Leserichtung::Eingang, 16))
@@ -273,7 +320,8 @@ fn sperren<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 pub struct MockQuelle {
     kennung: QuellenId,
-    kanaele: Vec<Kanalfund>,
+    /// Was der letzte Aufbau ergeben hat: Kanaele und Strang.
+    fund: Scanfund,
     /// Was die Steuerung geschrieben hat. Die simulierte Klemme uebernimmt es
     /// unveraendert und meldet es zurueck.
     ausgangsabbild: BTreeMap<Kanaladresse, Wert>,
@@ -317,17 +365,48 @@ fn abbild_aufbauen(
     kennung: &QuellenId,
     bestueckung: &Bestueckung,
 ) -> (
-    Vec<Kanalfund>,
+    Scanfund,
     BTreeMap<Kanaladresse, Wert>,
     BTreeMap<Kanaladresse, Wert>,
 ) {
     let mut kanaele = Vec::new();
+    let mut strang = Vec::new();
     let mut ausgangsabbild = BTreeMap::new();
     let mut eingangsabbild = BTreeMap::new();
 
     for (index, klemme) in bestueckung.klemmen().iter().enumerate() {
         // Position wie im Schaltschrank abgezaehlt: die erste Klemme ist 1.
         let position = index.saturating_add(1).min(u16::MAX as usize) as u16;
+
+        // Ein Bit je Kanal, aufgerundet auf ganze Byte — dieselbe Rechnung wie
+        // bei einer echten digitalen Klemme. Ein Koppler kommt damit auf null,
+        // und daran ist er im Strang zu erkennen.
+        let bytes = usize::from(klemme.kanaele).div_ceil(8);
+        let (eingangsbytes, ausgangsbytes) = match klemme.richtung {
+            Leserichtung::Eingang => (bytes, 0),
+            Leserichtung::Ausgang => (0, bytes),
+        };
+
+        strang.push(Geraetefund {
+            position,
+            // Der Mock hat keine echten Kennungen. Was hier steht, ist die
+            // Position — eindeutig innerhalb eines Strangs und damit gut
+            // genug, um zwei Geraete auseinanderzuhalten.
+            hersteller_id: 0,
+            produkt_id: u32::from(position),
+            revision: 0,
+            hersteller: match klemme.erkennung {
+                Erkennung::KeinTreiber => None,
+                Erkennung::Erkannt | Erkennung::AbbildPasstNicht => Some(String::from("Mock")),
+            },
+            typ: match klemme.erkennung {
+                Erkennung::KeinTreiber => None,
+                Erkennung::Erkannt | Erkennung::AbbildPasstNicht => Some(klemme.typ.clone()),
+            },
+            eingangsbytes,
+            ausgangsbytes,
+            erkennung: klemme.erkennung,
+        });
 
         // Kanalnummern ab 1, wie auf einer echten Klemme aufgedruckt, und
         // dieselbe Adressgrammatik wie beim EtherCAT-Adapter. Zwei Quellen
@@ -360,17 +439,24 @@ fn abbild_aufbauen(
         }
     }
 
-    (kanaele, ausgangsabbild, eingangsabbild)
+    (
+        Scanfund {
+            kanaele,
+            geraete: strang,
+        },
+        ausgangsabbild,
+        eingangsabbild,
+    )
 }
 
 impl MockQuelle {
     pub fn neu(kennung: impl Into<String>, bestueckung: &Bestueckung) -> Self {
         let kennung = QuellenId::neu(kennung);
-        let (kanaele, ausgangsabbild, eingangsabbild) = abbild_aufbauen(&kennung, bestueckung);
+        let (fund, ausgangsabbild, eingangsabbild) = abbild_aufbauen(&kennung, bestueckung);
 
         Self {
             kennung,
-            kanaele,
+            fund,
             ausgangsabbild,
             eingaenge_von_aussen: Arc::new(Mutex::new(eingangsabbild.clone())),
             eingangsabbild,
@@ -467,15 +553,15 @@ impl Quelle for MockQuelle {
     /// Das ist die Stelle, an der eine veraenderte Bestueckung ueberhaupt
     /// sichtbar wird, genau wie beim echten Adapter: erst der Scan sagt, was
     /// jetzt am Strang haengt.
-    fn scannen(&mut self) -> Result<Vec<Kanalfund>, QuellenFehler> {
+    fn scannen(&mut self) -> Result<Scanfund, QuellenFehler> {
         if self.ausgefallen() {
             return Err(bus_fort());
         }
 
         if let Some(bestueckung) = sperren(&self.umbau).take() {
-            let (kanaele, ausgangsabbild, eingangsabbild) =
+            let (fund, ausgangsabbild, eingangsabbild) =
                 abbild_aufbauen(&self.kennung, &bestueckung);
-            self.kanaele = kanaele;
+            self.fund = fund;
             self.ausgangsabbild = ausgangsabbild;
             *sperren(&self.eingaenge_von_aussen) = eingangsabbild.clone();
             self.eingangsabbild = eingangsabbild;
@@ -483,7 +569,7 @@ impl Quelle for MockQuelle {
         }
 
         self.gescannt = true;
-        Ok(self.kanaele.clone())
+        Ok(self.fund.clone())
     }
 
     fn schreiben(&mut self, kanal: &Kanaladresse, wert: Wert) -> Result<(), QuellenFehler> {
@@ -559,7 +645,10 @@ mod tests {
 
         assert_eq!(quelle.zustand(), Quellenzustand::Unbekannt);
 
-        let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
+        let funde = quelle
+            .scannen()
+            .expect("Mock scannt immer erfolgreich")
+            .kanaele;
         assert_eq!(funde.len(), 4);
         assert_eq!(funde[0].adresse, Kanaladresse::neu("mock.p1.k1"));
         assert_eq!(funde[0].richtung, Leserichtung::Eingang);
@@ -567,6 +656,66 @@ mod tests {
         assert_eq!(funde[3].richtung, Leserichtung::Ausgang);
         assert_eq!(funde[3].klemme.typ, "EL2008");
         assert_eq!(quelle.zustand(), Quellenzustand::Bereit);
+    }
+
+    /// Die Luecke, um derentwillen es den Strang gibt: ein Koppler hat keine
+    /// Kanaele und faellt aus dem Kanalergebnis heraus — im Strang steht er.
+    #[test]
+    fn ein_koppler_steht_im_strang_und_nicht_in_den_kanaelen() {
+        let mut quelle = MockQuelle::neu(
+            "mock",
+            &Bestueckung::leer()
+                .mit(Klemmenbestueckung::koppler("EK1100"))
+                .mit(Klemmenbestueckung::neu("EL2008", Leserichtung::Ausgang, 2)),
+        );
+
+        let fund = quelle.scannen().expect("Mock scannt immer erfolgreich");
+
+        // Kanaele hat nur die Klemme dahinter — und zwar an Position 2.
+        assert_eq!(fund.kanaele.len(), 2);
+        assert!(
+            fund.kanaele
+                .iter()
+                .all(|kanal| kanal.klemme.position == 2),
+            "der Koppler hat Kanaele bekommen, die es an ihm nicht gibt"
+        );
+
+        // Der Strang zeigt beide, lueckenlos und in der Reihenfolge des
+        // Schaltschranks.
+        assert_eq!(fund.geraete.len(), 2);
+        assert_eq!(fund.geraete[0].position, 1);
+        assert_eq!(fund.geraete[0].typ.as_deref(), Some("EK1100"));
+        assert_eq!(fund.geraete[0].eingangsbytes, 0);
+        assert_eq!(fund.geraete[0].ausgangsbytes, 0);
+        assert_eq!(fund.geraete[1].position, 2);
+        assert_eq!(fund.geraete[1].typ.as_deref(), Some("EL2008"));
+        assert_eq!(fund.geraete[1].ausgangsbytes, 1);
+    }
+
+    /// Ein Geraet ohne Treiber haelt seine Position besetzt und nennt keinen
+    /// Typ — einen zu nennen hiesse zu behaupten, die Anlage kenne ihn.
+    #[test]
+    fn ein_geraet_ohne_treiber_steht_ohne_typ_im_strang() {
+        let mut quelle = MockQuelle::neu(
+            "mock",
+            &Bestueckung::leer()
+                .mit(Klemmenbestueckung::ohne_treiber())
+                .mit(Klemmenbestueckung::neu("EL2008", Leserichtung::Ausgang, 2)),
+        );
+
+        let fund = quelle.scannen().expect("Mock scannt immer erfolgreich");
+
+        assert_eq!(fund.geraete[0].erkennung, Erkennung::KeinTreiber);
+        assert_eq!(fund.geraete[0].typ, None);
+        assert_eq!(fund.geraete[0].hersteller, None);
+
+        // Und die Klemme dahinter behaelt ihre Position — daran haengen alle
+        // Adressen, die der Nutzer benannt hat.
+        assert_eq!(
+            fund.kanaele[0].adresse,
+            Kanaladresse::neu("mock.p2.k1"),
+            "das unbekannte Geraet hat die Zaehlung verschoben"
+        );
     }
 
     #[test]
@@ -653,7 +802,7 @@ mod tests {
             "der Zyklus laeuft weiter, als waere nichts geschehen"
         );
 
-        let funde = quelle.scannen().expect("der Bus ist wieder da");
+        let funde = quelle.scannen().expect("der Bus ist wieder da").kanaele;
         assert_eq!(funde.len(), 6);
         assert_eq!(funde[5].adresse, Kanaladresse::neu("mock.p3.k2"));
 

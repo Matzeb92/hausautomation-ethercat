@@ -188,7 +188,10 @@ fn antrieb_aufbauen(
 ) -> (Anlage, Fahrbeobachter) {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
-    let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
+    let funde = quelle
+        .scannen()
+        .expect("Mock scannt immer erfolgreich")
+        .kanaele;
 
     let beobachter = quelle
         .antrieb_aufnehmen(
@@ -320,7 +323,10 @@ fn antrieb_aufbauen(
 pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
     let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
-    let funde = quelle.scannen().expect("Mock scannt immer erfolgreich");
+    let funde = quelle
+        .scannen()
+        .expect("Mock scannt immer erfolgreich")
+        .kanaele;
 
     let mut konfiguration =
         Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
@@ -370,7 +376,10 @@ pub fn aufbauen_ohne_bus(regeln: Busregeln) -> Anlage {
     konfiguration
         .scan_sichern(
             bus_id,
-            &vorlauf.scannen().expect("Mock scannt immer erfolgreich"),
+            &vorlauf
+                .scannen()
+                .expect("Mock scannt immer erfolgreich")
+                .kanaele,
             0,
         )
         .expect("Scan sichern");

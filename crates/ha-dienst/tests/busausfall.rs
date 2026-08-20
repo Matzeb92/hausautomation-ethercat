@@ -177,7 +177,7 @@ fn eine_veraenderte_bestueckung_kommt_ueber_den_scan_zurueck() {
     let ergebnis = scanauftrag.ergebnis().expect("ein Scanergebnis liegt vor");
     assert_eq!(ergebnis.fehler, None);
     assert_eq!(
-        ergebnis.funde.len(),
+        ergebnis.fund.kanaele.len(),
         32,
         "16 Eingaenge und zweimal 8 Ausgaenge erwartet"
     );
@@ -185,7 +185,7 @@ fn eine_veraenderte_bestueckung_kommt_ueber_den_scan_zurueck() {
     // Und der Abgleich meldet die neue Klemme, statt sie stillschweigend zu
     // uebernehmen. Es ist derselbe Abgleich wie beim Start.
     let abgleich = konfiguration
-        .abgleichen(bus_id, &ergebnis.funde)
+        .abgleichen(bus_id, &ergebnis.fund.kanaele)
         .expect("Abgleich");
     let neue: Vec<&ha_konfiguration::Befund> = abgleich
         .befunde
