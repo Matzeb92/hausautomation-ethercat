@@ -268,13 +268,99 @@ Zeile und im Stimmigkeitsbericht. Der Taster täte sonst lautlos nichts.
 
 ## 3. Diagnose
 
-- **Alle Ein- und Ausgänge als Liste** mit Zustandsanzeige:
-  rot = aus, grün = an, live aktualisiert
-- Analogwerte mit Zahlenwert
-- **Einzelne Ausgänge direkt schaltbar** — über denselben Befehlsweg wie
-  jede andere Bedienung, damit die Sicherheitsregeln greifen. Kein
-  Sondermodus, keine Umgehung.
-- **Buszustand**: Zykluszeit, Fehlerzähler, fehlende Klemmen, letzte Fehler
+> **Stand heute: gebaut.** Was hier steht, beschreibt den Zustand und nicht mehr
+> das Ziel. Analogwerte fehlen noch — es gibt sie im ganzen System nicht.
+
+Der Ort für zwei Lagen: beim **Einmessen** des Schaltschranks sehen, welcher
+Kanal welche Lampe schaltet, und bei der **Fehlersuche** sehen, was die Anlage
+wirklich tut statt dessen, was die Konfiguration behauptet.
+
+Vier Abschnitte, von grob nach fein.
+
+### Buszustand
+
+Zykluszeit, längste Taktlücke, verspätete Takte, Fehlschläge gesamt und in
+Folge, Wiederherstellungsversuche, letzter Grund, Zeitpunkt des letzten Scans.
+
+Der **Takt steht als Sollwert voran**, und das ist keine Zierde: ohne ihn sagt
+keine der Zahlen darunter etwas. Eine längste Taktlücke von 40 ms ist bei 5 ms
+Takt ein Alarm und bei 50 ms Takt belanglos. Zahlen, die gerade nach dem
+Rechten zu sehen verlangen, tragen eine Marke — darunter die Taktlücke, sobald
+sie sich den rund 100 ms des Klemmen-Watchdogs nähert.
+
+Während einer Busstörung sind die Zahlen **gedämpft**: sie stimmen dann nicht
+mehr. Versteckt werden sie trotzdem nicht, denn was zuletzt gemeldet wurde, ist
+beim Suchen das Nützlichste, was dasteht.
+
+### Geräte am Strang
+
+Jedes Gerät, das der letzte Scan vorgefunden hat — **auch die ohne
+Prozessdaten**. Koppler (EK1100) und Abzweige (EK1122) haben keine Kanäle und
+stehen deshalb in keiner Klemmenliste; im Schaltschrank stehen sie sehr wohl,
+und wer dort die dritte Klemme von links sucht, zählt sie mit. Ohne sie stimmte
+das Bild nicht mit dem überein, was der Nutzer vor sich sieht, und eine
+ausgefallene Abzweigklemme wäre gar nicht erkennbar.
+
+Je Gerät: Position, Hersteller, Typ, belegte Prozessdaten-Bytes und die
+gemeldete Kennung. Dazu, wie gut die Anlage es einordnen konnte — und das sind
+**drei** Fälle und nicht zwei:
+
+| Angabe | Was los ist |
+|---|---|
+| erkannt | Treiber vorhanden, Prozessabbild stimmt |
+| kein Treiber | Für diesen Typ hat die Anlage keinen. Das Gerät läuft ohne Kanäle mit und hält seine Position besetzt |
+| Abbild passt nicht | Der Treiber erwartet eine andere Größe des Prozessabbilds, als das Gerät meldet — es steckt eine andere Klemme im Strang, als die Kennung behauptet |
+
+Die letzten beiden zusammenzufassen hieße, den Nutzer raten zu lassen: „ich
+brauche einen Treiber" und „hier steckt die falsche Klemme" führen im
+Schaltschrank zu verschiedenen Handgriffen.
+
+Wurde seit dem Start **nicht erfolgreich gescannt**, sagt der Abschnitt das —
+und zwar statt einer leeren Liste. „Noch nicht gescannt" ist etwas anderes als
+„nichts am Bus"; das zweite wäre eine Behauptung über einen Schaltschrank, in
+den niemand gesehen hat.
+
+### Ein- und Ausgänge
+
+Alle Kanäle als Liste, nach Klemme und Position gegliedert, live über den
+WebSocket. Je Zeile eine **Lampe**, der Zustandstext, die Adresse, die
+Richtung, dazu Name und Bezeichnung, wo es sie gibt.
+
+**Einzelne Ausgänge sind direkt schaltbar** — über denselben Befehlsweg wie
+jede andere Bedienung, damit die Sicherheitsregeln greifen. Kein Sondermodus,
+keine Umgehung. **Fahrausgänge sind dabei gesperrt**, mit dem Grund an der
+Zeile: sie gehören zu einem Antrieb, werden gefahren statt geschaltet, und die
+Richtungsverriegelung weist einen Einzelbefehl ohnehin ab. Eine Taste, die
+lautlos nichts tut, ist schlechter als keine.
+
+Ein **Filter** blendet auf Eingänge, Ausgänge oder benannte Kanäle ein. Er
+blendet nur **aus** und baut nichts neu; darunter steht, wie viele Kanäle zu
+sehen sind („18 von 214"), damit eine gefilterte Liste nicht wie eine kaputte
+aussieht.
+
+Die Farben: **grün = an, rot = aus, schraffiert = unbekannt.** Das ist die eine
+Ansicht, für die Grün und Rot laut `docs/gestaltung.md` reserviert sind. Die
+Farbe trägt die Aussage nie allein — daneben steht der Zustandstext, und die
+Form unterscheidet sich ebenfalls. `null` bleibt auch hier Schraffur und wird
+nie rot: wer beim Einmessen einen roten Punkt für einen stummen Eingang hält,
+sucht den Fehler an der falschen Klemme.
+
+### Stimmigkeit
+
+Die Liste aus dem Stimmigkeitstrichter — was die Konfiguration in sich selbst
+widerspricht. Geprüft wird dasselbe wie beim Einspielen einer Sicherung.
+
+Sie steht hier, weil ein Verstoß sonst **jahrelang unbemerkt liegt** und erst
+beim Einspielen eines Backups zuschlägt — also ausgerechnet dann, wenn jemand
+ohnehin schon ein Problem hat.
+
+### Hinter der PIN
+
+Die Diagnose liegt hinter derselben PIN wie die Konfiguration: hier lässt sich
+jeder Ausgang einzeln schalten, und das gehört nicht in freie Hand. Der Wechsel
+**zwischen** Diagnose und Konfiguration verlangt sie nicht noch einmal — das
+wäre ein Schloss an einer Innentür. Erzwungen wird der Schutz wie überall im
+Backend; die Oberfläche fragt nur.
 
 ## Analogwerte bedienen
 

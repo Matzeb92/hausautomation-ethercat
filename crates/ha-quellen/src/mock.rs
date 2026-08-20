@@ -674,9 +674,7 @@ mod tests {
         // Kanaele hat nur die Klemme dahinter — und zwar an Position 2.
         assert_eq!(fund.kanaele.len(), 2);
         assert!(
-            fund.kanaele
-                .iter()
-                .all(|kanal| kanal.klemme.position == 2),
+            fund.kanaele.iter().all(|kanal| kanal.klemme.position == 2),
             "der Koppler hat Kanaele bekommen, die es an ihm nicht gibt"
         );
 

@@ -1,24 +1,38 @@
 /**
  * Verdrahtung: Ansichten, Thema, Verbindungsanzeige.
  *
- * Zwei Ansichten auf einer Seite, umgeschaltet ueber den Anker; die
+ * Drei Ansichten auf einer Seite, umgeschaltet ueber den Anker; die
  * Konfiguration traegt ihren Abschnitt dahinter: `#konfiguration/raeume`.
- * Kein Router, keine Bibliothek — fuer zwei Ansichten und eine Gliederung
+ * Kein Router, keine Bibliothek — fuer drei Ansichten und eine Gliederung
  * waere beides mehr Aufwand als Nutzen.
  */
 
 import * as bedienung from "./bedienung.js";
 import * as befehle from "./befehle.js";
+import * as diagnose from "./diagnose.js";
 import * as konfiguration from "./konfiguration.js";
 import { melden } from "./meldung.js";
 import * as thema from "./thema.js";
 import { beobachten, buszustand, starten, verbunden } from "./verbindung.js";
 import * as zugang from "./zugang.js";
 
-const ANSICHTEN = ["bedienung", "konfiguration"];
+const ANSICHTEN = ["bedienung", "konfiguration", "diagnose"];
+
+/**
+ * Welche Ansichten hinter der PIN liegen.
+ *
+ * Die **Bedienung bleibt frei** — wer vor der Lampe steht, schaltet sie an.
+ * Die Diagnose nicht: dort laesst sich jeder Ausgang einzeln schalten, und
+ * das gehoert nicht in freie Hand.
+ *
+ * Erzwungen wird das ohnehin im Backend, fuer jeden einzelnen Weg. Was hier
+ * steht, ist die Oberflaeche, die danach fragt — sie entscheidet nichts.
+ */
+const GESCHUETZT = new Set(["konfiguration", "diagnose"]);
 
 let aktiv = "bedienung";
 let konfigurationGeladen = false;
+let diagnoseGeladen = false;
 
 /** Laufende Leerlauffrist der Konfiguration, siehe `leerlaufErneuern`. */
 let leerlauf = null;
@@ -44,28 +58,31 @@ function ankerLesen() {
  */
 function leerlaufErneuern() {
   clearTimeout(leerlauf);
-  if (aktiv !== "konfiguration" || !zugang.geschuetzt()) return;
+  if (!GESCHUETZT.has(aktiv) || !zugang.geschuetzt()) return;
 
   leerlauf = setTimeout(async () => {
     await zugang.sperren();
     location.hash = "#bedienung";
-    melden("Die Konfiguration wurde nach einer Weile ohne Bedienung gesperrt.");
+    melden("Die geschützten Ansichten wurden nach einer Weile ohne Bedienung gesperrt.");
   }, zugang.frist());
 }
 
 async function ansichtZeigen({ ansicht, abschnitt }) {
   const ziel = ANSICHTEN.includes(ansicht) ? ansicht : "bedienung";
 
-  // Vor der Konfiguration steht unter Umstaenden die PIN. Erst fragen, dann
-  // umschalten — eine Ansicht, die kurz aufblitzt und dann wieder verschwindet,
-  // hat ihren Inhalt bereits gezeigt.
-  if (ziel === "konfiguration" && !(await zugang.sicherstellen())) {
+  // Vor einer geschuetzten Ansicht steht unter Umstaenden die PIN. Erst fragen,
+  // dann umschalten — eine Ansicht, die kurz aufblitzt und dann wieder
+  // verschwindet, hat ihren Inhalt bereits gezeigt.
+  if (GESCHUETZT.has(ziel) && !(await zugang.sicherstellen())) {
     location.hash = "#bedienung";
     return;
   }
 
-  // Und wer die Konfiguration verlaesst, schliesst hinter sich ab.
-  if (aktiv === "konfiguration" && ziel !== "konfiguration") {
+  // Und wer den geschuetzten Bereich verlaesst, schliesst hinter sich ab. Der
+  // Wechsel **zwischen** zwei geschuetzten Ansichten ist kein Verlassen:
+  // dazwischen noch einmal die PIN zu verlangen, waere ein Schloss an einer
+  // Innentuer.
+  if (GESCHUETZT.has(aktiv) && !GESCHUETZT.has(ziel)) {
     zugang.sperren();
   }
 
@@ -75,13 +92,30 @@ async function ansichtZeigen({ ansicht, abschnitt }) {
     document.getElementById(`ansicht-${name}`).hidden = name !== aktiv;
   }
 
-  const knopf = document.getElementById("knopf-ansicht");
   const inKonfiguration = aktiv === "konfiguration";
+  const inDiagnose = aktiv === "diagnose";
+
+  const knopf = document.getElementById("knopf-ansicht");
   knopf.setAttribute("aria-pressed", String(inKonfiguration));
   knopf.setAttribute(
     "aria-label",
     inKonfiguration ? "Zurück zur Bedienung" : "Konfiguration"
   );
+
+  const diagnoseknopf = document.getElementById("knopf-diagnose");
+  diagnoseknopf.setAttribute("aria-pressed", String(inDiagnose));
+  diagnoseknopf.setAttribute(
+    "aria-label",
+    inDiagnose ? "Zurück zur Bedienung" : "Diagnose"
+  );
+
+  if (inDiagnose && !diagnoseGeladen) {
+    diagnoseGeladen = true;
+    diagnose.laden().catch((fehler) => {
+      diagnoseGeladen = false;
+      melden(`Diagnose nicht ladbar: ${fehler.message}`, "fehler");
+    });
+  }
 
   if (inKonfiguration) {
     // Der Abschnitt entscheidet sich hier und nicht in der Leiste: es gibt
@@ -189,11 +223,16 @@ function zeichnen() {
   busAnzeigen();
   bedienung.zeichnen();
   konfiguration.zeichnen();
+  diagnose.zeichnen();
 }
 
 async function aufsetzen() {
   document.getElementById("knopf-ansicht").addEventListener("click", () => {
     location.hash = aktiv === "konfiguration" ? "#bedienung" : "#konfiguration";
+  });
+
+  document.getElementById("knopf-diagnose").addEventListener("click", () => {
+    location.hash = aktiv === "diagnose" ? "#bedienung" : "#diagnose";
   });
 
   document.getElementById("knopf-thema").addEventListener("click", () => {
@@ -209,12 +248,14 @@ async function aufsetzen() {
 
   window.addEventListener("hashchange", () => ansichtZeigen(ankerLesen()));
 
-  // Jede Bedienung in der Konfiguration schiebt die Leerlauffrist nach vorn.
-  // Am `pointerdown` und nicht am `click`: ein Wisch durch eine lange Liste
-  // ist Bedienung, auch wenn er keine Taste trifft.
-  const konfigurationsansicht = document.getElementById("ansicht-konfiguration");
-  for (const ereignis of ["pointerdown", "keydown"]) {
-    konfigurationsansicht.addEventListener(ereignis, leerlaufErneuern, { passive: true });
+  // Jede Bedienung in einer geschuetzten Ansicht schiebt die Leerlauffrist nach
+  // vorn. Am `pointerdown` und nicht am `click`: ein Wisch durch eine lange
+  // Liste ist Bedienung, auch wenn er keine Taste trifft.
+  for (const name of GESCHUETZT) {
+    const ansicht = document.getElementById(`ansicht-${name}`);
+    for (const ereignis of ["pointerdown", "keydown"]) {
+      ansicht.addEventListener(ereignis, leerlaufErneuern, { passive: true });
+    }
   }
 
   // Eine frisch vergebene oder abgeschaltete PIN aendert, ob ueberhaupt eine
@@ -225,17 +266,22 @@ async function aufsetzen() {
   // gestartete Anlage, PIN gewechselt. `api.js` ruft das einmal zentral aus.
   window.addEventListener("zugang-abgelaufen", () => {
     zugang.verfallen();
-    if (aktiv === "konfiguration") {
+    if (GESCHUETZT.has(aktiv)) {
       location.hash = "#bedienung";
-      melden("Die Sitzung ist abgelaufen — die Konfiguration ist wieder gesperrt.", "fehler");
+      melden("Die Sitzung ist abgelaufen — der geschützte Bereich ist wieder gesperrt.", "fehler");
     }
   });
 
   // Aenderungen an der Konfiguration wirken sich auf die Bedienseite aus:
-  // ein neues Geraet, ein umbenannter Raum, ein geloester Kanal.
+  // ein neues Geraet, ein umbenannter Raum, ein geloester Kanal. Und auf die
+  // Diagnose: ein frisch benannter Kanal traegt dort seinen Namen, ein Scan
+  // bringt einen neuen Strang.
   konfiguration.aufsetzen(() => {
     bedienung.laden().catch((fehler) => melden(fehler.message, "fehler"));
+    diagnose.erneuern().catch((fehler) => melden(fehler.message, "fehler"));
   });
+
+  diagnose.aufsetzen();
 
   beobachten(zeichnen);
   befehle.beobachten(zeichnen);

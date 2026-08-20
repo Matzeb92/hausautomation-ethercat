@@ -106,6 +106,19 @@ export const bus = () => holen("/api/bus");
 export const abgleich = () => holen("/api/bus/abgleich");
 export const scannen = () => anfragen("POST", "/api/bus/scan", {});
 
+/**
+ * Der Strang: jedes Geraet am Bus, auch das ohne Prozessdaten.
+ *
+ * Nicht dasselbe wie `klemmen()`. Das kommt aus der Datenbank — die benannten
+ * Kanaele, die der Nutzer eingepflegt hat. Das hier ist die Beobachtung des
+ * Busses selbst und enthaelt auch, was in der Datenbank nie stehen wird:
+ * Koppler, Abzweige, Geraete ohne Treiber.
+ */
+export const strang = () => holen("/api/bus/strang");
+
+/** Was die Konfiguration in sich selbst widerspricht. */
+export const stimmigkeit = () => holen("/api/konfiguration/stimmigkeit");
+
 // ----- Klemmen und Kanaele ---------------------------------------------------
 
 export const klemmen = () => holen("/api/klemmen");

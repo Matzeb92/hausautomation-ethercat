@@ -41,6 +41,7 @@ import { wechsel } from "./kalibrierung.js";
 import { umschalten } from "./thema.js";
 import { datumKurz, szenenziel } from "./konfiguration.js";
 import { gespeichertertext } from "./bedienung.js";
+import { passtZumFilter } from "./diagnose.js";
 
 const T = 100000;
 const faelle = [];
@@ -849,6 +850,57 @@ pruefen("Der begrenzte Griff nimmt den Befehl nicht zurück", () => {
   // der Bahn löst weiterhin aus, obwohl der Griff längst steht.
   gleich(ziehrichtung(9999, 600), "rechts", "Richtung");
   gleich(griffweg(9999, 600), 300, "Griff steht am Rand");
+});
+
+// ----- Diagnose: der Filter über der Kanalliste -------------------------------
+
+const EINGANG_UNBENANNT = { richtung: "eingang", benannt: false };
+const AUSGANG_BENANNT = { richtung: "ausgang", benannt: true };
+
+pruefen("Ohne Filter steht jeder Kanal da", () => {
+  gleich(passtZumFilter(EINGANG_UNBENANNT, "alle"), true, "Eingang");
+  gleich(passtZumFilter(AUSGANG_BENANNT, "alle"), true, "Ausgang");
+});
+
+pruefen("Der Richtungsfilter lässt genau eine Richtung durch", () => {
+  gleich(passtZumFilter(EINGANG_UNBENANNT, "eingang"), true, "Eingang bei eingang");
+  gleich(passtZumFilter(AUSGANG_BENANNT, "eingang"), false, "Ausgang bei eingang");
+  gleich(passtZumFilter(AUSGANG_BENANNT, "ausgang"), true, "Ausgang bei ausgang");
+  gleich(passtZumFilter(EINGANG_UNBENANNT, "ausgang"), false, "Eingang bei ausgang");
+});
+
+pruefen("Der Namensfilter fragt nicht nach der Richtung", () => {
+  gleich(passtZumFilter(AUSGANG_BENANNT, "benannt"), true, "benannter Ausgang");
+  gleich(passtZumFilter(EINGANG_UNBENANNT, "benannt"), false, "unbenannter Eingang");
+  gleich(
+    passtZumFilter({ richtung: "eingang", benannt: true }, "benannt"),
+    true,
+    "benannter Eingang"
+  );
+});
+
+// Ein unbekannter Filter darf nie alles verschlucken: eine leere Liste sähe aus
+// wie eine kaputte Anlage, dabei wäre nur der Filtername falsch geschrieben.
+pruefen("Ein unbekannter Filter blendet nichts aus", () => {
+  gleich(passtZumFilter(EINGANG_UNBENANNT, "gibtesnicht"), true, "Eingang");
+  gleich(passtZumFilter(AUSGANG_BENANNT, undefined), true, "Ausgang ohne Filter");
+});
+
+// ----- Diagnose: die Lampe ----------------------------------------------------
+
+// Dieselbe Ableitung wie in der Bedienung — und genau deshalb geprüft: in der
+// Diagnose bedeuten Grün und Rot einen Zustand, und ein `null`, das dort als
+// Rot erschiene, schickte den Suchenden an die falsche Klemme.
+pruefen("Die Lampe wird für null niemals rot", () => {
+  const zustand = zustandAbleiten({ wert: null, jetzt: T });
+  gleich(zustand, ZUSTAND.unbekannt, "Zustand");
+  gleich(zustandstext(zustand, true), "unbekannt", "Text");
+});
+
+pruefen("Die Lampe eines Kanals ohne Bus sagt, dass er fehlt", () => {
+  const zustand = zustandAbleiten({ wert: null, verfuegbar: false, jetzt: T });
+  gleich(zustand, ZUSTAND.unbekannt, "Zustand");
+  gleich(zustandstext(zustand, false), "nicht am Bus", "Text");
 });
 
 // ----- Ergebnis zeigen -------------------------------------------------------

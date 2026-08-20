@@ -46,6 +46,10 @@ und die Wahl bleibt erhalten.
   /* Stoerung — hell, kein Rot (Rot bleibt der Diagnose) */
   --stoerung:         oklch(88% 0.015 250);
 
+  /* Kanalzustand — ausschliesslich in der Diagnose */
+  --zustand-an:       oklch(72% 0.17 148);
+  --zustand-aus:      oklch(60% 0.19 25);
+
   /* Rollladen — Blau, nur fuer Rollladen */
   --rollladen:        oklch(62% 0.11 235);
   --rollladen-zu:     oklch(34% 0.11 235);
@@ -80,6 +84,9 @@ und die Wahl bleibt erhalten.
 
   --stoerung:         oklch(35% 0.02 250);
 
+  --zustand-an:       oklch(52% 0.15 148);
+  --zustand-aus:      oklch(52% 0.19 25);
+
   --rollladen:        oklch(50% 0.12 235);
   --rollladen-zu:     oklch(84% 0.07 235);
   --rollladen-zu-text: oklch(24% 0.09 235);
@@ -90,8 +97,31 @@ und die Wahl bleibt erhalten.
 ```
 
 **Farbzuordnung ist verbindlich:** Bernstein gehört dem Licht, Blau dem
-Rollladen. Grün und Rot sind für die spätere Diagnoseansicht reserviert und
-kommen in der Bedienung nicht vor.
+Rollladen. Grün und Rot gehören der **Diagnose** und kommen in der Bedienung
+nicht vor.
+
+### Grün und Rot in der Diagnose
+
+> **Stand heute: in Gebrauch.** Die Diagnoseansicht ist gebaut, und sie ist die
+> einzige Stelle, an der `--zustand-an` und `--zustand-aus` vorkommen.
+
+Dort geht es um das nackte Bit an der Klemme — an oder aus, ohne Deutung. Genau
+deshalb waren die beiden Farben reserviert: hätten sie in der Bedienung schon
+eine Bedeutung, könnten sie hier keine mehr bekommen.
+
+**Die Farbe trägt die Aussage nie allein.** Rot-Grün ist die häufigste
+Farbschwäche, und eine Kanalliste, die nur über den Farbton spricht, ist für
+einen Teil der Nutzer eine Liste gleich aussehender Punkte. Deshalb zusätzlich:
+
+- **die Form** — „an" ist eine gefüllte Scheibe, „aus" ein Ring mit offener
+  Mitte, „unbekannt" die Schraffur aus der Bedienung
+- **der Text** daneben, derselbe wie überall: „an", „aus", „unbekannt"
+
+Die fünf Zustände von oben gelten unverändert. `null` bleibt auch hier
+**Schraffur** und wird nie rot: ein Kanal, der nie gemeldet hat, ist nicht
+„aus". Das ist in der Diagnose sogar der wichtigere Fall — wer beim Einmessen
+einen roten Punkt für einen stummen Eingang hält, sucht den Fehler an der
+falschen Klemme.
 
 ---
 

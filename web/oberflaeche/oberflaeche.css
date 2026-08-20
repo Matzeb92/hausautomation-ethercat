@@ -1638,3 +1638,167 @@ dialog h2 {
   opacity: 0.4;
   cursor: default;
 }
+
+/* ----- Diagnose ------------------------------------------------------------ */
+
+/*
+ * Die einzige Ansicht, in der Gruen und Rot einen Zustand bedeuten. Siehe
+ * `docs/gestaltung.md`: dort sind die beiden Farben genau dafuer freigehalten,
+ * und in der Bedienung kommen sie nicht vor.
+ *
+ * Die Farbe traegt die Aussage nie allein. Rot-Gruen ist die haeufigste
+ * Farbschwaeche, und eine Liste aus zweihundert farbigen Punkten waere fuer
+ * einen Teil der Nutzer eine Liste gleich aussehender Punkte. Deshalb
+ * unterscheidet sich zusaetzlich die **Form** — an gefuellt, aus ein Ring mit
+ * offener Mitte, unbekannt schraffiert —, und daneben steht der Zustandstext.
+ */
+.lampe {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  border: 3px solid var(--aus-rand);
+  background: transparent;
+}
+
+.lampe[data-zustand="an"] {
+  background: var(--zustand-an);
+  border-color: var(--zustand-an);
+}
+
+/* Ein Ring: die Mitte bleibt offen, damit „aus" sich auch ohne Farbe von
+   „an" unterscheidet. */
+.lampe[data-zustand="aus"] {
+  background: transparent;
+  border-color: var(--zustand-aus);
+}
+
+/* `null` ist nicht `false`. Ein Kanal, der nie gemeldet hat, darf nie rot
+   erscheinen — beim Einmessen suchte man den Fehler sonst an der falschen
+   Klemme. Dieselbe Schraffur wie in der Bedienung. */
+.lampe[data-zustand="unbekannt"] {
+  background: var(--unbekannt-grund);
+  border-color: var(--unbekannt-rand);
+}
+
+.lampe[data-zustand="wird_geschaltet"] {
+  border-style: dashed;
+  border-color: var(--neutral);
+  animation: puls 1.4s ease-in-out infinite;
+}
+
+.lampe[data-zustand="keine_rueckmeldung"] {
+  border-color: var(--stoerung);
+}
+
+.lampentext {
+  min-width: 130px;
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+.diagnosekanal .kanalname {
+  font-family: ui-monospace, monospace;
+  font-size: var(--schrift-klein);
+  color: var(--text);
+}
+
+/* Die Taste traegt hier keinen Zustand — den traegt die Lampe. */
+.kanaltaste {
+  margin-left: auto;
+  min-height: var(--treffer);
+  font-size: var(--schrift-klein);
+}
+
+.kanaltaste:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/*
+ * Der Filter blendet aus. Er baut nichts neu: bei zweihundert Kanaelen waere
+ * jeder Filterwechsel sonst ein vollstaendiger Neuaufbau der Liste — samt
+ * Verlust der Griffe, ueber die `js/diagnose.js` die Werte nachzieht.
+ *
+ * Die Auswahl steht doppelt: hier und in `passtZumFilter`, das nur zaehlt.
+ * Beim Aendern gehoeren beide angefasst.
+ */
+.filterreihe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--abstand);
+  margin-bottom: var(--abstand);
+}
+
+.filtertaste[aria-pressed="true"] {
+  border-color: var(--text);
+  font-weight: 600;
+}
+
+.diagnosekanal {
+  display: flex;
+}
+
+[data-filter="eingang"] .diagnosekanal:not([data-richtung="eingang"]),
+[data-filter="ausgang"] .diagnosekanal:not([data-richtung="ausgang"]),
+[data-filter="benannt"] .diagnosekanal:not([data-benannt="ja"]) {
+  display: none;
+}
+
+/*
+ * Ein Geraet am Strang. Anders als eine Klemmenzeile ist das hier eine reine
+ * Anzeige — am Koppler gibt es nichts zu benennen und nichts zu schalten.
+ */
+.strangzeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--abstand);
+  padding: var(--abstand);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+  margin-bottom: var(--abstand-klein);
+}
+
+.strangzeile .typ {
+  font-weight: 600;
+  min-width: 140px;
+}
+
+/* Ein Geraet, das die Anlage nicht einordnen konnte, faellt auf — aber als
+   Hinweis und nicht als Alarm: der Strang laeuft weiter, und die Adressen
+   dahinter bleiben stabil. */
+.strangzeile[data-erkennung="kein_treiber"],
+.strangzeile[data-erkennung="abbild_passt_nicht"] {
+  border-color: var(--stoerung);
+}
+
+.kennung {
+  margin-left: auto;
+  font-family: ui-monospace, monospace;
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+/* Eine Zahl, die gerade nach dem Rechten zu sehen verlangt. Kein Rot: das
+   gehoert in dieser Ansicht dem Kanalzustand, und eine Betriebszahl ist
+   etwas anderes als ein ausgeschalteter Ausgang. */
+.kennzahlen div[data-warnung="ja"] {
+  box-shadow: inset 3px 0 0 var(--stoerung);
+}
+
+.kennzahlen .kennzahl-breit {
+  grid-column: 1 / -1;
+}
+
+.kennzahlen .kennzahl-breit dd {
+  font-size: var(--schrift-klein);
+  font-variant-numeric: normal;
+}
+
+/* Waehrend einer Busstoerung ist keine dieser Zahlen mehr aktuell. Versteckt
+   werden sie trotzdem nicht — was zuletzt gemeldet wurde, ist beim Suchen
+   nuetzlich —, aber der Block sagt, dass er alt ist. */
+.kennzahlen[data-gestoert="ja"] {
+  opacity: 0.6;
+}

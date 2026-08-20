@@ -36,6 +36,11 @@
     <header class="kopf">
       <h1>Zuhause</h1>
       <div class="kopfknoepfe">
+        <button id="knopf-diagnose" class="kopfknopf" type="button" aria-label="Diagnose">
+          <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+            <use href="#sinnbild-puls"></use>
+          </svg>
+        </button>
         <button id="knopf-ansicht" class="kopfknopf" type="button" aria-label="Konfiguration">
           <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
             <use href="#sinnbild-zahnrad"></use>
@@ -458,6 +463,70 @@
       </div>
 
     </section>
+
+    <!-- ----- Diagnose --------------------------------------------------- -->
+    <!--
+      Der dritte Bereich. Zweck: beim Einmessen des Schaltschranks und bei der
+      Fehlersuche sehen, was die Anlage wirklich tut — nicht, was die
+      Konfiguration behauptet.
+
+      Grün und Rot bedeuten hier Zustand. Das ist die eine Ansicht, für die sie
+      laut `docs/gestaltung.md` reserviert sind; in der Bedienung kommen sie
+      nicht vor. Die Farbe trägt die Aussage trotzdem nie allein — daneben
+      steht der Zustandstext, und die Form unterscheidet sich ebenfalls.
+    -->
+    <section id="ansicht-diagnose" class="ansicht" hidden>
+
+      <section class="block">
+        <h2>Buszustand</h2>
+        <dl id="diagnose-zahlen" class="kennzahlen"></dl>
+      </section>
+
+      <section class="block">
+        <h2>Geräte am Strang</h2>
+        <!-- Auch die ohne Prozessdaten: Koppler und Abzweige haben keine
+             Kanäle und stehen deshalb in keiner Klemmenliste. Im
+             Schaltschrank stehen sie sehr wohl, und eine ausgefallene
+             Abzweigklemme wäre sonst gar nicht erkennbar. -->
+        <p class="leise">
+          So, wie der letzte Scan den Strang vorgefunden hat — lückenlos, mit
+          jedem Gerät an seiner Position.
+        </p>
+        <div id="diagnose-strang"></div>
+      </section>
+
+      <section class="block">
+        <h2>Ein- und Ausgänge</h2>
+        <!-- Der Filter blendet nur aus. Er baut nichts neu: bei zweihundert
+             Kanälen wäre jeder Filterwechsel sonst ein kompletter
+             Neuaufbau der Liste. -->
+        <div class="filterreihe" role="group" aria-label="Kanäle filtern">
+          <button class="taste filtertaste" type="button" data-filter="alle"
+                  aria-pressed="true">Alle</button>
+          <button class="taste filtertaste" type="button" data-filter="eingang"
+                  aria-pressed="false">Nur Eingänge</button>
+          <button class="taste filtertaste" type="button" data-filter="ausgang"
+                  aria-pressed="false">Nur Ausgänge</button>
+          <button class="taste filtertaste" type="button" data-filter="benannt"
+                  aria-pressed="false">Nur benannte</button>
+        </div>
+        <p id="diagnose-kanalzahl" class="leise" role="status"></p>
+        <div id="diagnose-kanaele" data-filter="alle"></div>
+      </section>
+
+      <section class="block">
+        <h2>Stimmigkeit</h2>
+        <!-- Verstöße liegen sonst jahrelang unbemerkt und schlagen erst beim
+             Einspielen eines Backups zu — dann, wenn jemand ohnehin gerade ein
+             Problem hat. -->
+        <p class="leise">
+          Was die Konfiguration in sich selbst widerspricht. Geprüft wird
+          dasselbe wie beim Einspielen einer Sicherung.
+        </p>
+        <div id="diagnose-stimmigkeit"></div>
+      </section>
+
+    </section>
   </main>
 
   <!-- Rueckfrage vor eingreifenden Handlungen. Ein Dialog fuer alle Faelle. -->
@@ -583,6 +652,11 @@
         <path fill="currentColor" d="M11 3h2v8h3l-4 5-4-5h3Z" />
         <path fill="currentColor" d="M4 17h2v2h12v-2h2v4H4Z" />
       </g>
+      <!-- Diagnose: ein Pulsschlag auf der Nulllinie — das Lebenszeichen der
+           Anlage. Kein Stethoskop: das gehört zu einer Krankheit, und die
+           Diagnose wird auch dann gebraucht, wenn nichts kaputt ist. -->
+      <path id="sinnbild-puls" fill="currentColor"
+        d="M2 11h4l2-5 4 12 3-8 2 3h5v2h-6l-1-1.5L12 22 8 10l-1 3H2Z" />
     </defs>
   </svg>
 </body>
