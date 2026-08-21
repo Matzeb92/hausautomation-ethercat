@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// Eine vollstaendige Konfiguration als Datei.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sicherung {
     /// Schemaversion, aus der die Sicherung stammt. Eingespielt wird nur, was
     /// zum laufenden Programmstand passt.
@@ -40,6 +40,23 @@ pub struct Sicherung {
     /// Die Szenen. Ebenso.
     #[serde(default)]
     pub szenen: Vec<SzeneSicherung>,
+    /// Der Standort fuer die Sonnenzeiten.
+    ///
+    /// Er gehoert zur **Anlage** und nicht zum Geraet — anders als der
+    /// Zugang, der in keiner Sicherung steht. Wer seine Konfiguration auf
+    /// neue Hardware umzieht, zieht sein Haus nicht um.
+    ///
+    /// `#[serde(default)]` wie oben: eine Sicherung ohne diese Angabe hat
+    /// eben keinen Standort.
+    #[serde(default)]
+    pub standort: Option<StandortSicherung>,
+}
+
+/// Der Standort in der Sicherungsdatei. Dezimalgrad, Nord und Ost positiv.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StandortSicherung {
+    pub breite: f64,
+    pub laenge: f64,
 }
 
 /// Eine Szene in der Sicherungsdatei.

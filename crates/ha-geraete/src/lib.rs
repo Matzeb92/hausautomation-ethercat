@@ -17,6 +17,7 @@
 //! dieselbe Struktur: eine Abbildung von Rolle auf Datenpunkt.
 
 pub mod astro;
+pub mod ortszeit;
 
 use std::collections::BTreeMap;
 use std::error::Error;

@@ -103,6 +103,45 @@ pub type Stimmigkeitspruefung = Box<dyn Fn(&Stand) -> Vec<Verstoss> + Send>;
 /// Enthalten ist nur, was die Regeln brauchen: Geraete und Verknuepfungen.
 /// Klemmen und Kanaele bleiben draussen — der Stand entsteht bei **jedem**
 /// Schreibvorgang zweimal, und was niemand liest, soll auch niemand laden.
+/// Ein Augenblick, wie ihn die Uhr an der Wand zeigt.
+///
+/// # Warum das nicht `ha_geraete::ortszeit::Ortszeitpunkt` ist
+///
+/// Weil dieses Crate `ha-geraete` nicht kennt und nach dem
+/// Abhaengigkeitsgraphen auch nicht kennen darf. Die beiden Angaben tragen
+/// dasselbe; zusammengefuehrt werden sie eine Schicht hoeher in `ha-api`, dort,
+/// wo Geraetemodell und Konfiguration ohnehin zusammenkommen — dieselbe Stelle
+/// und derselbe Grund wie bei den Fahrpaaren.
+///
+/// Sekunden fehlen mit Absicht: ein Zeitplan wird auf die Minute eingestellt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ortsangabe {
+    pub jahr: i32,
+    pub monat: u8,
+    pub tag: u8,
+    pub stunde: u8,
+    pub minute: u8,
+}
+
+impl Ortsangabe {
+    /// Deutet, was `strftime('%Y %m %d %H %M', ...)` liefert.
+    ///
+    /// Fuenf Zahlen durch Leerzeichen getrennt. Fehlt eine oder ist eine keine
+    /// Zahl, gibt es keine Angabe — geraten wird nicht.
+    fn aus_feldern(felder: &str) -> Option<Self> {
+        let mut teile = felder.split_whitespace();
+        let mut naechste = || teile.next()?.parse::<i32>().ok();
+        let angabe = Self {
+            jahr: naechste()?,
+            monat: u8::try_from(naechste()?).ok()?,
+            tag: u8::try_from(naechste()?).ok()?,
+            stunde: u8::try_from(naechste()?).ok()?,
+            minute: u8::try_from(naechste()?).ok()?,
+        };
+        teile.next().is_none().then_some(angabe)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Stand {
     pub geraete: Vec<StandGeraet>,
@@ -2461,6 +2500,100 @@ impl Konfiguration {
             .optional()?)
     }
 
+    // ----- Standort und Ortszeit -------------------------------------------
+
+    /// Wo die Anlage steht: Breite und Laenge in Dezimalgrad, Nord und Ost
+    /// positiv. `None` heisst: noch nicht eingerichtet.
+    pub fn standort(&self) -> Result<Option<(f64, f64)>, KonfigFehler> {
+        Ok(self
+            .verbindung
+            .query_row(
+                "SELECT breite, laenge FROM standort WHERE id = 1",
+                [],
+                |zeile| Ok((zeile.get::<_, f64>(0)?, zeile.get::<_, f64>(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Traegt den Standort ein oder ersetzt ihn.
+    ///
+    /// Ob die Angabe ein Punkt auf der Erde ist, prueft `ha_geraete::astro::Ort`
+    /// — dieses Crate deutet Koordinaten nicht. Der `CHECK` in der Tabelle ist
+    /// der zweite Riegel, fuer den Weg, der an dieser Methode vorbeigeht.
+    pub fn standort_setzen(
+        &mut self,
+        breite: f64,
+        laenge: f64,
+        jetzt: i64,
+    ) -> Result<(), KonfigFehler> {
+        self.schreiben(|selbst| {
+            selbst.verbindung.execute(
+                "INSERT INTO standort (id, breite, laenge, geaendert) VALUES (1, ?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET breite = ?1, laenge = ?2, geaendert = ?3",
+                params![breite, laenge, jetzt],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Wieviel Uhr es in diesem Augenblick vor Ort ist.
+    ///
+    /// # Warum die Datenbank das beantwortet
+    ///
+    /// Weil SQLite dafuer die Zeitzonendatenbank des Betriebssystems benutzt —
+    /// dieselbe, die auch `date` auf der Kommandozeile benutzt. Sie kennt die
+    /// Umstellungstermine, wird mit dem System gepflegt und gilt auch dann
+    /// noch, wenn sich ein Gesetzgeber umentscheidet. Eine Bibliothek dafuer
+    /// waere eine zweite Quelle derselben Wahrheit; eine eigene Rechnung mit
+    /// „letzter Sonntag im Maerz" waere eine dritte, und beide muesste jemand
+    /// pflegen.
+    ///
+    /// Steht die Zeitzone des Rechners falsch, ist alles falsch. Deshalb zeigt
+    /// die Oberflaeche die Ortszeit samt Versatz an: wer dort UTC+0 liest,
+    /// weiss sofort Bescheid.
+    ///
+    /// `None` heisst, dass SQLite den Zeitpunkt nicht deuten konnte — bei einem
+    /// Wert weit ausserhalb des Kalenders. Geraten wird dann nicht.
+    pub fn ortszeit(&self, zeitpunkt: i64) -> Result<Option<Ortsangabe>, KonfigFehler> {
+        let felder: Option<String> = self
+            .verbindung
+            .query_row(
+                "SELECT strftime('%Y %m %d %H %M', ?1, 'unixepoch', 'localtime')",
+                params![zeitpunkt],
+                |zeile| zeile.get(0),
+            )
+            .optional()?;
+        Ok(felder.as_deref().and_then(Ortsangabe::aus_feldern))
+    }
+
+    /// Der umgekehrte Weg: welcher Augenblick ist gemeint, wenn die Uhr vor Ort
+    /// diesen Tag und diese Uhrzeit zeigt.
+    ///
+    /// Der Modifikator `'utc'` sagt SQLite, dass die Angabe **Ortszeit** ist.
+    /// In einer Umstellungsnacht faellt das nicht eindeutig aus — im Fruehjahr
+    /// gibt es 02:30 nicht, im Herbst zweimal. Was dann herauskommt, entscheidet
+    /// die C-Bibliothek, und es ist in beiden Faellen **ein** Zeitpunkt. Mehr
+    /// muss es nicht sein: dass ein Zeitplan an einem solchen Tag genau einmal
+    /// ausloest, haelt die Regel darueber fest und nicht diese Umrechnung.
+    pub fn ortszeitpunkt(
+        &self,
+        jahr: i32,
+        monat: u8,
+        tag: u8,
+        stunde: u8,
+        minute: u8,
+    ) -> Result<Option<i64>, KonfigFehler> {
+        let angabe = format!("{jahr:04}-{monat:02}-{tag:02} {stunde:02}:{minute:02}:00");
+        Ok(self
+            .verbindung
+            .query_row(
+                "SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)",
+                params![angabe],
+                |zeile| zeile.get(0),
+            )
+            .optional()?)
+    }
+
     // ----- Sicherung -------------------------------------------------------
 
     /// Die vollstaendige Konfiguration als Sicherung.
@@ -2620,6 +2753,9 @@ impl Konfiguration {
             antriebsverknuepfungen,
             gruppen,
             szenen,
+            standort: self
+                .standort()?
+                .map(|(breite, laenge)| sicherung::StandortSicherung { breite, laenge }),
         })
     }
 
@@ -2936,6 +3072,18 @@ impl Konfiguration {
                     params![szene_id, geraet_id, schritt.art, schritt.wert],
                 )?;
             }
+        }
+
+        // Der Standort zum Schluss: er haengt an nichts und nimmt nichts mit.
+        // Eine Sicherung ohne ihn loescht den vorhandenen — sie ersetzt die
+        // Konfiguration als Ganzes, und ein stehengebliebener Standort waere
+        // der eine Rest der alten Anlage in der neuen.
+        transaktion.execute("DELETE FROM standort", [])?;
+        if let Some(standort) = &sicherung.standort {
+            transaktion.execute(
+                "INSERT INTO standort (id, breite, laenge) VALUES (1, ?1, ?2)",
+                params![standort.breite, standort.laenge],
+            )?;
         }
 
         Ok(())

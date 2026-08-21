@@ -2801,3 +2801,67 @@ async fn ein_ziel_das_nicht_zur_geraeteart_passt_wird_abgewiesen() {
         .expect("Liste")
         .is_empty());
 }
+
+// ----- Standort ------------------------------------------------------------
+
+/// Ohne Standort gibt es keine Sonnenzeiten — und keine erfundenen.
+#[tokio::test]
+async fn ohne_standort_stehen_keine_sonnenzeiten_da() {
+    let aufbau = aufbauen();
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/standort", None).await;
+
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(inhalt["breite"], Value::Null);
+    assert_eq!(inhalt["sonne"], Value::Null);
+    // Die Ortszeit der Anlage steht trotzdem da: sie hängt nicht am Standort,
+    // und wer sie liest, prüft die Zeitzone des Rechners.
+    assert!(inhalt["ortszeit"]["uhr"].is_string(), "{inhalt}");
+    assert!(inhalt["versatz_minuten"].is_number(), "{inhalt}");
+}
+
+/// Der eigentliche Zweck der Vorschau: die eingetragenen Zahlen werden sofort
+/// zu zwei Uhrzeiten, an denen ein Zahlendreher auffällt.
+#[tokio::test]
+async fn ein_eingetragener_standort_liefert_die_sonnenzeiten_von_heute() {
+    let aufbau = aufbauen();
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/standort",
+        Some(json!({"breite": 51.3397, "laenge": 12.3731})),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/standort", None).await;
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(inhalt["breite"], json!(51.3397));
+    assert_eq!(inhalt["laenge"], json!(12.3731));
+
+    // Zwei Uhrzeiten der Form HH:MM. Welche, hängt vom Tag ab, an dem der Test
+    // läuft — die Rechnung selbst steht in `ha_geraete::astro` und wird dort
+    // gegen feste Tage geprüft.
+    for ereignis in ["aufgang", "untergang"] {
+        let uhrzeit = inhalt["sonne"][ereignis].as_str().expect(ereignis);
+        assert_eq!(uhrzeit.len(), 5, "{ereignis}: {uhrzeit}");
+        assert_eq!(&uhrzeit[2..3], ":", "{ereignis}: {uhrzeit}");
+    }
+}
+
+/// Eine Koordinate, die kein Punkt auf der Erde ist, wird abgewiesen und nicht
+/// zurechtgebogen: 400, denn der Antrag selbst stimmt nicht.
+#[tokio::test]
+async fn ein_ort_ausserhalb_der_erde_wird_abgewiesen() {
+    let aufbau = aufbauen();
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/standort",
+        Some(json!({"breite": 95.0, "laenge": 12.0})),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::BAD_REQUEST);
+
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/standort", None).await;
+    assert_eq!(inhalt["breite"], Value::Null, "der Ort wurde doch gesetzt");
+}

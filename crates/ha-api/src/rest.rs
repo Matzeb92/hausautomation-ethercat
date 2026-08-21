@@ -83,6 +83,9 @@ fn frei(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/datenpunkte", get(datenpunkte))
         .route("/api/verknuepfungen", get(verknuepfungen))
         .route("/api/konfiguration/stimmigkeit", get(stimmigkeit))
+        // Frei wie jede andere Auskunft: die Konfigurationsansicht liest ihn,
+        // und geaendert wird er nur ueber den geschuetzten Weg daneben.
+        .route("/api/standort", get(standort))
         .route("/api/gesundheit", get(gesundheit))
         .route("/ws", get(ws::verbinden))
         .merge(zugang::wege_frei())
@@ -149,6 +152,7 @@ fn geschuetzt(bedienwelt: Arc<Bedienwelt>) -> Router {
             "/api/antriebsverknuepfungen/{id}",
             patch(antriebsverknuepfung_aendern).delete(antriebsverknuepfung_loeschen),
         )
+        .route("/api/standort", put(standort_setzen))
         .route(
             "/api/konfiguration",
             get(konfiguration_holen).put(konfiguration_einspielen),
@@ -2122,6 +2126,100 @@ pub(crate) fn wert_als_json(wert: Option<Wert>) -> Value {
         None => Value::Null,
         Some(Wert::Digital(gesetzt)) => Value::Bool(gesetzt),
     }
+}
+
+// ----- Standort und Ortszeit -----------------------------------------------
+
+/// Der Standort samt Probe: was die Anlage daraus fuer heute ausrechnet.
+///
+/// # Warum die Uhrzeiten hier stehen und nicht im Browser gerechnet werden
+///
+/// Weil sie die **Probe auf die Eingabe** sind. Zwei vertauschte Zahlen oder
+/// ein falsches Vorzeichen ergeben keinen Fehler, sondern eine Uhrzeit — und
+/// die sieht echt aus. Wer daneben liest, dass die Sonne um 6:12 aufgeht,
+/// erkennt einen Zahlendreher sofort; wer nur „51,34 / 12,37" sieht, erkennt
+/// gar nichts.
+///
+/// Aus demselben Grund steht die **Ortszeit der Anlage** dabei. Sie kommt vom
+/// Server und nicht aus der Uhr des Browsers: gemeint ist die Zeitzone, in der
+/// die Zeitplaene laufen, und wenn die falsch steht, ist jede Uhrzeit in jedem
+/// Zeitplan falsch.
+async fn standort(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let konfiguration = sperren(&welt.konfiguration);
+    let uhr = crate::zeit::Ortsuhr::neu(&konfiguration);
+    let jetzt = jetzt();
+    let ortszeit = uhr.jetzt(jetzt);
+
+    let ort = crate::zeit::standort(&konfiguration);
+    let sonnenzeiten = match (ort, ortszeit) {
+        (Some(ort), Some(zeitpunkt)) => {
+            let (aufgang, untergang) = crate::zeit::sonnenzeiten(&uhr, ort, zeitpunkt.tag);
+            json!({
+                "aufgang": uhrzeit_am_ort(&uhr, aufgang),
+                "untergang": uhrzeit_am_ort(&uhr, untergang),
+            })
+        }
+        // Ohne Standort gibt es keine Sonnenzeiten. Kein leeres Feld, das wie
+        // „Mitternacht" aussieht.
+        _ => Value::Null,
+    };
+
+    let gespeichert = konfiguration.standort()?;
+    Ok(Json(json!({
+        "breite": gespeichert.map(|(breite, _)| breite),
+        "laenge": gespeichert.map(|(_, laenge)| laenge),
+        "ortszeit": ortszeit.map(|zeitpunkt| {
+            json!({
+                "tag": zeitpunkt.tag.to_string(),
+                "uhr": format!("{:02}:{:02}", zeitpunkt.stunde, zeitpunkt.minute),
+            })
+        }),
+        // In Minuten und nicht in Stunden: es gibt Zeitzonen mit halben und
+        // mit dreiviertel Stunden.
+        "versatz_minuten": uhr.versatz(jetzt).map(|sekunden| sekunden / 60),
+        "sonne": sonnenzeiten,
+    })))
+}
+
+/// Ein Zeitpunkt als Uhrzeit vor Ort, `null` wenn es ihn nicht gibt.
+fn uhrzeit_am_ort(uhr: &crate::zeit::Ortsuhr<'_>, zeitpunkt: Option<i64>) -> Value {
+    zeitpunkt
+        .and_then(|zeitpunkt| uhr.jetzt(zeitpunkt))
+        .map(|zeitpunkt| {
+            Value::String(format!("{:02}:{:02}", zeitpunkt.stunde, zeitpunkt.minute))
+        })
+        .unwrap_or(Value::Null)
+}
+
+#[derive(Debug, Deserialize)]
+struct StandortWunsch {
+    breite: f64,
+    laenge: f64,
+}
+
+/// Traegt den Standort ein. Die Oberflaeche deutet die Schreibweise, hier
+/// kommen zwei Zahlen an.
+///
+/// # Warum das Deuten im Browser steht
+///
+/// Weil es Eingabehilfe ist und keine Fachregel: „51.3397, 12.3731" aus einer
+/// Kartenanwendung, „51,3397 12,3731" mit Komma, Grad und Minuten mit
+/// Himmelsrichtung. Was davon jemand einfuegt, aendert nichts an dem, was die
+/// Anlage speichert — und die Schnittstelle bleibt zwei Zahlen und nicht ein
+/// Textfeld, dessen Deutung zwei Stellen kennen muessten.
+async fn standort_setzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<StandortWunsch>,
+) -> Result<StatusCode, Fehler> {
+    // Geprueft wird mit derselben Regel, die auch die Rechnung benutzt.
+    if ha_geraete::astro::Ort::neu(wunsch.breite, wunsch.laenge).is_none() {
+        return Err(Fehler::Ungueltig(String::from(
+            "Breite und Länge müssen ein Punkt auf der Erde sein: Breite −90 bis 90, \
+             Länge −180 bis 180",
+        )));
+    }
+    sperren(&welt.konfiguration).standort_setzen(wunsch.breite, wunsch.laenge, jetzt())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ----- Konfiguration sichern und einspielen --------------------------------

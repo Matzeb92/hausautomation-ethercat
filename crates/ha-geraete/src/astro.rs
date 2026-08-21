@@ -30,6 +30,8 @@
 
 use std::f64::consts::PI;
 
+use crate::ortszeit::{Kalendertag, Ortszeit};
+
 /// Welches der beiden taeglichen Ereignisse gemeint ist.
 ///
 /// Bewusst **nicht** `non_exhaustive`: eine dritte Moeglichkeit — die
@@ -223,6 +225,24 @@ fn cos_grad(grad: f64) -> f64 {
 /// Bringt einen Winkel nach 0..360.
 fn grad_kuerzen(grad: f64) -> f64 {
     grad.rem_euclid(360.0)
+}
+
+/// Dasselbe fuer einen **Kalendertag** statt fuer einen Augenblick.
+///
+/// Die einzige Stelle, an der die Rechnung die Ortszeit ueberhaupt beruehrt:
+/// sie fragt nach dem Augenblick, in dem die Uhr an diesem Tag zwoelf zeigt,
+/// und rechnet von da an wieder ohne Zeitzone weiter. `sonnenereignis` selbst
+/// bleibt frei davon — und damit pruefbar, ohne dass irgendwo eine Uhr steht.
+///
+/// `None`, wenn es an diesem Tag kein Ereignis gibt oder die Ortszeit keine
+/// Auskunft gibt.
+pub fn am_tag(
+    uhr: &dyn Ortszeit,
+    ort: Ort,
+    tag: Kalendertag,
+    ereignis: Sonnenereignis,
+) -> Option<i64> {
+    sonnenereignis(uhr.zusammensetzen(tag, 12, 0)?, ort, ereignis)
 }
 
 #[cfg(test)]

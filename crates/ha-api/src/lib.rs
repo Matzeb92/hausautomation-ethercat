@@ -25,6 +25,7 @@ mod position;
 mod rest;
 pub mod stimmigkeit;
 mod ws;
+mod zeit;
 pub mod zugang;
 
 /// Der Router mit allen Endpunkten.

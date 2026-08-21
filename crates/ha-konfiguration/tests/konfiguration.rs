@@ -845,7 +845,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 12);
+    assert_eq!(SCHEMA_VERSION, 13);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -1849,4 +1849,136 @@ fn der_zugang_steht_in_keiner_sicherung_und_ueberlebt_einen_import() {
         ziel.pin_stimmt("8765").expect("pruefen"),
         "der Import hat das Schloss ausgetauscht"
     );
+}
+
+// ----- Standort und Ortszeit -----------------------------------------------
+
+/// Ohne Standort gibt es keine Sonnenzeiten — und keine erfundenen.
+#[test]
+fn ein_frischer_bestand_hat_keinen_standort() {
+    let konfiguration = Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank");
+    assert_eq!(konfiguration.standort().expect("lesen"), None);
+}
+
+#[test]
+fn der_standort_ueberlebt_das_schreiben_und_wird_ersetzt() {
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank");
+    konfiguration
+        .standort_setzen(51.3397, 12.3731, JETZT)
+        .expect("setzen");
+    assert_eq!(
+        konfiguration.standort().expect("lesen"),
+        Some((51.3397, 12.3731))
+    );
+
+    // Ein zweiter Standort ersetzt den ersten, statt eine zweite Zeile
+    // anzulegen: es gibt eine Anlage und nicht mehrere.
+    konfiguration
+        .standort_setzen(48.1372, 11.5756, JETZT + 60)
+        .expect("setzen");
+    assert_eq!(
+        konfiguration.standort().expect("lesen"),
+        Some((48.1372, 11.5756))
+    );
+}
+
+/// Die Probe auf die Zeitzonen-Auskunft, die auf **jedem** Rechner gilt: was
+/// zerlegt wurde, laesst sich wieder zusammensetzen.
+///
+/// Absichtlich keine feste Uhrzeit — die haenge an der Zeitzone des Rechners,
+/// auf dem der Test laeuft. Was die Ortszeit fachlich bewirkt, steht in
+/// `ha_geraete::zeitplan` und wird dort gegen eine Attrappe geprueft.
+#[test]
+fn ortszeit_und_zeitpunkt_gehen_hin_und_zurueck() {
+    let konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank");
+
+    // Vier ueber das Jahr verteilte Zeitpunkte, damit Sommer- und Normalzeit
+    // beide vorkommen, wo es sie gibt.
+    for zeitpunkt in [
+        1_767_225_600, // 1. Januar 2026
+        1_774_915_200, // 31. Maerz 2026
+        1_782_950_400, // 2. Juli 2026
+        1_792_281_600, // 18. Oktober 2026
+    ] {
+        let angabe = konfiguration.ortszeit(zeitpunkt).expect("Ortszeit").expect("Angabe");
+        let zurueck = konfiguration
+            .ortszeitpunkt(
+                angabe.jahr,
+                angabe.monat,
+                angabe.tag,
+                angabe.stunde,
+                angabe.minute,
+            )
+            .expect("Zeitpunkt")
+            .expect("Angabe");
+        // Die Sekunden fallen weg — mehr Unterschied darf nicht sein.
+        assert_eq!(
+            zurueck,
+            zeitpunkt - zeitpunkt.rem_euclid(60),
+            "{zeitpunkt}: {angabe:?}"
+        );
+    }
+}
+
+/// Die Ortszeit ist die des Rechners und nicht die Weltzeit — sonst waere die
+/// ganze Uebung sinnlos. Geprueft wird der **Versatz**, nicht die Uhrzeit: er
+/// ist immer ein Vielfaches einer Viertelstunde und liegt zwischen -12 und +14
+/// Stunden. Das gilt in jeder Zeitzone der Erde.
+#[test]
+fn der_versatz_zur_weltzeit_ist_eine_zeitzone() {
+    let konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank");
+    let zeitpunkt = 1_782_950_400;
+    let angabe = konfiguration.ortszeit(zeitpunkt).expect("Ortszeit").expect("Angabe");
+
+    // Dieselbe Angabe noch einmal, aber als Weltzeit gelesen.
+    let als_weltzeit: i64 = konfiguration
+        .ortszeit(0)
+        .expect("Ortszeit")
+        .map(|_| {
+            // Tage seit der Epoche fuer die zerlegte Angabe, nach dem
+            // Verfahren von Howard Hinnant — hier ausgeschrieben, damit der
+            // Test nicht von der Rechnung abhaengt, die er pruefen soll.
+            let jahr = i64::from(angabe.jahr) - i64::from(angabe.monat <= 2);
+            let monat = i64::from(angabe.monat);
+            let aera = jahr.div_euclid(400);
+            let jahr_in_aera = jahr - aera * 400;
+            let tag_im_jahr = (153 * (monat + if monat > 2 { -3 } else { 9 }) + 2) / 5
+                + i64::from(angabe.tag)
+                - 1;
+            let tag_in_aera =
+                jahr_in_aera * 365 + jahr_in_aera / 4 - jahr_in_aera / 100 + tag_im_jahr;
+            let tage = aera * 146_097 + tag_in_aera - 719_468;
+            tage * 86_400 + i64::from(angabe.stunde) * 3_600 + i64::from(angabe.minute) * 60
+        })
+        .expect("Angabe");
+
+    let versatz = als_weltzeit - zeitpunkt;
+    assert_eq!(versatz % 900, 0, "Versatz {versatz} ist keine Zeitzone");
+    assert!(
+        (-12 * 3_600..=14 * 3_600).contains(&versatz),
+        "Versatz {versatz} liegt ausserhalb jeder Zeitzone"
+    );
+}
+
+/// Der Standort gehört zur **Anlage** und reist deshalb in der Sicherung mit —
+/// anders als der Zugang, der zum Gerät gehört.
+#[test]
+fn der_standort_reist_in_der_sicherung_mit() {
+    let (mut quell, _) = benannte_anlage();
+    quell.standort_setzen(51.3397, 12.3731, JETZT).expect("setzen");
+    let sicherung = quell.exportieren().expect("exportieren");
+
+    let (mut ziel, _) = benannte_anlage();
+    ziel.importieren(&sicherung).expect("importieren");
+    assert_eq!(ziel.standort().expect("lesen"), Some((51.3397, 12.3731)));
+
+    // Und eine Sicherung ohne Standort nimmt den vorhandenen mit: sie ersetzt
+    // die Konfiguration als Ganzes.
+    let (leere, _) = benannte_anlage();
+    let ohne = leere.exportieren().expect("exportieren");
+    ziel.importieren(&ohne).expect("importieren");
+    assert_eq!(ziel.standort().expect("lesen"), None);
 }

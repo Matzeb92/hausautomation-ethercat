@@ -48,6 +48,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_10,
     MIGRATION_11,
     MIGRATION_12,
+    MIGRATION_13,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -575,6 +576,44 @@ const MIGRATION_12: &str = r#"
 ALTER TABLE antriebsposition ADD COLUMN richtung TEXT
     CHECK (richtung IS NULL OR richtung IN ('auf', 'ab'));
 ALTER TABLE antriebsposition ADD COLUMN gespeichert_am INTEGER;
+"#;
+
+/// Der Standort der Anlage — die Grundlage jeder Sonnenzeit.
+const MIGRATION_13: &str = r#"
+-- Wo die Anlage steht, in Dezimalgrad. Nord und Ost sind positiv.
+--
+-- # Warum hoechstens eine Zeile
+--
+-- Wie bei `zugang`, und aus demselben Grund: es gibt eine Anlage und nicht
+-- mehrere. `CHECK (id = 1)` haelt das fest, statt es zu verabreden. Eine Zeile
+-- heisst „der Standort ist eingerichtet", keine Zeile heisst „noch nicht" —
+-- und ohne ihn gibt es keine Sonnenzeiten, sondern eine Meldung.
+--
+-- # Warum keine Vorgabe
+--
+-- Ein voreingestellter Standort waere geraten, und geraten sieht aus wie
+-- gewusst: die Rollladen fuehren dann jeden Abend zur falschen Zeit, ohne dass
+-- jemand einen Fehler saehe. Was der Nutzer ueber seine Installation weiss,
+-- gehoert in die Oberflaeche.
+--
+-- # Warum REAL und nicht Millionstel Grad als Ganzzahl
+--
+-- Weil eine Koordinate eine Messgroesse ist und keine Stueckzahl. Gerechnet
+-- wird ohnehin in Gleitkomma, und die vierte Nachkommastelle sind rund zehn
+-- Meter — genauer braucht es die Sonne nicht.
+--
+-- # Warum die Grenzen im CHECK stehen
+--
+-- Damit kein von Hand bearbeiteter Datensatz eine Breite von 95° einbringt.
+-- Die Rechnung liefert dafuer keinen Fehler, sondern eine Uhrzeit, und die
+-- saehe echt aus.
+CREATE TABLE standort (
+    id     INTEGER PRIMARY KEY CHECK (id = 1),
+    breite REAL    NOT NULL CHECK (breite BETWEEN -90 AND 90),
+    laenge REAL    NOT NULL CHECK (laenge BETWEEN -180 AND 180),
+    -- Unix-Sekunden, wie `bus.zuletzt_gescannt`.
+    geaendert INTEGER
+);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].
