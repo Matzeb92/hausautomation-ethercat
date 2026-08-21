@@ -86,6 +86,10 @@ fn frei(bedienwelt: Arc<Bedienwelt>) -> Router {
         // Frei wie jede andere Auskunft: die Konfigurationsansicht liest ihn,
         // und geaendert wird er nur ueber den geschuetzten Weg daneben.
         .route("/api/standort", get(standort))
+        .route("/api/zeitplaene", get(zeitplaene))
+        // Aussetzen ist Bedienung und keine Konfiguration: umkehrbar, endet
+        // von selbst, steht auf der Bedienseite.
+        .route("/api/zeitplaene/{id}/aussetzen", post(zeitplan_aussetzen))
         .route("/api/gesundheit", get(gesundheit))
         .route("/ws", get(ws::verbinden))
         .merge(zugang::wege_frei())
@@ -153,6 +157,11 @@ fn geschuetzt(bedienwelt: Arc<Bedienwelt>) -> Router {
             patch(antriebsverknuepfung_aendern).delete(antriebsverknuepfung_loeschen),
         )
         .route("/api/standort", put(standort_setzen))
+        .route("/api/zeitplaene", post(zeitplan_anlegen))
+        .route(
+            "/api/zeitplaene/{id}",
+            patch(zeitplan_aendern).delete(zeitplan_loeschen),
+        )
         .route(
             "/api/konfiguration",
             get(konfiguration_holen).put(konfiguration_einspielen),
@@ -1045,7 +1054,7 @@ struct SchaltWunsch {
 ///
 /// Die Uebersetzung von Text nach Typ liegt hier, wo `ha-konfiguration` und
 /// `ha-geraete` zusammenkommen — dieselbe Grenze wie bei `fahrpaare_aufbauen`.
-fn geraet_laden(welt: &Bedienwelt, id: i64) -> Result<Geraet, Fehler> {
+pub(crate) fn geraet_laden(welt: &Bedienwelt, id: i64) -> Result<Geraet, Fehler> {
     let zeile = sperren(&welt.konfiguration)
         .geraet(id)?
         .ok_or_else(|| Fehler::NichtGefunden(format!("kein Gerät mit der Nummer {id}")))?;
@@ -1235,7 +1244,7 @@ fn schalten(welt: &Bedienwelt, id: &DatenpunktId, wert: Wert) -> Result<StatusCo
 /// geschieht, entscheidet die Sicherheitsschicht — hier wird nur abgewiesen,
 /// was der Nutzer sofort erklaert bekommen soll, statt es im Zyklus verpuffen
 /// zu lassen.
-fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<StatusCode, Fehler> {
+pub(crate) fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<StatusCode, Fehler> {
     let id = befehl.datenpunkt();
     let zuordnung = welt.zuordnung();
     let Some(eintrag) = zuordnung.eintrag(id) else {
@@ -1300,7 +1309,7 @@ fn befehl_senden(welt: &Bedienwelt, befehl: ha_kern::befehl::Befehl) -> Result<S
 /// Ein Mitglied, dessen Art dieser Programmstand nicht kennt, laesst die ganze
 /// Gruppe scheitern statt still herauszufallen: eine Gruppe, die einen Teil
 /// ihrer Mitglieder nicht bedient, waere schlimmer als eine, die absagt.
-fn gruppe_laden(welt: &Bedienwelt, id: i64) -> Result<Gruppe, Fehler> {
+pub(crate) fn gruppe_laden(welt: &Bedienwelt, id: i64) -> Result<Gruppe, Fehler> {
     let konfiguration = sperren(&welt.konfiguration);
     let zeile = konfiguration
         .gruppe(id)?
@@ -1575,7 +1584,7 @@ fn befehle_faechern(
 /// wird. Ein stillschweigend uebergangener Schritt waere genau das, was eine
 /// Szene so tueckisch macht — sie tut ja etwas, also faellt niemandem auf, dass
 /// sie weniger tut als sie verspricht.
-fn szene_laden(welt: &Bedienwelt, id: i64) -> Result<(Szene, Vec<(i64, Geraetefehler)>), Fehler> {
+pub(crate) fn szene_laden(welt: &Bedienwelt, id: i64) -> Result<(Szene, Vec<(i64, Geraetefehler)>), Fehler> {
     let konfiguration = sperren(&welt.konfiguration);
     let zeile = konfiguration
         .szene(id)?
@@ -2126,6 +2135,202 @@ pub(crate) fn wert_als_json(wert: Option<Wert>) -> Value {
         None => Value::Null,
         Some(Wert::Digital(gesetzt)) => Value::Bool(gesetzt),
     }
+}
+
+// ----- Zeitplaene ----------------------------------------------------------
+
+/// Alle Zeitplaene samt ihrer naechsten Ausloesung.
+///
+/// **Frei erreichbar**, wie jede andere Auskunft der Bedienseite: dort steht
+/// je Zeitplan ein Schieber „heute aussetzen", und der braucht die Liste.
+async fn zeitplaene(State(welt): State<Arc<Bedienwelt>>) -> Json<Value> {
+    Json(crate::zeitplan::sicht(&welt, jetzt()))
+}
+
+/// Was beim Anlegen und Aendern hereinkommt.
+///
+/// Flach und nicht verschachtelt: es ist dasselbe Formular, das der Nutzer
+/// ausfuellt, und dieselben Spalten, die in der Datenbank stehen. Eine dritte
+/// Gestalt dazwischen waere eine dritte Stelle, an der jemand ein Feld
+/// vergessen kann.
+#[derive(Debug, Deserialize)]
+struct ZeitplanWunsch {
+    name: String,
+    #[serde(default = "wahr")]
+    aktiv: bool,
+    /// `"uhr"` oder `"astro"`.
+    zeitart: String,
+    stunde: Option<u8>,
+    minute: Option<u8>,
+    /// `"aufgang"` oder `"untergang"`.
+    ereignis: Option<String>,
+    versatz_minuten: Option<i16>,
+    /// Bitmaske der Wochentage, Montag ist Bit 0.
+    tage: u8,
+    /// `"geraet"`, `"gruppe"` oder `"szene"`.
+    zielart: String,
+    ziel_id: i64,
+    /// `"schalten"`, `"position"` oder `"fahren"`; bei einer Szene weglassen.
+    handlung_art: Option<String>,
+    handlung_wert: Option<i64>,
+}
+
+fn wahr() -> bool {
+    true
+}
+
+impl ZeitplanWunsch {
+    /// Prueft den Wunsch und macht daraus, was die Datenbank annimmt.
+    ///
+    /// # Warum die Pruefung ueber den Umweg der Fachlogik laeuft
+    ///
+    /// Weil dieselbe Uebersetzung auch beim **Lesen** stattfindet
+    /// ([`crate::zeitplan::zeitplan_deuten`]). Wer hier eine zweite Pruefung
+    /// hinschriebe, haette zwei Vorstellungen davon, was ein gueltiger Zeitplan
+    /// ist, und die liefen auseinander. Der Umweg kostet eine Zeile und spart
+    /// die zweite Wahrheit.
+    fn pruefen(&self) -> Result<ha_konfiguration::ZeitplanEingabe, Fehler> {
+        let (geraet_id, gruppe_id, szene_id) = match self.zielart.as_str() {
+            "geraet" => (Some(self.ziel_id), None, None),
+            "gruppe" => (None, Some(self.ziel_id), None),
+            "szene" => (None, None, Some(self.ziel_id)),
+            sonst => {
+                return Err(Fehler::Ungueltig(format!(
+                    "„{sonst}“ ist keine Zielart; möglich sind „geraet“, „gruppe“ und „szene“"
+                )))
+            }
+        };
+
+        let probe = ha_konfiguration::ZeitplanZeile {
+            id: 0,
+            name: self.name.clone(),
+            aktiv: self.aktiv,
+            zeitart: self.zeitart.clone(),
+            stunde: self.stunde,
+            minute: self.minute,
+            ereignis: self.ereignis.clone(),
+            versatz_minuten: self.versatz_minuten,
+            tage: self.tage,
+            geraet_id,
+            gruppe_id,
+            szene_id,
+            handlung_art: self.handlung_art.clone(),
+            handlung_wert: self.handlung_wert,
+            zuletzt_ausgeloest: None,
+            ausgesetzt_bis: None,
+        };
+        crate::zeitplan::zeitplan_deuten(&probe)?;
+
+        Ok(ha_konfiguration::ZeitplanEingabe {
+            name: self.name.clone(),
+            aktiv: self.aktiv,
+            zeitart: self.zeitart.clone(),
+            stunde: self.stunde,
+            minute: self.minute,
+            ereignis: self.ereignis.clone(),
+            versatz_minuten: self.versatz_minuten,
+            tage: self.tage,
+            geraet_id,
+            gruppe_id,
+            szene_id,
+            handlung_art: self.handlung_art.clone(),
+            handlung_wert: self.handlung_wert,
+        })
+    }
+}
+
+async fn zeitplan_anlegen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Json(wunsch): Json<ZeitplanWunsch>,
+) -> Result<(StatusCode, Json<Value>), Fehler> {
+    let eingabe = wunsch.pruefen()?;
+    let id = sperren(&welt.konfiguration).zeitplan_anlegen(&eingabe)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+async fn zeitplan_aendern(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<ZeitplanWunsch>,
+) -> Result<StatusCode, Fehler> {
+    let eingabe = wunsch.pruefen()?;
+    if sperren(&welt.konfiguration).zeitplan_aendern(id, &eingabe)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "kein Zeitplan mit der Nummer {id}"
+        )))
+    }
+}
+
+async fn zeitplan_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fehler> {
+    if sperren(&welt.konfiguration).zeitplan_loeschen(id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fehler::NichtGefunden(format!(
+            "kein Zeitplan mit der Nummer {id}"
+        )))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AussetzWunsch {
+    aussetzen: bool,
+}
+
+/// Setzt einen Zeitplan fuer die naechste Ausloesung aus — oder nimmt das
+/// zurueck.
+///
+/// # Warum das frei erreichbar ist
+///
+/// Weil es **Bedienung** ist und keine Konfiguration: wie ein Licht
+/// anzuschalten, nur folgenloser. Es ist umkehrbar, es endet von selbst, und es
+/// steht auf der Bedienseite. Die PIN schuetzt vor dem Verstellen einer Anlage,
+/// nicht davor, heute abend keine Rollladen zu wollen.
+///
+/// # Warum die uebernaechste Ausloesung gespeichert wird
+///
+/// Damit „heute" dort endet, wo es fachlich endet — zwischen zwei Ausloesungen
+/// und nicht um Mitternacht. Die Rechnung dazu steht in `ha-geraete`.
+async fn zeitplan_aussetzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<AussetzWunsch>,
+) -> Result<Json<Value>, Fehler> {
+    let augenblick = jetzt();
+    let bis = if wunsch.aussetzen {
+        let konfiguration = sperren(&welt.konfiguration);
+        let zeile = konfiguration
+            .zeitplan(id)?
+            .ok_or_else(|| Fehler::NichtGefunden(format!("kein Zeitplan mit der Nummer {id}")))?;
+        let zeitplan = crate::zeitplan::zeitplan_deuten(&zeile)?;
+        let (uhr, ort) = crate::zeitplan::planungsgrundlage(&konfiguration);
+        let (_entfaellt, danach) = zeitplan
+            .aussetzung(&uhr, ort, augenblick)
+            .ok_or_else(|| {
+                Fehler::Entgegenstehend(String::from(
+                    "dieser Zeitplan hat keine nächste Auslösung, die sich aussetzen ließe",
+                ))
+            })?;
+        drop(konfiguration);
+        Some(danach)
+    } else {
+        None
+    };
+
+    if !sperren(&welt.konfiguration).zeitplan_aussetzen(id, bis)? {
+        return Err(Fehler::NichtGefunden(format!(
+            "kein Zeitplan mit der Nummer {id}"
+        )));
+    }
+
+    // Die ganze Liste zurueck, nicht nur die eine Zeile: sie entsteht ohnehin
+    // aus einer Abfrage, und der Browser hat damit denselben Stand, den ihm der
+    // WebSocket eine Sekunde spaeter noch einmal schickt.
+    Ok(Json(crate::zeitplan::sicht(&welt, augenblick)))
 }
 
 // ----- Standort und Ortszeit -----------------------------------------------

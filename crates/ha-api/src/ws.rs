@@ -50,6 +50,7 @@ pub async fn verteilen(welt: Arc<Bedienwelt>) {
         .ablehnungen
         .juengste()
         .map_or(0, |ablehnung| ablehnung.stand);
+    let mut letzter_zeitplanstand = 0u64;
     let mut takt = tokio::time::interval(ABHOLTAKT);
     takt.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -95,6 +96,24 @@ pub async fn verteilen(welt: Arc<Bedienwelt>) {
                         "grund": ablehnung.grund,
                         "datenpunkt": ablehnung.datenpunkt,
                         "uebersprungen": uebersprungen,
+                    })
+                    .to_string(),
+                );
+            }
+        }
+
+        // Die Zeitplaene faehrt derselbe Weg wie der Buszustand: sie aendern
+        // sich selten, muessen aber ohne Nachfrage am Panel stehen. Der
+        // Taktgeber legt sie hin, hier wird nur der Zaehlstand verglichen — in
+        // einem ruhigen Haus kostet das einen Zahlenvergleich.
+        let (zeitplanstand, zeitplaene) = welt.zeitplantafel.lesen();
+        if zeitplanstand != letzter_zeitplanstand {
+            letzter_zeitplanstand = zeitplanstand;
+            if let Some(zeitplaene) = zeitplaene {
+                let _ = welt.live.send(
+                    json!({
+                        "art": "zeitplaene",
+                        "sicht": &*zeitplaene,
                     })
                     .to_string(),
                 );

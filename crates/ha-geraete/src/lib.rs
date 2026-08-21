@@ -336,6 +336,17 @@ impl Gruppe {
         self.befehle(Gruppe::fahrbar, |geraet| geraet.fahrbefehl(fahrt, dauer))
     }
 
+    /// Ein Fahrbefehl auf eine **Position** je Mitglied.
+    ///
+    /// Wie [`Gruppe::fahrbefehle`], nur mit einem Ziel statt einer Richtung.
+    /// Ein Mitglied, dessen Position unbekannt ist, wird dabei nicht hier
+    /// abgefangen — der Befehl entsteht, und wer ihn absetzt, prueft vorher
+    /// den Stand. Dieselbe Aufteilung wie bei einer Szene: die Fachlogik baut
+    /// den Wunsch, die Schicht darueber weiss, ob er heute erfuellbar ist.
+    pub fn fahrzielbefehle(&self, ziel: u16) -> Result<Vec<(i64, Befehl)>, Geraetefehler> {
+        self.befehle(Gruppe::fahrbar, |geraet| geraet.fahrzielbefehl(ziel))
+    }
+
     /// Der gemeinsame Teil: erst die Gruppe als Ganzes, dann Mitglied fuer
     /// Mitglied.
     ///

@@ -34,7 +34,37 @@ fn freier_port() -> SocketAddr {
     horcher.local_addr().expect("Adresse")
 }
 
+/// Die naechste Nachricht, die den Test angeht.
+///
+/// **Uebersprungen werden die Zeitplan-Nachrichten.** Der Taktgeber legt jede
+/// Sekunde seine Sicht hin, und wer auf eine Aenderung oder eine Ablehnung
+/// wartet, soll nicht darueber stolpern. Wer sie meint, liest sie mit
+/// [`naechste_zeitplannachricht`].
 async fn naechste_nachricht(
+    strom: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
+) -> Value {
+    loop {
+        let nachricht = naechste_rohe_nachricht(strom).await;
+        if nachricht["art"] != json!("zeitplaene") {
+            return nachricht;
+        }
+    }
+}
+
+/// Die naechste Nachricht ueber die Zeitplaene.
+#[allow(dead_code)]
+async fn naechste_zeitplannachricht(
+    strom: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
+) -> Value {
+    loop {
+        let nachricht = naechste_rohe_nachricht(strom).await;
+        if nachricht["art"] == json!("zeitplaene") {
+            return nachricht;
+        }
+    }
+}
+
+async fn naechste_rohe_nachricht(
     strom: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
 ) -> Value {
     loop {

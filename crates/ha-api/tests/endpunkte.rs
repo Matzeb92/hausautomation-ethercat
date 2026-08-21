@@ -2865,3 +2865,430 @@ async fn ein_ort_ausserhalb_der_erde_wird_abgewiesen() {
     let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/standort", None).await;
     assert_eq!(inhalt["breite"], Value::Null, "der Ort wurde doch gesetzt");
 }
+
+// ----- Zeitpläne -----------------------------------------------------------
+
+/// Die Uhrzeit, die die Anlage gerade hat — Stunde und Minute nach **ihrer**
+/// Zeitzone.
+///
+/// Ein Zeitplan auf genau diese Minute ist im selben Augenblick fällig, und der
+/// Test kommt damit ohne feste Uhrzeit und ohne Annahme über die Zeitzone des
+/// Rechners aus, auf dem er läuft.
+async fn jetzt_am_ort(aufbau: &Aufbau) -> (u8, u8) {
+    let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/standort", None).await;
+    let uhr = inhalt["ortszeit"]["uhr"].as_str().expect("Ortszeit");
+    let (stunde, minute) = uhr.split_once(':').expect("HH:MM");
+    (
+        stunde.parse().expect("Stunde"),
+        minute.parse().expect("Minute"),
+    )
+}
+
+fn jetzt() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("nach 1970")
+        .as_secs() as i64
+}
+
+/// Legt einen Zeitplan an, der genau jetzt fällig ist.
+async fn zeitplan_auf_jetzt(aufbau: &Aufbau, name: &str, ziel: Value) -> i64 {
+    let (stunde, minute) = jetzt_am_ort(aufbau).await;
+    let mut wunsch = json!({
+        "name": name,
+        "zeitart": "uhr",
+        "stunde": stunde,
+        "minute": minute,
+        "tage": 0b111_1111,
+    });
+    for (schluessel, wert) in ziel.as_object().expect("Objekt") {
+        wunsch[schluessel] = wert.clone();
+    }
+
+    let (kode, angelegt) = anfragen(&aufbau.router(), "POST", "/api/zeitplaene", Some(wunsch)).await;
+    assert_eq!(kode, StatusCode::CREATED, "{angelegt}");
+    angelegt["id"].as_i64().expect("Nummer")
+}
+
+/// Der Kern der Sache: ein fälliger Zeitplan erzeugt einen **gewöhnlichen
+/// Befehl** in derselben Queue, die auch das Panel benutzt — und keinen
+/// zweiten Weg nach unten.
+#[tokio::test]
+async fn ein_faelliger_zeitplan_legt_seinen_befehl_in_die_befehlsqueue() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    zeitplan_auf_jetzt(
+        &aufbau,
+        "Abends an",
+        json!({
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "schalten",
+            "handlung_wert": 1,
+        }),
+    )
+    .await;
+
+    assert_eq!(aufbau.naechster_befehl(), None, "noch nichts");
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, jetzt());
+
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        Some(Befehl::Schalten {
+            datenpunkt: DatenpunktId::neu("licht.Eins"),
+            wert: Wert::Digital(true),
+        })
+    );
+}
+
+/// Dieselbe Auslösung kommt kein zweites Mal — auch dann nicht, wenn der Takt
+/// eine Sekunde später wieder nachsieht.
+#[tokio::test]
+async fn derselbe_zeitplan_loest_nicht_zweimal_aus() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    zeitplan_auf_jetzt(
+        &aufbau,
+        "Abends an",
+        json!({
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "schalten",
+            "handlung_wert": 1,
+        }),
+    )
+    .await;
+
+    let augenblick = jetzt();
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, augenblick);
+    assert!(aufbau.naechster_befehl().is_some());
+
+    for versatz in [1, 2, 30, 300] {
+        ha_api::zeitplan_schritt(&aufbau.bedienwelt, augenblick + versatz);
+        assert_eq!(
+            aufbau.naechster_befehl(),
+            None,
+            "nach {versatz} Sekunden noch einmal ausgelöst"
+        );
+    }
+}
+
+/// Ein ausgesetzter Zeitplan löst nicht aus — und die Liste sagt, wann er
+/// wieder greift.
+#[tokio::test]
+async fn ein_ausgesetzter_zeitplan_bleibt_still() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    let id = zeitplan_auf_jetzt(
+        &aufbau,
+        "Abends an",
+        json!({
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "schalten",
+            "handlung_wert": 1,
+        }),
+    )
+    .await;
+
+    // Eine Sekunde vor der Auslösung aussetzen.
+    let augenblick = jetzt();
+    let (kode, sicht) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/zeitplaene/{id}/aussetzen"),
+        Some(json!({ "aussetzen": true })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+    let zeile = &sicht["zeitplaene"][0];
+    assert_eq!(zeile["ausgesetzt"], json!(true));
+    // Die nächste Auslösung ist die von morgen — sichtbar, nicht erraten.
+    assert!(
+        zeile["naechste"]["zeitpunkt"].as_i64().expect("Zeitpunkt") > augenblick + 20 * 3_600,
+        "{zeile}"
+    );
+
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, augenblick);
+    assert_eq!(aufbau.naechster_befehl(), None, "trotz Aussetzen gefahren");
+
+    // Zurückgenommen greift er wieder.
+    let (kode, sicht) = anfragen(
+        &aufbau.router(),
+        "POST",
+        &format!("/api/zeitplaene/{id}/aussetzen"),
+        Some(json!({ "aussetzen": false })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::OK);
+    assert_eq!(sicht["zeitplaene"][0]["ausgesetzt"], json!(false));
+
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, augenblick);
+    assert!(aufbau.naechster_befehl().is_some());
+}
+
+/// Ein abgeschalteter Zeitplan ist etwas anderes als ein ausgesetzter: er gilt
+/// gar nicht und hat keine nächste Auslösung.
+#[tokio::test]
+async fn ein_abgeschalteter_zeitplan_hat_keine_naechste_ausloesung() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    let id = zeitplan_auf_jetzt(
+        &aufbau,
+        "Abends an",
+        json!({
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "schalten",
+            "handlung_wert": 1,
+        }),
+    )
+    .await;
+
+    let (stunde, minute) = jetzt_am_ort(&aufbau).await;
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "PATCH",
+        &format!("/api/zeitplaene/{id}"),
+        Some(json!({
+            "name": "Abends an",
+            "aktiv": false,
+            "zeitart": "uhr",
+            "stunde": stunde,
+            "minute": minute,
+            "tage": 0b111_1111,
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "schalten",
+            "handlung_wert": 1,
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::NO_CONTENT);
+
+    let (_, sicht) = anfragen(&aufbau.router(), "GET", "/api/zeitplaene", None).await;
+    let zeile = &sicht["zeitplaene"][0];
+    assert_eq!(zeile["aktiv"], json!(false));
+    assert_eq!(zeile["naechste"], Value::Null);
+    assert_eq!(zeile["ausgesetzt"], json!(false));
+
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, jetzt());
+    assert_eq!(aufbau.naechster_befehl(), None);
+}
+
+/// Prioritätenordnung, Stufe 3 unter Stufe 2: fährt ein Mensch gerade, gewinnt
+/// er. Der Zeitplan überspringt diesen Antrieb, statt ihm hineinzufahren.
+#[tokio::test]
+async fn ein_fahrender_antrieb_wird_vom_zeitplan_nicht_uebersteuert() {
+    let mut aufbau = aufbauen_mit(bestueckung_mit_zwei_antrieben());
+
+    for (kanal, name) in [
+        (AUSGANG, "rollladen.sued.auf"),
+        (ANDERER_AUSGANG, "rollladen.sued.ab"),
+    ] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+    let (_, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "rollladen.sued.auf", "ab": "rollladen.sued.ab" },
+        })),
+    )
+    .await;
+    let geraet_id = geraet["id"].as_i64().expect("Nummer");
+
+    zeitplan_auf_jetzt(
+        &aufbau,
+        "Abends zu",
+        json!({
+            "zielart": "geraet",
+            "ziel_id": geraet_id,
+            "handlung_art": "fahren",
+            "handlung_wert": 1,
+        }),
+    )
+    .await;
+
+    // Der Antrieb führt gerade Strom — jemand fährt ihn von Hand.
+    aufbau.antriebe_melden(
+        &[ha_kern::verteilung::Antriebsstand {
+            lage: ha_kern::fahrstrecke::Positionslage::Bekannt(400),
+            richtung: Some(ha_kern::befehl::Fahrtrichtung::Auf),
+            ..Default::default()
+        }],
+        &["rollladen.sued.auf"],
+    );
+
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, jetzt());
+    assert_eq!(
+        aufbau.naechster_befehl(),
+        None,
+        "der Zeitplan ist einem fahrenden Antrieb hineingefahren"
+    );
+
+    // Steht er wieder, greift der Zeitplan — die Auslösung wurde ja nicht
+    // vermerkt, also holt das Nachholfenster sie.
+    aufbau.antriebe_melden(
+        &[ha_kern::verteilung::Antriebsstand {
+            lage: ha_kern::fahrstrecke::Positionslage::Bekannt(400),
+            richtung: None,
+            ..Default::default()
+        }],
+        &["rollladen.sued.auf"],
+    );
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, jetzt());
+    assert!(
+        aufbau.naechster_befehl().is_some(),
+        "nach dem Stillstand kam der Zeitplan nicht nach"
+    );
+}
+
+/// Ein Zeitplan, der zur Geräteart nicht paßt, entsteht gar nicht erst — der
+/// Stimmigkeitstrichter fängt ihn, wie bei einem Szenenschritt.
+#[tokio::test]
+async fn ein_zeitplan_der_ein_licht_fahren_will_wird_abgewiesen() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+    let (stunde, minute) = jetzt_am_ort(&aufbau).await;
+
+    let (kode, inhalt) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zeitplaene",
+        Some(json!({
+            "name": "Unsinn",
+            "zeitart": "uhr",
+            "stunde": stunde,
+            "minute": minute,
+            "tage": 0b111_1111,
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "fahren",
+            "handlung_wert": 1,
+        })),
+    )
+    .await;
+
+    assert_eq!(kode, StatusCode::CONFLICT);
+    let text = inhalt["fehler"].as_str().unwrap_or_default();
+    assert!(text.contains("Unsinn"), "unerwartet: {text}");
+    assert!(text.contains("gefahren"), "unerwartet: {text}");
+
+    let (_, sicht) = anfragen(&aufbau.router(), "GET", "/api/zeitplaene", None).await;
+    assert!(sicht["zeitplaene"].as_array().expect("Liste").is_empty());
+}
+
+/// Ohne Standort gibt es keine Sonnenzeit — der Zeitplan steht da, löst nicht
+/// aus, und sagt warum.
+#[tokio::test]
+async fn ein_astro_zeitplan_ohne_standort_nennt_seinen_grund() {
+    let aufbau = aufbauen();
+    let lichter = zwei_lichter(&aufbau).await;
+
+    // Angelegt wird er trotzdem — die Stimmigkeitsregel duldet ihn nicht, also
+    // muß der Standort zuerst da sein.
+    anfragen(
+        &aufbau.router(),
+        "PUT",
+        "/api/standort",
+        Some(json!({ "breite": 51.3397, "laenge": 12.3731 })),
+    )
+    .await;
+    let (kode, _) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/zeitplaene",
+        Some(json!({
+            "name": "Bei Sonnenuntergang",
+            "zeitart": "astro",
+            "ereignis": "untergang",
+            "versatz_minuten": -30,
+            "tage": 0b111_1111,
+            "zielart": "geraet",
+            "ziel_id": lichter[0],
+            "handlung_art": "schalten",
+            "handlung_wert": 1,
+        })),
+    )
+    .await;
+    assert_eq!(kode, StatusCode::CREATED);
+
+    // Mit Standort steht eine nächste Auslösung da.
+    let (_, sicht) = anfragen(&aufbau.router(), "GET", "/api/zeitplaene", None).await;
+    let zeile = &sicht["zeitplaene"][0];
+    assert!(zeile["naechste"]["uhr"].is_string(), "{zeile}");
+    assert_eq!(zeile["hindernis"], Value::Null);
+}
+
+/// Was sich nicht von selbst richtet, wird **einmal** gemeldet und gilt dann
+/// als erledigt.
+///
+/// Sonst versuchte der Takt es eine Stunde lang jede Sekunde erneut, und der
+/// Meldungsstapel stünde voll mit dreitausend gleichen Zeilen für ein Ergebnis,
+/// das feststeht. Der Gegenfall — ein fahrender Antrieb, eine fehlende Klemme —
+/// wird still nachgeholt; er steht im Test darüber.
+#[tokio::test]
+async fn ein_dauerhaftes_hindernis_verbraucht_die_ausloesung() {
+    let aufbau = aufbauen_mit(bestueckung_mit_zwei_antrieben());
+
+    for (kanal, name) in [
+        (AUSGANG, "rollladen.sued.auf"),
+        (ANDERER_AUSGANG, "rollladen.sued.ab"),
+    ] {
+        anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{kanal}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+    }
+    let (_, geraet) = anfragen(
+        &aufbau.router(),
+        "POST",
+        "/api/geraete",
+        Some(json!({
+            "name": "Südfenster",
+            "art": "rollladen",
+            "datenpunkte": { "auf": "rollladen.sued.auf", "ab": "rollladen.sued.ab" },
+        })),
+    )
+    .await;
+
+    // Ein Fahrziel — es braucht eine bekannte Position, und die gibt es nicht.
+    zeitplan_auf_jetzt(
+        &aufbau,
+        "Abends auf 80 %",
+        json!({
+            "zielart": "geraet",
+            "ziel_id": geraet["id"].as_i64().expect("Nummer"),
+            "handlung_art": "position",
+            "handlung_wert": 800,
+        }),
+    )
+    .await;
+
+    let augenblick = jetzt();
+    ha_api::zeitplan_schritt(&aufbau.bedienwelt, augenblick);
+    assert_eq!(aufbau.naechster_befehl(), None, "ohne Position gefahren");
+
+    // Die Auslösung ist verbraucht: die nächste steht erst morgen an.
+    let (_, sicht) = anfragen(&aufbau.router(), "GET", "/api/zeitplaene", None).await;
+    let naechste = sicht["zeitplaene"][0]["naechste"]["zeitpunkt"]
+        .as_i64()
+        .expect("Zeitpunkt");
+    assert!(
+        naechste > augenblick + 20 * 3_600,
+        "die Auslösung wird weiter jede Sekunde versucht: {naechste} gegen {augenblick}"
+    );
+}

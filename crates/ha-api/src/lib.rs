@@ -26,6 +26,7 @@ mod rest;
 pub mod stimmigkeit;
 mod ws;
 mod zeit;
+mod zeitplan;
 pub mod zugang;
 
 /// Der Router mit allen Endpunkten.
@@ -40,6 +41,13 @@ pub use rest::wege;
 /// Im Betrieb ruft der Wachposten das im eigenen Takt; oeffentlich ist es,
 /// damit der Weg ohne laufenden Server pruefbar bleibt.
 pub use rest::scanergebnis_aufnehmen;
+
+/// Ein einzelner Durchgang des Zeitplan-Taktgebers.
+///
+/// Im Betrieb ruft die Aufgabe das jede Sekunde; oeffentlich ist es, damit der
+/// Weg von einer Uhrzeit zu einem Befehl ohne laufenden Server und ohne Warten
+/// pruefbar bleibt.
+pub use zeitplan::schritt as zeitplan_schritt;
 
 use std::collections::BTreeMap;
 use std::future::IntoFuture;
@@ -177,6 +185,11 @@ pub struct Bedienwelt {
     /// und bis dahin ueberlebte dessen Position keinen — genau die Funktion,
     /// die gerade eingeschaltet worden war.
     konfigurationszaehler: AtomicU64,
+    /// Was die Oberflaeche ueber die Zeitplaene weiss.
+    ///
+    /// Gefuellt vom Taktgeber, gelesen vom WebSocket-Verteiler. Siehe
+    /// [`zeitplan::Zeitplantafel`].
+    zeitplantafel: zeitplan::Zeitplantafel,
     /// Der Zugriffsschutz vor der Konfiguration. Siehe [`crate::zugang`].
     zugang: Zugang,
     live: broadcast::Sender<String>,
@@ -244,6 +257,7 @@ impl Bedienwelt {
             letzter_strang: Mutex::new(strang),
             letzter_abgleich: Mutex::new(abgleich),
             konfigurationszaehler: AtomicU64::new(0),
+            zeitplantafel: zeitplan::Zeitplantafel::neu(),
             zugang: Zugang::neu(geschuetzt),
             live,
         })
@@ -645,6 +659,9 @@ pub fn bedienen(
         // Neustart rettet. Er schreibt an den Flanken einer Fahrt, nicht im
         // Takt; die Gruende stehen in `position`.
         tokio::spawn(position::sichern(Arc::clone(&bedienwelt)));
+        // Und der Taktgeber der Zeitplaene. Er sieht jede Sekunde nach, was
+        // faellig ist, und legt daneben hin, was die Oberflaeche zeigen soll.
+        tokio::spawn(zeitplan::takten(Arc::clone(&bedienwelt)));
 
         // Der Horcher ist schon belegt; hier bekommt er nur den Reaktor der
         // Laufzeit. Das muss innerhalb von `block_on` geschehen, weil es

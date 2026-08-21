@@ -108,6 +108,20 @@ impl Anlage {
             })
             .expect("Zyklus lebt");
     }
+
+    /// Gibt die Konfiguration heraus und laesst eine leere zurueck.
+    ///
+    /// Fuer den Test, der eine echte Bedien-Welt braucht: die besitzt die
+    /// Konfiguration im Betrieb auch, und zwei Griffe auf dieselbe Datenbank
+    /// im Arbeitsspeicher gibt es nicht. Danach ist `stand_senden` wirkungslos
+    /// — wer sie herausgibt, hat seine Anlage fertig eingerichtet.
+    pub fn konfiguration_hergeben(&mut self) -> Konfiguration {
+        std::mem::replace(
+            &mut self.konfiguration,
+            Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+                .expect("Ersatzdatenbank"),
+        )
+    }
 }
 
 pub fn aufbauen() -> Anlage {
