@@ -18,6 +18,7 @@
 
 pub mod astro;
 pub mod ortszeit;
+pub mod zeitplan;
 
 use std::collections::BTreeMap;
 use std::error::Error;
