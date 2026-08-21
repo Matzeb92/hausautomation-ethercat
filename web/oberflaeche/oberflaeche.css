@@ -1867,6 +1867,13 @@ dialog h2 {
   cursor: pointer;
 }
 
+/* Ein Kaestchen ist kein Eingabefeld: das Mindestmass von 190px, das fuer Text
+   und Auswahl gilt, wuerde hier zu einer Luecke zwischen Haken und
+   Beschriftung. */
+.feld input[type="checkbox"] {
+  min-width: 0;
+}
+
 /* Ein Haken mit Beschriftung dahinter statt darunter: er steht in einer Reihe
    mit den uebrigen Feldern und braucht keine eigene Zeile. */
 .feld-haken {

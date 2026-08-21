@@ -1838,7 +1838,7 @@ function zeitplanzeile(zeitplan) {
   const formular = document.createElement("form");
   formular.className = "zeitplanformular";
 
-  const name = feldMit("Name", eingabe("text", zeitplan.name, "fuellt"), "fuellt");
+  const name = feldMit("Name", eingabe("text", zeitplan.name), "fuellt");
   name.querySelector("input").name = "name";
   name.querySelector("input").required = true;
 
