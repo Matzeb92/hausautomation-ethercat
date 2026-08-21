@@ -15,6 +15,14 @@ und der Nutzer sie eine Woche im Alltag benutzt hat.
 | **5** | Analoge Ein- und Ausgänge, Dimmen, Temperaturen, Schieberegler | Ein Wert lässt sich stufenlos stellen |
 | **6** | Weitere Quellen-Adapter (Photovoltaik per Modbus TCP), Historie, Diagramme | Erzeugung und Verbrauch sind im Panel sichtbar |
 
+**Stand von Phase 4:** Zeitpläne und Astro sind gebaut — feste Uhrzeit oder
+Sonnenauf-/untergang mit Versatz, Wochentage einzeln wählbar, Ziel ist ein
+Gerät, eine Gruppe oder eine Szene, dazu „heute aussetzen" auf der Bedienseite.
+Ausgelöst wird als gewöhnlicher Befehl durch dieselbe Queue wie ein
+Fingerdruck; ein Antrieb, der gerade fährt, wird übersprungen. Die **Wetter-
+und Windautomatik** fehlt noch: sie braucht eine Datenquelle, die es noch nicht
+gibt, und ist damit ein eigener Auftrag.
+
 ## Zusatz zu Phase 1: Verknüpfungen Eingang → Ausgang
 
 Nachgetragen, weil der Phasenplan sie ursprünglich nicht vorsah. Der

@@ -15,7 +15,9 @@ Drei klar getrennte Bereiche.
   der Geräte zählt dabei **je Raum**: über die Raumgrenze schiebt kein Pfeil,
   sondern die Raumauswahl an der Gerätezeile. „Ohne Raum" ist eine Zeile wie
   jede andere und hat eine eigene Reihenfolge
-- Von weit nach eng: **Szenen**, **Zentralbefehle**, **Gruppen**, dann die Räume
+- Von weit nach eng: **Szenen**, **Zentralbefehle**, **Gruppen**, dann die
+  Räume — und ganz unten die **Zeitpläne**, die nichts bedienen, sondern sich
+  für heute aussetzen lassen
 - Große Bedienflächen, für Finger ausgelegt
 - Bei typischer Raumzahl ohne Scrollen bedienbar
 - Zustand sofort sichtbar (Licht an/aus, Rollladenposition)
@@ -103,6 +105,47 @@ Position bleibt dauerhaft unbekannt, und das ist etwas anderes als „gerade
 unbekannt". Der Grund steht an der Kachel, eintragen lässt sich die Fahrdauer
 in der Konfigurationsansicht.
 
+### Zeitpläne am Panel
+
+Ganz unten, unter den Räumen: eine Zeile je Zeitplan mit seinem Namen, der
+nächsten Auslösung im Klartext und einem **Kippschalter** „heute aussetzen".
+
+Unten, weil er selten angefasst wird und die Lichter nicht nach unten schieben
+darf. Eingeklappt steht er trotzdem nicht — ein Schalter, den man nicht sieht,
+wird nicht benutzt.
+
+**Der Zweck ist der Wecker.** Samstagabend nicht zu Hause, die Rollladen sollen
+heute nicht zufahren: ein Griff, und am nächsten Tag greift der Zeitplan wieder
+von selbst. Wer dafür in die Konfiguration müsste, änderte am Ende den Zeitplan —
+und vergäße, ihn zurückzustellen.
+
+**„Heute" endet, wenn die nächste Auslösung fällig wäre**, nicht um Mitternacht.
+Ein Zeitplan um 23:50, um 23:00 ausgesetzt, greift nicht zehn Minuten später
+wieder.
+
+**Ein Kippschalter, keine Ziehgeste.** Das ist keine Fahrt, sondern eine Einstellung,
+und sie ist folgenlos umkehrbar — die Ziehgeste ist der Schutz gegen die große,
+versehentliche Handlung, und das hier ist keine.
+
+Er heißt so und nicht „Schieber": dieses Wort ist in dieser Oberfläche der
+Positionsregler eines Antriebs, und zwei verschiedene Dinge unter demselben
+Namen verwechselt jeder. Einzelheiten in `docs/gestaltung.md`.
+
+Daneben steht immer der konkrete Zeitpunkt: „ausgesetzt, wieder morgen 20:47"
+oder „nächste Auslösung heute 20:47". „Ausgesetzt" allein zwingt zum Nachrechnen,
+ab wann wieder. Ausgesetzte Zeilen sind gedämpft — die Farbe trägt die Aussage
+aber nicht allein, der Satz steht daneben.
+
+**Abgeschaltete Zeitpläne stehen hier nicht.** Sie sind eine Einstellung in der
+Konfiguration und etwas anderes als ein ausgesetzter; der deutlichste
+Unterschied, den es gibt, ist ein anderer Ort. Ihre Zahl steht als stille Zeile
+darunter („2 Zeitpläne sind abgeschaltet"), damit niemand sein Verschwinden für
+einen Fehler hält.
+
+Was ein Zeitplan getan hat, steht als **Meldung** im Stapel — auch auf jedem
+anderen Browser. Ein Rollladen, der von selbst fährt, ist ohne diese Zeile eine
+Störung. Eine nachgeholte Auslösung sagt, dass sie eine ist.
+
 ## 2. Konfiguration
 
 Der Ort, an dem der Nutzer seine Installation einpflegt:
@@ -131,7 +174,7 @@ Einmessen zu sehen, welche Lampe an welchem Kanal hängt.
 Die Konfiguration ist lang, und am Touch-Panel ist ein langer Rollweg die
 teuerste Bedienung, die es gibt: er braucht beide Hände oder mehrere Wische,
 und unterwegs weiß niemand mehr, wo er ist. Deshalb steht links eine Leiste
-mit acht Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
+mit neun Bereichen, und **ein Klick schaltet um, statt zu rollen** — ein
 Abschnitt zur Zeit, der auf einen Blick passt.
 
 | Eintrag | Inhalt |
@@ -141,6 +184,7 @@ Abschnitt zur Zeit, der auf einen Blick passt.
 | Lichter, Schalter, Geräte | Geräte samt Abschaltgrenze, Fahrdauer und „von Hand verstellbar"; nach Räumen gegliedert und darin sortierbar |
 | Gruppen | mehrere Geräte unter einem Namen, Mitglieder als Ankreuzliste |
 | Szenen | benannte Zielzustände, ein Ziel je Gerät |
+| Zeitpläne | Standort für die Sonnenzeiten, darunter die Zeitpläne |
 | Verknüpfungen | Eingang auf Ausgang, und Wandtaster auf Antriebe |
 | Sicherung | Konfiguration als Datei sichern und einspielen |
 | Zugriffsschutz | PIN vergeben, ändern, abschalten; „Jetzt sperren" |
@@ -220,6 +264,56 @@ aus ist.
 Ein Ziel, das zur Geräteart nicht passt — eine Position auf einem Licht —, wird
 abgewiesen: es ginge beim Abruf ins Leere, und die Szene täte stillschweigend
 weniger als sie verspricht.
+
+### Zeitpläne
+
+Ein Zeitplan fährt ein Gerät, eine Gruppe oder eine Szene zu einer Zeit. Zwei
+Arten von Zeit: eine **feste Uhrzeit**, oder **Sonnenauf- und -untergang** mit
+Versatz in Minuten — „30 Minuten vor Sonnenuntergang". Dazu die Wochentage,
+einzeln wählbar; keiner angehakt wird abgewiesen, denn ein Zeitplan, der nie
+auslöst, sieht am Panel aus wie ein kaputter.
+
+Jede Zeile ist zugleich das Formular, mit dem sie geändert wird — dieselben
+Felder in derselben Reihenfolge wie beim Anlegen. Übernommen wird der **ganze
+Satz** auf einmal, wie bei den Mitgliedern einer Gruppe: ein Feld je Vorgang
+hieße, dass ein abgebrochenes Ändern den Zeitplan halb geändert stehen ließe.
+
+Darunter steht in Worten, was die Felder darüber einstellen: „heute 20:47,
+Sonnenuntergang −30 min · täglich". Bei einer festen Uhrzeit steht die Angabe
+nur einmal da — „heute 20:00, 20:00" liest sich wie ein Fehler.
+
+**Einzeln abschaltbar** über einen Haken in derselben Zeile. Das ist etwas
+anderes als „heute aussetzen" auf der Bedienseite, und beide dürfen nicht gleich
+aussehen: das eine gilt, bis jemand es zurücknimmt, das andere endet von selbst.
+Ein abgeschalteter Zeitplan steht auf der Bedienseite gar nicht.
+
+Ein Zeitplan, dessen Handlung zur Geräteart nicht passt — „zufahren" auf einem
+Licht —, wird abgewiesen: er löste jeden Abend aus und bewirkte nichts.
+
+#### Der Standort
+
+Steht über der Liste, denn ohne ihn gibt es keine Sonnenzeiten. **Ein Feld**,
+in das man einfügt, was aus der Karte kommt: `51.3397, 12.3731`, mit Komma
+statt Punkt, mit Gradzeichen, mit Himmelsrichtung, in Grad und Minuten. Niemand
+tippt Koordinaten — er fügt sie ein, und zwei Zahlenfelder zwängen ihn, das von
+Hand auseinanderzunehmen.
+
+Was sich nicht **eindeutig** deuten lässt, wird abgewiesen und nicht
+zurechtgebogen. Eine geratene Koordinate ergibt keinen Fehler, sondern eine
+falsche Uhrzeit, und die sieht echt aus.
+
+Darunter steht die Probe, und sie ist der eigentliche Punkt:
+
+```
+51,3397° Nord · 12,3731° Ost
+Heute: Sonnenaufgang 06:05, Sonnenuntergang 20:20
+Ortszeit der Anlage: 21.08. 20:22 (UTC+2)
+```
+
+Zwei vertauschte Zahlen oder ein falsches Vorzeichen ergeben keine Fehlermeldung,
+sondern zwei Uhrzeiten — und die sieht man sofort an. Die **Ortszeit der Anlage**
+steht dabei, weil in ihrer Zeitzone die Zeitpläne laufen: steht sie falsch, ist
+jede Uhrzeit in jedem Zeitplan falsch. Wer dort UTC+0 liest, weiß Bescheid.
 
 ### Verknüpfungen
 

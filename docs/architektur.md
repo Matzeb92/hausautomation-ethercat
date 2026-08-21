@@ -509,17 +509,168 @@ Unterschied ist nicht Willkür: eine Gruppe erzeugt gewöhnliche Befehle auf
 gewöhnliche Geräte, und jeder davon ist über sein Gerät schon abgedeckt. Ein
 Szenenschritt trägt ein **Ziel**, und ob das zur Art passt, sagt niemand sonst.
 
-### Was noch fehlt: die Prioritätenordnung
+### Die Prioritätenordnung, soweit es sie gibt
 
-`CLAUDE.md` stellt Szenen unter die Handbedienung. Einen Mechanismus dafür gibt
-es **noch nicht** — die Befehle einer Szene gehen in dieselbe Queue wie jeder
-andere und werden in ihrer Reihenfolge angewandt. Das ist heute richtig: eine
-Szene wird von einem Menschen abgerufen, und außer ihm befiehlt niemand.
+`CLAUDE.md` stellt Szenen unter die Handbedienung und die Automatik auf Stufe 3.
+Was davon heute wirklich erzwungen wird, steht hier — der Rest ist eine Zusage,
+die das System noch nicht einhält, und sie gehört nicht als Behauptung ins
+Dokument.
 
-Mit Phase 4 kommt die Automatik, und dann wird die Ordnung real: ein Zeitplan
-darf nicht übersteuern, was jemand gerade von Hand gestellt hat. Der Ort dafür
-ist die Sicherheitsschicht oder ein Rang am Befehl — zu entscheiden, wenn es
-etwas zu ordnen gibt. Hier steht es, damit es nicht vergessen wird.
+**Erzwungen wird ein Fall, und es ist der, der im Alltag vorkommt:** ein
+Zeitplan fährt einen Antrieb nicht an, der gerade wirklich fährt. Gefragt wird
+nach dem **Strom** und nicht nach dem Befehl — während der Umschaltpause fließt
+keiner, und eine abgelaufene Abschaltgrenze beendet eine Fahrt, ohne dass es
+sonst jemand erfährt. Der Ort dafür ist die Bedien-Welt (`ha_api::zeitplan`) und
+nicht die Sicherheitsschicht: die erzwingt Grenzen, sie steuert nicht.
+
+**Nicht erzwungen wird alles Übrige.** Eine Szene, die ein Mensch abruft,
+übersteuert einen Zeitplan von vor zehn Minuten; ein Zeitplan übersteuert eine
+Szene von vor zehn Minuten. Es gibt kein Gedächtnis „von Hand bedient, deshalb
+heute keine Automatik mehr" — das wäre eine eigene Regel mit eigener Frist und
+gehört in einen eigenen Auftrag, falls der Bedarf entsteht.
+
+Ein Rang **am Befehl** wäre der naheliegende Gegenentwurf und trägt nicht: dann
+müsste die Sicherheitsschicht Ränge vergleichen und dafür wissen, wer wann
+zuletzt von Hand bedient hat. Sie kennt `DatenpunktId` und `Fahrpaar` und soll
+nichts weiter kennen.
+
+## Zeitpläne: eine Befehlsquelle mit einer Uhr
+
+Ein **Zeitplan** fährt ein Gerät, eine Gruppe oder eine Szene zu einer Zeit —
+zu einer festen Uhrzeit oder nach Sonnenauf- und -untergang, mit Versatz in
+Minuten, an wählbaren Wochentagen.
+
+Der Weg nach unten ist derselbe wie bei Gruppen und Szenen: gewöhnliche
+Befehle, gebaut von derselben Fachlogik, die auch ein Fingerdruck benutzt, und
+abgesetzt über dasselbe `befehl_senden` mit denselben drei Vorprüfungen. Ein
+Zeitplan hat keinen eigenen Befehl, keine eigene Queue und keine Ausnahme in
+der Sicherheitsschicht.
+
+### Ein Takt und kein Wecker
+
+Der Taktgeber (`ha_api::zeitplan::takten`) sieht **jede Sekunde** nach, was
+fällig ist. Ein Wecker wäre der naheliegende Gegenentwurf und hat eine
+Eigenschaft, die ihn ausschließt: er müsste bei jeder Änderung neu gestellt
+werden — anlegen, ändern, aussetzen, Uhr umstellen, Standort eintragen. Vergißt
+eine dieser Stellen ihn, bleibt ein Zeitplan stumm, und das fällt erst am Abend
+auf.
+
+Der Takt hat diese Stellen nicht. Er kostet eine kleine Abfrage je Sekunde und
+je Zeitplan eine Umrechnung von Ortszeit; bei zwanzig Zeitplänen sind das
+Mikrosekunden. Eine Uhrzeit ist außerdem keine Flanke: eine Sekunde
+Ungenauigkeit an einem Rollladen, der zwanzig Sekunden fährt, merkt niemand.
+Deshalb liegt die Auswertung in der Bedien-Welt und nicht im Buszyklus — anders
+als bei den Verknüpfungen, wo ein Tastendruck 20 ms nicht überlebt.
+
+### Nie zweimal dieselbe Auslösung
+
+`zeitplan.zuletzt_ausgeloest` trägt den **Zeitpunkt der Auslösung** und nicht
+den des Ausführens: dort steht 20:00 und nicht 20:03. Verglichen wird eine
+Auslösung mit sich selbst, und die Regel ist damit strenger als „nie zweimal am
+selben Tag" — sie trägt auch durch die Nacht, in der es 02:30 zweimal gibt, ohne
+dass irgendwo eine Sonderregel für diesen Tag stünde.
+
+### Nachgeholt wird eine Stunde lang
+
+Der häufigste Grund fürs Verpassen ist ein Neustart: ein Update, ein
+Stromausfall, ein Rechner, der eine Minute nach den Klemmen hochkommt. Wer um
+20:00 die Rollladen zufahren lässt und um 20:20 einen laufenden Rechner hat, will
+sie zu haben.
+
+Aber eine Absicht verfällt. Um drei Uhr nachts ist dieselbe Fahrt keine
+Erfüllung des Zeitplans mehr, sondern eine Überraschung — und zwar eine, die
+niemand beobachtet. `NACHHOLFENSTER` steht deshalb auf einer Stunde, fest im
+Programm: eine Einstellung dafür änderte nur an den Extremen etwas und kostete
+den Nutzer eine Entscheidung, die er ohne Anschauung treffen müsste. Eine
+nachgeholte Auslösung sagt in der Meldung, dass sie eine ist.
+
+### Was von selbst vergeht, und was nicht
+
+Ging **nichts** hinaus, entscheidet der Grund, ob die Auslösung verbraucht ist:
+
+| Grund | vergänglich | was daraus folgt |
+| --- | --- | --- |
+| Klemme nicht am Bus | ja | kein Vermerk, keine Meldung — der nächste Takt versucht es wieder |
+| Echtzeit-Welt nimmt nichts an | ja | ebenso |
+| Antrieb fährt gerade | ja | ebenso; die Handbedienung hat Vorrang, nicht das letzte Wort |
+| Position unbekannt | nein | Vermerk und eine Meldung |
+| Gruppe gemischt, Art passt nicht | nein | Vermerk und eine Meldung |
+
+Ohne diese Unterscheidung hätte ein dauerhaft aussichtsloser Zeitplan eine
+Stunde lang jede Sekunde dasselbe gemeldet — dreitausend gleiche Zeilen im
+Meldungsstapel für ein Ergebnis, das feststeht. Und ohne die andere Hälfte wäre
+eine Klemme, die zehn Sekunden später zurückkommt, eine verlorene Auslösung.
+
+### Heute aussetzen: die Grenze liegt zwischen zwei Auslösungen
+
+„Heute aussetzen" überspringt die **nächste** Auslösung. Gespeichert wird dafür
+die übernächste (`ausgesetzt_bis`), und damit endet „heute" dort, wo es fachlich
+endet: ein Zeitplan um 23:50, um 23:00 ausgesetzt, greift nicht zehn Minuten
+später wieder. Mitternacht kommt in der Rechnung nicht vor.
+
+Es steht in der Datenbank und nicht im Arbeitsspeicher — wer samstags abends
+aussetzt und um 19 Uhr ein Update einspielt, will nicht um 20 Uhr die Rollladen
+zufahren sehen. In der **Sicherung** steht es dagegen nicht: es ist eine
+Bedienung von heute abend und keine Konfiguration, wie die Antriebsposition eine
+Beobachtung ist.
+
+**Abgeschaltet ist etwas anderes.** Das eine ist eine Einstellung in der
+Konfiguration und gilt, bis jemand sie zurücknimmt; das andere endet von selbst.
+Sie dürfen nicht gleich aussehen, und der deutlichste Unterschied ist ein
+anderer Ort — siehe `docs/oberflaeche.md`.
+
+### Die Sonne rechnet die Anlage selbst
+
+`ha_geraete::astro` rechnet Sonnenauf- und -untergang nach dem Verfahren des
+NOAA Solar Calculator: achtzig Zeilen Formeln, keine Fremdabhängigkeit, kein
+Netz, unter einer Minute genau bei unseren Breiten. Polartag und Polarnacht
+liefern **kein** Ergebnis statt eines geratenen — eine erfundene Uhrzeit würde
+einen Rollladen bewegen.
+
+Der Anker ist bewußt der **Ortsmittag** und kein Datum: ein Kalendertag ist ohne
+Zeitzone kein Zeitraum. Wer den Anker liefert, hat die Zeitzonenfrage schon
+beantwortet, und in der Rechnung kommt sie nicht mehr vor.
+
+### Die Ortszeit ist ein Port, keine Rechnung
+
+Ein Zeitplan um 20:00 meint 20 Uhr **hier**, und im Sommer ist das ein anderer
+Augenblick als im Winter. Welcher, weiß allein die Zeitzonendatenbank des
+Betriebssystems — sie kennt die Umstellungstermine und wird gepflegt, auch wenn
+sich ein Gesetzgeber umentscheidet.
+
+Diese Auskunft steht deshalb als Port in `ha_geraete::ortszeit` (`Ortszeit`),
+beantwortet wird sie von SQLite über `strftime(..., 'localtime')` und
+`strftime('%s', ..., 'utc')`, und verdrahtet wird beides in `ha-api` — dieselbe
+Stelle und derselbe Grund wie bei den Fahrpaaren: `ha-konfiguration` kennt
+`ha-geraete` nach dem Abhängigkeitsgraphen nicht.
+
+Eine Bibliothek dafür wäre eine zweite Quelle derselben Wahrheit, eine eigene
+Rechnung mit „letzter Sonntag im März" eine dritte. Selbst gerechnet wird allein,
+was **ohne** Zeitzone stimmt: Wochentag, Vortag, Folgetag. Ein Kalendertag hat
+keine Sommerzeit.
+
+**Steht die Zeitzone des Rechners falsch, ist jeder Zeitplan falsch.** Deshalb
+nennt `GET /api/standort` die Ortszeit der Anlage samt Versatz, und die
+Oberfläche zeigt sie an. Wer dort UTC+0 liest, weiß sofort Bescheid, statt es
+daran zu merken, dass die Rollladen zwei Stunden zu früh fahren.
+
+Die Umstellungsnächte werden gegen eine **Attrappe** mit den Regeln
+Mitteleuropas geprüft und nicht gegen die Zeitzone des Rechners, auf dem der
+Test zufällig läuft.
+
+### Die Stimmigkeitsregel dazu
+
+Zeitpläne stehen im `Stand`, Gruppen weiterhin nicht — aus demselben Grund wie
+die Szenenschritte: ein Zeitplan trägt eine **Handlung**, und ob die zur Art
+seines Ziels passt, sagt niemand sonst. Wer aus einem Rollladen ein Licht macht,
+lässt einen Zeitplan zurück, der jeden Abend lautlos nichts tut — tückischer als
+eine Szene, denn niemand steht daneben, wenn er ausbleibt. Dazu die zweite
+Regel: ein Zeitplan nach der Sonne ohne Standort löst nie aus.
+
+Die Gruppe hinter einem Zeitplan wird **nicht** geprüft: dafür müssten die
+Mitgliedschaften im `Stand` stehen. Ob eine Gruppe gemischt ist, sagt ohnehin
+ihre eigene Zeile in der Konfiguration, und die Zeitplanliste sagt es an ihrem
+Zeitplan noch einmal.
 
 ## Fahrpaare: woher die Sicherheitsschicht von zwei Richtungen weiß
 
@@ -900,6 +1051,12 @@ müsste.
   Antrieb in höchstens eine Richtung.
 - **Szene** — benannter Satz von Zielzuständen, ein Ziel je Gerät. Was nicht
   darin steht, lässt sie in Ruhe. Siehe "Szenen: viele unabhängige Wünsche".
+- **Zeitplan** — eine Zeit und ein Ziel: Gerät, Gruppe oder Szene. Die Zeit ist
+  eine feste Uhrzeit oder ein Sonnenereignis mit Versatz, dazu die Wochentage.
+  Genau ein Ziel je Zeitplan, erzwungen über einen `CHECK`; ein gelöschtes Ziel
+  nimmt seinen Zeitplan mit. Siehe "Zeitpläne: eine Befehlsquelle mit einer Uhr".
+- **Standort** — Breite und Länge der Anlage, eine Zeile oder keine. Ohne ihn
+  gibt es keine Sonnenzeiten und damit keinen Astro-Zeitplan.
 
 Alles davon legt der **Nutzer in der Oberfläche** an. Nichts davon steht im
 Code.

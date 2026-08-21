@@ -57,6 +57,12 @@ und die Wahl bleibt erhalten.
 
   --bahn:             oklch(24% 0.016 250);
   --neutral:          oklch(55% 0.02 250);
+
+  /* Kippschalter — gedecktes Blau, kein Bernstein: eine Einstellung ist kein
+     eingeschaltetes Licht */
+  --kipp-aus:         oklch(35% 0.02 250);
+  --kipp-an:          oklch(62% 0.08 250);
+  --kipp-griff:       oklch(96% 0.006 90);
 }
 
 [data-thema="hell"] {
@@ -351,6 +357,32 @@ Dieselbe Regel wie bei einem Datenpunkt ohne Wert.
 
 Der Griff ist **breiter als seine Bahn** und überragt sie beidseitig. Ein
 Griff, der schmaler ist als die Bahn, wirkt aufgesetzt.
+
+### Kippschalter
+
+Für Einstellungen, die **keine Bedienung** sind: „heute aussetzen" an einem
+Zeitplan. Eine Bahn, ein runder Griff, zwei Zustände — links aus, rechts an.
+
+**Er heißt nicht „Schieber".** Dieses Wort ist in dieser Oberfläche der
+Positionsregler eines Antriebs, und zwei verschiedene Dinge unter demselben
+Namen verwechselt jeder — im Code wie am Panel. Die CSS-Klasse ist
+`kippschalter`.
+
+**Er ist keine Ziehgeste.** Die Ziehgeste ist der Schutz gegen die große,
+versehentliche Handlung; hier wird nichts gefahren, sondern eine Einstellung
+umgelegt, und sie ist folgenlos umkehrbar. Ein Antippen genügt.
+
+**Eigene Farben** (`--kipp-an`, `--kipp-aus`, `--kipp-griff`), gedecktes Blau
+statt Bernstein: er darf nicht aussehen wie ein eingeschaltetes Licht. Was er
+einstellt, ist kein Gerätezustand.
+
+Die Trefferfläche ist der ganze Schalter samt Beschriftung, nicht die Bahn
+allein. Das Kästchen selbst bleibt im Dokument — für Tastatur und Schirmleser —
+und ist nur unsichtbar; der Fokus ist an der Bahn zu sehen.
+
+Neben dem Schalter steht immer, **was gerade gilt**, mit konkretem Zeitpunkt:
+„ausgesetzt, wieder morgen 20:47". Ein Schalter, an dem nur „ausgesetzt" steht,
+zwingt zum Nachrechnen.
 
 ### Zentralbefehle
 
