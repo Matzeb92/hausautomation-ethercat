@@ -164,6 +164,10 @@ const DATEIEN: &[Datei] = &[
         inhalt: include_str!("../../../web/oberflaeche/js/zugang.js"),
     },
     Datei {
+        weg: "/js/zeitplan.js",
+        inhalt: include_str!("../../../web/oberflaeche/js/zeitplan.js"),
+    },
+    Datei {
         weg: "/js/zustand.js",
         inhalt: include_str!("../../../web/oberflaeche/js/zustand.js"),
     },

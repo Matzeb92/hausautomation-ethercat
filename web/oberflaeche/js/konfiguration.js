@@ -18,6 +18,7 @@ import {
   zustandstext,
 } from "./zustand.js";
 import * as zugang from "./zugang.js";
+import * as zeitplantexte from "./zeitplan.js";
 
 /**
  * Die Rollen, die ein Geraet dieser Art besetzt — alle, keine mehr.
@@ -59,6 +60,10 @@ let verknuepfungen = [];
 let antriebsverknuepfungen = [];
 let gruppen = [];
 let szenen = [];
+let zeitplaene = [];
+/** Der heutige Kalendertag der **Anlage** — er kommt mit der Zeitplanliste. */
+let zeitplanheute = null;
+let standort = null;
 
 /** Wird nach jeder Aenderung gerufen, damit die Bedienseite nachzieht. */
 let nachAenderung = () => {};
@@ -399,6 +404,8 @@ async function listenLaden() {
     antwortVerknuepfungen,
     antwortGruppen,
     antwortSzenen,
+    antwortZeitplaene,
+    antwortStandort,
   ] = await Promise.all([
     api.raeume(),
     api.geraete(),
@@ -406,6 +413,8 @@ async function listenLaden() {
     api.verknuepfungen(),
     api.gruppen(),
     api.szenen(),
+    api.zeitplaene(),
+    api.standort(),
   ]);
   raeume = [...antwortRaeume.raeume].sort((a, b) => a.reihenfolge - b.reihenfolge);
   geraete = antwortGeraete.geraete;
@@ -416,11 +425,15 @@ async function listenLaden() {
   antriebsverknuepfungen = antwortVerknuepfungen.antriebsverknuepfungen;
   gruppen = antwortGruppen.gruppen;
   szenen = antwortSzenen.szenen;
+  zeitplaene = antwortZeitplaene.zeitplaene;
+  zeitplanheute = antwortZeitplaene.heute;
+  standort = antwortStandort;
 
   raeumeZeichnen();
   geraeteZeichnen();
   gruppenZeichnen();
   szenenZeichnen();
+  zeitplaeneZeichnen();
   verknuepfungenZeichnen();
   antriebsverknuepfungenZeichnen();
   formularFuellen();
@@ -1526,6 +1539,456 @@ function abschaltgrenzefeldZeigen(art) {
   document.getElementById("geraet-fahrdauer-feld").hidden = !fahrbar;
 }
 
+
+// ----- Standort ---------------------------------------------------------------
+
+/**
+ * Traegt den Standort ein und zeigt sofort, was daraus wird.
+ *
+ * Die Probe ist der eigentliche Punkt: zwei vertauschte Zahlen ergeben keinen
+ * Fehler, sondern eine Uhrzeit, und die sieht echt aus. Wer daneben liest, wann
+ * hier die Sonne aufgeht, erkennt einen Zahlendreher sofort.
+ */
+function standortZeichnen() {
+  const feld = document.querySelector("#standort-form input[name=koordinaten]");
+  const probe = document.getElementById("standort-probe");
+  if (!feld || !probe) return;
+
+  if (standort && typeof standort.breite === "number") {
+    // Nur fuellen, wenn niemand gerade tippt — sonst springt die Eingabe unter
+    // dem Finger zurueck.
+    if (document.activeElement !== feld) {
+      feld.value = `${standort.breite}, ${standort.laenge}`;
+    }
+  }
+
+  const zeilen = [];
+  if (standort && typeof standort.breite === "number") {
+    zeilen.push(zeitplantexte.koordinatentext(standort.breite, standort.laenge));
+  } else {
+    zeilen.push("Noch kein Standort — ohne ihn gibt es keine Sonnenzeiten.");
+  }
+  if (standort && standort.sonne) {
+    zeilen.push(
+      `Heute: Sonnenaufgang ${standort.sonne.aufgang}, Sonnenuntergang ${standort.sonne.untergang}`
+    );
+  }
+  if (standort && standort.ortszeit) {
+    // Die Uhr der **Anlage**, nicht die des Browsers: in ihrer Zeitzone laufen
+    // die Zeitplaene. Wer hier UTC+0 liest, weiss sofort Bescheid.
+    zeilen.push(
+      `Ortszeit der Anlage: ${zeitplantexte.datumKurz(standort.ortszeit.tag)} ` +
+        `${standort.ortszeit.uhr} (${zeitplantexte.versatztext(standort.versatz_minuten)})`
+    );
+  }
+  probe.textContent = zeilen.join(" · ");
+}
+
+async function standortUebernehmen(ereignis) {
+  ereignis.preventDefault();
+  const feld = ereignis.target.elements.koordinaten;
+  const gedeutet = zeitplantexte.koordinatenDeuten(feld.value);
+  if (gedeutet === null) {
+    // Nicht geraten: eine halb verstandene Koordinate ergibt eine falsche
+    // Uhrzeit, und die sieht echt aus.
+    melden(
+      "Standort: die Eingabe lässt sich nicht als Koordinaten deuten — " +
+        "erwartet werden zwei Zahlen, etwa „51.3397, 12.3731“",
+      "fehler"
+    );
+    return;
+  }
+  await vorgang(
+    "Standort",
+    () => api.standortSetzen(gedeutet.breite, gedeutet.laenge),
+    "listen"
+  );
+}
+
+// ----- Zeitplaene -------------------------------------------------------------
+
+/** Was sich mit einem Ziel dieser Art anstellen laesst. */
+function handlungenFuer(ziel) {
+  if (!ziel) return [];
+  if (ziel.art === "szene") return [{ wert: "", text: "abrufen" }];
+
+  const moeglich = [];
+  if (ziel.schaltbar) {
+    moeglich.push({ wert: "schalten:1", text: "einschalten" });
+    moeglich.push({ wert: "schalten:0", text: "ausschalten" });
+  }
+  if (ziel.fahrbar) {
+    // „Auf" und „Ab" vor der Position: eine Fahrt in die Endlage braucht keine
+    // bekannte Position, ein Fahrziel schon. Was immer geht, steht oben.
+    moeglich.push({ wert: "fahren:0", text: "auffahren" });
+    moeglich.push({ wert: "fahren:1", text: "zufahren" });
+    for (const anteil of [25, 50, 75]) {
+      moeglich.push({ wert: `position:${anteil * 10}`, text: `auf ${anteil} %` });
+    }
+  }
+  return moeglich;
+}
+
+/** Alle Ziele, die ein Zeitplan ansprechen kann — Geraete, Gruppen, Szenen. */
+function zieleSammeln() {
+  const ziele = [];
+  for (const geraet of geraete) {
+    // Ein Sensor wird nicht gestellt: er meldet.
+    if (!geraet.schaltbar && !geraet.fahrbar) continue;
+    const raum = raeume.find((eintrag) => eintrag.id === geraet.raum);
+    ziele.push({
+      schluessel: `geraet:${geraet.id}`,
+      art: "geraet",
+      id: geraet.id,
+      text: raum ? `${geraet.name} (${raum.name})` : geraet.name,
+      schaltbar: geraet.schaltbar,
+      fahrbar: geraet.fahrbar,
+    });
+  }
+  for (const gruppe of gruppen) {
+    // Eine gemischte Gruppe kann als Ganzes nichts — sie stünde als Ziel da,
+    // das nie etwas bewirkt.
+    if (!gruppe.schaltbar && !gruppe.fahrbar) continue;
+    ziele.push({
+      schluessel: `gruppe:${gruppe.id}`,
+      art: "gruppe",
+      id: gruppe.id,
+      text: `Gruppe ${gruppe.name}`,
+      schaltbar: gruppe.schaltbar,
+      fahrbar: gruppe.fahrbar,
+    });
+  }
+  for (const szene of szenen) {
+    if (szene.schritte.length === 0) continue;
+    ziele.push({
+      schluessel: `szene:${szene.id}`,
+      art: "szene",
+      id: szene.id,
+      text: `Szene ${szene.name}`,
+      schaltbar: false,
+      fahrbar: false,
+    });
+  }
+  return ziele;
+}
+
+/** Fuellt eine Zielauswahl und stellt den gewaehlten Eintrag ein. */
+function zielwahlFuellen(auswahl, gewaehlt) {
+  const ziele = zieleSammeln();
+  auswahl.replaceChildren();
+  for (const ziel of ziele) {
+    const eintrag = document.createElement("option");
+    eintrag.value = ziel.schluessel;
+    eintrag.textContent = ziel.text;
+    auswahl.append(eintrag);
+  }
+  if (gewaehlt && ziele.some((ziel) => ziel.schluessel === gewaehlt)) {
+    auswahl.value = gewaehlt;
+  }
+  return ziele;
+}
+
+/** Fuellt die Handlungsauswahl passend zum gewaehlten Ziel. */
+function handlungswahlFuellen(auswahl, ziel, gewaehlt) {
+  const moeglich = handlungenFuer(ziel);
+  auswahl.replaceChildren();
+  for (const handlung of moeglich) {
+    const eintrag = document.createElement("option");
+    eintrag.value = handlung.wert;
+    eintrag.textContent = handlung.text;
+    auswahl.append(eintrag);
+  }
+  if (gewaehlt !== undefined && moeglich.some((handlung) => handlung.wert === gewaehlt)) {
+    auswahl.value = gewaehlt;
+  }
+  // Eine Szene hat nur „abrufen": die Auswahl daneben waere ein Feld ohne Wahl.
+  auswahl.disabled = moeglich.length <= 1;
+}
+
+/** Die sieben Kaestchen fuer die Wochentage. */
+function tagewahlFuellen(kasten, maske) {
+  kasten.replaceChildren();
+  for (const [stelle, tag] of zeitplantexte.WOCHENTAGE.entries()) {
+    const feld = document.createElement("label");
+    feld.className = "tag";
+    const haken = document.createElement("input");
+    haken.type = "checkbox";
+    haken.dataset.tag = String(stelle);
+    haken.checked = (maske & (1 << stelle)) !== 0;
+    const text = document.createElement("span");
+    text.textContent = tag.kuerzel;
+    text.title = tag.name;
+    feld.append(haken, text);
+    kasten.append(feld);
+  }
+}
+
+function tagemaskeLesen(kasten) {
+  let maske = 0;
+  for (const haken of kasten.querySelectorAll("input[type=checkbox]")) {
+    if (haken.checked) maske |= 1 << Number(haken.dataset.tag);
+  }
+  return maske;
+}
+
+/**
+ * Liest ein Zeitplanformular aus und macht daraus, was die API annimmt.
+ *
+ * Gibt `null` zurueck und meldet, was fehlt — ein Zeitplan ohne Wochentag
+ * loeste nie aus, und ein Formular, das ihn stillschweigend annimmt, ist
+ * schlimmer als eines, das ihn abweist.
+ */
+function zeitplanAusFormular(formular, name) {
+  const felder = formular.elements;
+  const tage = tagemaskeLesen(formular.querySelector(".tagewahl"));
+  if (tage === 0) {
+    melden(`${name}: ohne Wochentag löst ein Zeitplan nie aus`, "fehler");
+    return null;
+  }
+
+  const zeitart = felder.zeitart.value;
+  const zeit =
+    zeitart === "uhr"
+      ? (() => {
+          const [stunde, minute] = felder.uhrzeit.value.split(":");
+          return { zeitart: "uhr", stunde: Number(stunde), minute: Number(minute) };
+        })()
+      : {
+          zeitart: "astro",
+          ereignis: zeitart,
+          versatz_minuten: Number(felder.versatz.value || 0),
+        };
+
+  const [zielart, zielId] = felder.ziel.value.split(":");
+  if (!zielart) {
+    melden(`${name}: es gibt noch kein Ziel, das sich schalten oder fahren ließe`, "fehler");
+    return null;
+  }
+  const [handlungArt, handlungWert] = (felder.handlung.value || "").split(":");
+
+  return {
+    name: felder.name ? felder.name.value.trim() : name,
+    aktiv: felder.aktiv ? felder.aktiv.checked : true,
+    ...zeit,
+    tage,
+    zielart,
+    ziel_id: Number(zielId),
+    handlung_art: handlungArt || null,
+    handlung_wert: handlungArt ? Number(handlungWert) : null,
+  };
+}
+
+/** Zeigt je nach Zeitart das Uhrzeit- oder das Versatzfeld. */
+function zeitfelderStellen(formular) {
+  const astro = formular.elements.zeitart.value !== "uhr";
+  for (const feld of formular.querySelectorAll("[data-fuer]")) {
+    feld.hidden = feld.dataset.fuer === (astro ? "uhr" : "astro");
+  }
+  formular.elements.uhrzeit.required = !astro;
+}
+
+function zeitplanFormularVerdrahten(formular, beimZielwechsel) {
+  formular.elements.zeitart.addEventListener("change", () => zeitfelderStellen(formular));
+  formular.elements.ziel.addEventListener("change", beimZielwechsel);
+  zeitfelderStellen(formular);
+}
+
+function zeitplaeneZeichnen() {
+  standortZeichnen();
+
+  const anlegen = document.getElementById("zeitplan-anlegen");
+  if (anlegen) {
+    const ziele = zielwahlFuellen(anlegen.elements.ziel, anlegen.elements.ziel.value);
+    const gewaehlt = ziele.find((ziel) => ziel.schluessel === anlegen.elements.ziel.value);
+    handlungswahlFuellen(anlegen.elements.handlung, gewaehlt, anlegen.elements.handlung.value);
+    const kasten = anlegen.querySelector(".tagewahl");
+    if (kasten.children.length === 0) tagewahlFuellen(kasten, zeitplantexte.ALLE_TAGE);
+  }
+
+  const liste = document.getElementById("zeitplaene-liste");
+  if (!liste) return;
+  liste.replaceChildren();
+
+  if (zeitplaene.length === 0) {
+    const leer = document.createElement("li");
+    leer.className = "leise";
+    leer.textContent = "Noch kein Zeitplan.";
+    liste.append(leer);
+    return;
+  }
+
+  for (const zeitplan of zeitplaene) {
+    liste.append(zeitplanzeile(zeitplan));
+  }
+}
+
+/**
+ * Eine Zeile der Zeitplanliste — zugleich das Formular, mit dem sie geaendert
+ * wird.
+ *
+ * Uebernommen wird der **ganze Satz** auf einmal, wie bei den Mitgliedern einer
+ * Gruppe: der Nutzer sieht alles und bestaetigt, was danach gelten soll. Ein
+ * Feld je Vorgang hiesse, dass ein abgebrochenes Aendern den Zeitplan halb
+ * geaendert stehen liesse.
+ */
+function zeitplanzeile(zeitplan) {
+  const zeile = document.createElement("li");
+  zeile.className = "zeitplanzeile";
+
+  const formular = document.createElement("form");
+  formular.className = "zeitplanformular";
+
+  const name = feldMit("Name", eingabe("text", zeitplan.name, "fuellt"), "fuellt");
+  name.querySelector("input").name = "name";
+  name.querySelector("input").required = true;
+
+  const zeitart = auswahl("zeitart", [
+    { wert: "uhr", text: "feste Uhrzeit" },
+    { wert: "aufgang", text: "Sonnenaufgang" },
+    { wert: "untergang", text: "Sonnenuntergang" },
+  ]);
+  zeitart.value = zeitplan.zeit.art === "astro" ? zeitplan.zeit.ereignis : "uhr";
+
+  const uhrzeit = eingabe("time", uhrzeitAus(zeitplan.zeit));
+  uhrzeit.name = "uhrzeit";
+  const uhrfeld = feldMit("Uhrzeit", uhrzeit);
+  uhrfeld.dataset.fuer = "uhr";
+
+  const versatz = eingabe("number", String(zeitplan.zeit.versatz_minuten ?? 0));
+  versatz.name = "versatz";
+  versatz.min = "-180";
+  versatz.max = "180";
+  versatz.step = "5";
+  const versatzfeld = feldMit("Versatz (min)", versatz);
+  versatzfeld.dataset.fuer = "astro";
+
+  const tage = document.createElement("fieldset");
+  tage.className = "wochentage";
+  const tagetitel = document.createElement("legend");
+  tagetitel.textContent = "Wochentage";
+  const tagekasten = document.createElement("div");
+  tagekasten.className = "tagewahl";
+  tagewahlFuellen(tagekasten, zeitplan.tage);
+  tage.append(tagetitel, tagekasten);
+
+  const zielwahl = document.createElement("select");
+  zielwahl.name = "ziel";
+  const zielfeld = feldMit("Ziel", zielwahl, "fuellt");
+  const zielschluessel = `${zeitplan.ziel.art}:${zeitplan.ziel.id}`;
+  const ziele = zielwahlFuellen(zielwahl, zielschluessel);
+
+  const handlungswahl = document.createElement("select");
+  handlungswahl.name = "handlung";
+  const handlungsfeld = feldMit("Was", handlungswahl);
+  const gewaehltesZiel = ziele.find((ziel) => ziel.schluessel === zielschluessel);
+  const handlungswert = zeitplan.handlung
+    ? `${zeitplan.handlung.art}:${zeitplan.handlung.wert}`
+    : "";
+  handlungswahlFuellen(handlungswahl, gewaehltesZiel, handlungswert);
+
+  // „Abgeschaltet" und nicht „aktiv": auf der Bedienseite steht daneben
+  // „ausgesetzt", und zwei Haken, von denen einer „an" und der andere „aus"
+  // bedeutet, verwechselt jeder.
+  const abgeschaltet = document.createElement("label");
+  abgeschaltet.className = "feld feld-haken";
+  const hakenAktiv = document.createElement("input");
+  hakenAktiv.type = "checkbox";
+  hakenAktiv.name = "aktiv";
+  hakenAktiv.checked = zeitplan.aktiv;
+  const hakentext = document.createElement("span");
+  hakentext.textContent = "eingeschaltet";
+  abgeschaltet.append(hakenAktiv, hakentext);
+
+  const uebernehmen = document.createElement("button");
+  uebernehmen.type = "submit";
+  uebernehmen.className = "taste";
+  uebernehmen.textContent = "Übernehmen";
+
+  const loeschen = document.createElement("button");
+  loeschen.type = "button";
+  loeschen.className = "taste";
+  loeschen.textContent = "Löschen";
+  loeschen.addEventListener("click", async () => {
+    const weiter = await rueckfragen(
+      `Zeitplan ${zeitplan.name} löschen?`,
+      "Das Gerät, die Gruppe oder die Szene dahinter bleibt erhalten.",
+      "Löschen"
+    );
+    if (!weiter) return;
+    await vorgang(`Zeitplan ${zeitplan.name}`, () => api.zeitplanLoeschen(zeitplan.id));
+  });
+
+  formular.append(
+    name,
+    feldMit("Zeit", zeitart),
+    uhrfeld,
+    versatzfeld,
+    tage,
+    zielfeld,
+    handlungsfeld,
+    abgeschaltet,
+    uebernehmen,
+    loeschen
+  );
+
+  zeitplanFormularVerdrahten(formular, () => {
+    const ziel = zieleSammeln().find((eintrag) => eintrag.schluessel === zielwahl.value);
+    handlungswahlFuellen(handlungswahl, ziel);
+  });
+
+  formular.addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    const wunsch = zeitplanAusFormular(formular, zeitplan.name);
+    if (!wunsch) return;
+    await vorgang(`Zeitplan ${zeitplan.name}`, () =>
+      api.zeitplanAendern(zeitplan.id, wunsch)
+    );
+  });
+
+  const angabe = document.createElement("p");
+  angabe.className = "leise";
+  angabe.textContent = `${zeitplantexte.zeilentext(zeitplan, zeitplanheute)} · ${
+    zeitplantexte.wochentagetext(zeitplan.tage)
+  }`;
+
+  zeile.append(formular, angabe);
+  return zeile;
+}
+
+function uhrzeitAus(zeit) {
+  if (zeit.art !== "uhr") return "20:00";
+  return `${String(zeit.stunde).padStart(2, "0")}:${String(zeit.minute).padStart(2, "0")}`;
+}
+
+function eingabe(art, wert, klasse) {
+  const feld = document.createElement("input");
+  feld.type = art;
+  feld.value = wert;
+  if (klasse) feld.className = klasse;
+  return feld;
+}
+
+function auswahl(name, moeglichkeiten) {
+  const feld = document.createElement("select");
+  feld.name = name;
+  for (const moeglichkeit of moeglichkeiten) {
+    const eintrag = document.createElement("option");
+    eintrag.value = moeglichkeit.wert;
+    eintrag.textContent = moeglichkeit.text;
+    feld.append(eintrag);
+  }
+  return feld;
+}
+
+function feldMit(beschriftung, steuerung, klasse) {
+  const feld = document.createElement("label");
+  feld.className = klasse ? `feld ${klasse}` : "feld";
+  const text = document.createElement("span");
+  text.textContent = beschriftung;
+  feld.append(text, steuerung);
+  return feld;
+}
+
 // ----- Verknuepfungen --------------------------------------------------------
 
 /**
@@ -1863,6 +2326,7 @@ const ABSCHNITTE = [
   "geraete",
   "gruppen",
   "szenen",
+  "zeitplaene",
   "verknuepfungen",
   "sicherung",
   "zugang",
@@ -1983,6 +2447,27 @@ export function aufsetzen(beiAenderung) {
 
     const { ok } = await vorgang("Szene anlegen", () => api.szeneAnlegen(name));
     if (ok) formular.reset();
+  });
+
+  document.getElementById("standort-form").addEventListener("submit", standortUebernehmen);
+
+  const zeitplanformular = document.getElementById("zeitplan-anlegen");
+  zeitplanFormularVerdrahten(zeitplanformular, () => {
+    const ziel = zieleSammeln().find(
+      (eintrag) => eintrag.schluessel === zeitplanformular.elements.ziel.value
+    );
+    handlungswahlFuellen(zeitplanformular.elements.handlung, ziel);
+  });
+  zeitplanformular.addEventListener("submit", async (ereignis) => {
+    ereignis.preventDefault();
+    const wunsch = zeitplanAusFormular(zeitplanformular, "Zeitplan anlegen");
+    if (!wunsch) return;
+    const { ok } = await vorgang("Zeitplan anlegen", () => api.zeitplanAnlegen(wunsch));
+    if (ok) {
+      // Nur den Namen leeren: wer zwei Zeitplaene hintereinander anlegt, hat
+      // meist dieselben Wochentage und dasselbe Ziel im Sinn.
+      zeitplanformular.elements.name.value = "";
+    }
   });
 
   const geraetformular = document.getElementById("geraet-anlegen");

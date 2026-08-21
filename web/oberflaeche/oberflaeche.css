@@ -1802,3 +1802,207 @@ dialog h2 {
 .kennzahlen[data-gestoert="ja"] {
   opacity: 0.6;
 }
+
+/*
+ * Zeitplaene
+ *
+ * Das Formular einer Zeitplanzeile ist dasselbe wie das zum Anlegen: dieselben
+ * Felder in derselben Reihenfolge. Wer einen Zeitplan aendert, sucht nicht
+ * woanders als beim Anlegen.
+ */
+.zeitplanformular {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--abstand);
+  width: 100%;
+}
+
+#zeitplan-anlegen {
+  margin-bottom: var(--abstand-gross);
+}
+
+.zeitplanzeile {
+  /* Formular und Klartextzeile untereinander — die Zeile darunter sagt in
+     Worten, was die Felder darueber einstellen. */
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.zeitplanzeile > .leise {
+  margin: 0;
+}
+
+/* Die sieben Wochentage als Kaestchen nebeneinander. Sie tragen ihr Kuerzel,
+   nicht nur eine Farbe: „Mo" ist auch ohne Erklaerung ein Montag. */
+.wochentage {
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+  padding: 0 var(--abstand-klein) var(--abstand-klein);
+  margin: 0;
+}
+
+.wochentage > legend {
+  padding: 0 var(--abstand-klein);
+  color: var(--text-leise);
+  font-size: var(--schrift-klein);
+}
+
+.tagewahl {
+  display: flex;
+  gap: var(--abstand-klein);
+}
+
+/* Die Trefferflaeche ist das ganze Kaestchen samt Kuerzel, nicht der Haken
+   allein — am Panel trifft niemand ein Kaestchen von 13 Pixeln. */
+.tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: var(--tastenmass);
+  min-height: var(--tastenmass);
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+  cursor: pointer;
+}
+
+/* Ein Haken mit Beschriftung dahinter statt darunter: er steht in einer Reihe
+   mit den uebrigen Feldern und braucht keine eigene Zeile. */
+.feld-haken {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--abstand-klein);
+  min-height: var(--tastenmass);
+  cursor: pointer;
+}
+
+#standort {
+  margin-bottom: var(--abstand-gross);
+}
+
+#standort-probe {
+  margin: 0;
+}
+
+/*
+ * Zeitplaene auf der Bedienseite
+ *
+ * Eine Zeile je Zeitplan: Name, wann er das naechste Mal auslöst, und der
+ * Kippschalter „heute aussetzen". Keine Kacheln — hier wird nichts bedient,
+ * sondern eine Einstellung umgelegt, und ein Satz sagt mehr als eine Kachel.
+ */
+.zeitplantafel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--abstand-klein);
+}
+
+.zeitplanposten {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--abstand);
+  min-height: var(--tastenmass);
+  padding: var(--abstand-klein) var(--abstand);
+  background: var(--flaeche);
+  border: 1px solid var(--flaeche-rand);
+  border-radius: var(--rundung);
+}
+
+/* Ausgesetzt ist gedaempft — er gilt heute nicht. Die Farbe traegt die Aussage
+   nicht allein: daneben steht „ausgesetzt, wieder morgen 20:47". */
+.zeitplanposten[data-ausgesetzt="ja"] {
+  opacity: 0.7;
+}
+
+.zeitplantext {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.zeitplanname {
+  font-weight: 600;
+}
+
+.zeitplanwann {
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+}
+
+/*
+ * Der Kippschalter.
+ *
+ * Ein Schalter und keine Ziehgeste: das hier ist keine Fahrt, sondern eine
+ * Einstellung, und sie ist folgenlos umkehrbar. Er heisst `kippschalter` und
+ * nicht `schieber` — dieses Wort ist in dieser Oberflaeche der Positionsregler
+ * eines Antriebs, und zwei Dinge mit demselben Namen verwechselt jeder.
+ */
+.kippschalter {
+  display: flex;
+  align-items: center;
+  gap: var(--abstand-klein);
+  min-height: var(--tastenmass);
+  font-size: var(--schrift-klein);
+  color: var(--text-leise);
+  cursor: pointer;
+}
+
+/* Das Kaestchen selbst bleibt im Dokument — fuer Tastatur und Schirmleser —,
+   sichtbar ist die Bahn daneben. */
+.kippschalter input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kippbahn {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--kipp-aus);
+  transition: background 120ms ease;
+}
+
+.kippbahn::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--kipp-griff);
+  transition: transform 120ms ease;
+}
+
+.kippschalter input:checked + .kippbahn {
+  background: var(--kipp-an);
+}
+
+.kippschalter input:checked + .kippbahn::after {
+  transform: translateX(22px);
+}
+
+/* Sichtbar auch fuer den, der mit der Tastatur bedient. */
+.kippschalter input:focus-visible + .kippbahn {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.kippschalter input:disabled + .kippbahn {
+  opacity: 0.5;
+}
+
+#zeitplaene-abgeschaltet {
+  grid-column: 2;
+  margin: var(--abstand-klein) 0 0;
+  font-size: var(--schrift-klein);
+}

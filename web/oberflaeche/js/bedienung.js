@@ -16,6 +16,7 @@ import { melden } from "./meldung.js";
 import { antriebsstand, verbunden, wert } from "./verbindung.js";
 import { haltbar } from "./halten.js";
 import * as kalibrierung from "./kalibrierung.js";
+import * as zeittexte from "./zeitplan.js";
 import {
   fahrziele,
   fahrzustandAbleiten,
@@ -52,6 +53,9 @@ let geraete = [];
 let gestartetAm = null;
 let gruppen = [];
 let szenen = [];
+let zeitplaene = [];
+/** Der heutige Kalendertag der **Anlage** — er kommt mit der Zeitplansicht. */
+let zeitplanheute = null;
 
 /** Der Datenpunkt, der den Zustand des Geraets traegt. */
 function hauptdatenpunkt(geraet) {
@@ -71,12 +75,8 @@ function lageVon(geraet) {
 }
 
 export async function laden() {
-  const [antwortRaeume, antwortGeraete, antwortGruppen, antwortSzenen] = await Promise.all([
-    api.raeume(),
-    api.geraete(),
-    api.gruppen(),
-    api.szenen(),
-  ]);
+  const [antwortRaeume, antwortGeraete, antwortGruppen, antwortSzenen, antwortZeitplaene] =
+    await Promise.all([api.raeume(), api.geraete(), api.gruppen(), api.szenen(), api.zeitplaene()]);
   raeume = antwortRaeume.raeume;
   geraete = antwortGeraete.geraete;
   // Seit wann die Steuerung läuft. Nur für einen einzigen Satz gebraucht —
@@ -85,6 +85,7 @@ export async function laden() {
   gestartetAm = antwortGeraete.gestartet_am ?? null;
   gruppen = antwortGruppen.gruppen;
   szenen = antwortSzenen.szenen;
+  zeitplaeneUebernehmen(antwortZeitplaene);
   bauen();
 }
 
@@ -96,6 +97,7 @@ function bauen() {
   szenenBauen();
   zentralBauen();
   gruppenBauen();
+  zeitplaeneBauen();
 
   leer.hidden = geraete.length > 0;
 
@@ -204,6 +206,129 @@ async function szeneAbrufen(szene) {
     for (const datenpunkt of punkte) befehle.verwerfen(datenpunkt);
     melden(`${szene.name}: ${fehler.message}`, "fehler");
   }
+}
+
+// ----- Zeitplaene ------------------------------------------------------------
+
+/**
+ * Die Zeitplaene mit ihrem Schieber „heute aussetzen".
+ *
+ * # Warum das hier steht und nicht in der Konfiguration
+ *
+ * Weil es Bedienung ist. „Samstagabend nicht zu Hause, die Rollladen sollen
+ * heute nicht zufahren" ist derselbe Handgriff wie das Aussetzen eines Weckers:
+ * einmalig, umkehrbar, und am naechsten Tag gilt wieder, was eingerichtet ist.
+ * Wer dafuer in die Konfiguration muesste, aenderte am Ende den Zeitplan — und
+ * vergaesse, ihn zurueckzustellen.
+ *
+ * # Warum abgeschaltete Zeitplaene hier nicht stehen
+ *
+ * Weil „abgeschaltet" und „ausgesetzt" zwei verschiedene Dinge sind und nicht
+ * gleich aussehen duerfen. Das eine ist eine Einstellung und gilt, bis jemand
+ * sie zuruecknimmt; das andere endet von selbst. Der deutlichste Unterschied,
+ * den es gibt, ist ein anderer Ort — die abgeschalteten stehen in der
+ * Konfiguration, und hier steht nur ihre Zahl.
+ */
+function zeitplaeneBauen() {
+  const zeile = document.getElementById("zeitplanzeile");
+  const tafel = document.getElementById("zeitplaene");
+  const fussnote = document.getElementById("zeitplaene-abgeschaltet");
+  if (!zeile || !tafel) return;
+  tafel.replaceChildren();
+
+  const laufende = zeitplaene.filter((zeitplan) => zeitplan.aktiv);
+  const abgeschaltete = zeitplaene.length - laufende.length;
+  zeile.hidden = zeitplaene.length === 0;
+
+  for (const zeitplan of laufende) {
+    tafel.append(zeitplanzeile(zeitplan));
+  }
+
+  fussnote.hidden = abgeschaltete === 0;
+  fussnote.textContent =
+    abgeschaltete === 1
+      ? "1 Zeitplan ist abgeschaltet."
+      : `${abgeschaltete} Zeitpläne sind abgeschaltet.`;
+}
+
+function zeitplanzeile(zeitplan) {
+  const zeile = document.createElement("div");
+  zeile.className = "zeitplanposten";
+  zeile.dataset.ausgesetzt = zeitplan.ausgesetzt ? "ja" : "nein";
+
+  const text = document.createElement("div");
+  text.className = "zeitplantext";
+
+  const name = document.createElement("span");
+  name.className = "zeitplanname";
+  name.textContent = zeitplan.name;
+
+  const wann = document.createElement("span");
+  wann.className = "zeitplanwann";
+  // Der konkrete Zeitpunkt, ausgesetzt oder nicht: „ausgesetzt" allein zwingt
+  // zum Nachrechnen, ab wann wieder.
+  wann.textContent = zeitplan.hindernis
+    ? zeitplan.hindernis
+    : `${zeittexte.aussetztext(zeitplan, zeitplanheute)}${
+        zeitplan.zeit.art === "astro" ? `, ${zeittexte.zeitangabe(zeitplan.zeit)}` : ""
+      }`;
+
+  text.append(name, wann);
+
+  // Ein Kippschalter und keine Ziehgeste: das ist keine Fahrt, sondern eine
+  // Einstellung, und sie ist folgenlos umkehrbar. „Schieber" heisst in dieser
+  // Oberflaeche der Positionsregler — deshalb ein anderes Wort.
+  const schalter = document.createElement("label");
+  schalter.className = "kippschalter";
+  const haken = document.createElement("input");
+  haken.type = "checkbox";
+  haken.checked = zeitplan.ausgesetzt;
+  haken.setAttribute("aria-label", `${zeitplan.name} heute aussetzen`);
+  const bahn = document.createElement("span");
+  bahn.className = "kippbahn";
+  const beschriftung = document.createElement("span");
+  beschriftung.className = "kippschrift";
+  beschriftung.textContent = "heute aussetzen";
+  schalter.append(haken, bahn, beschriftung);
+
+  haken.addEventListener("change", async () => {
+    if (!verbunden()) {
+      haken.checked = !haken.checked;
+      return;
+    }
+    const gewuenscht = haken.checked;
+    haken.disabled = true;
+    try {
+      zeitplaeneUebernehmen(await api.zeitplanAussetzen(zeitplan.id, gewuenscht));
+      zeitplaeneBauen();
+    } catch (fehler) {
+      // Zurueck auf den Stand, der wirklich gilt: die Anzeige zeigt das Ist.
+      haken.checked = !gewuenscht;
+      haken.disabled = false;
+      melden(`${zeitplan.name}: ${fehler.message}`, "fehler");
+    }
+  });
+
+  zeile.append(text, schalter);
+  return zeile;
+}
+
+/** Nimmt eine Zeitplansicht auf — von der API oder ueber den WebSocket. */
+export function zeitplaeneUebernehmen(sicht) {
+  if (!sicht) return;
+  zeitplaene = sicht.zeitplaene ?? [];
+  zeitplanheute = sicht.heute ?? null;
+}
+
+/**
+ * Eine neue Sicht vom Server, ueber denselben WebSocket wie alles andere.
+ *
+ * Kein Polling: die naechste Ausloesung aendert sich selten, und wenn sie sich
+ * aendert, wird sie geschickt.
+ */
+export function zeitplaeneNeu(sicht) {
+  zeitplaeneUebernehmen(sicht);
+  zeitplaeneBauen();
 }
 
 // ----- Zentralbefehle --------------------------------------------------------

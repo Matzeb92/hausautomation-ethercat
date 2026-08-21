@@ -15,6 +15,8 @@ import { melden } from "./meldung.js";
 import * as thema from "./thema.js";
 import {
   ablehnungBeobachten,
+  zeitplaeneBeobachten,
+  zeitplanmeldungBeobachten,
   beobachten,
   buszustand,
   starten,
@@ -308,6 +310,15 @@ async function aufsetzen() {
         : "";
     melden(`${datenpunkt}: ${grund}${weitere}`, "fehler");
   });
+
+  // Eine neue Sicht auf die Zeitplaene — eine Ausloesung ist vorbei, jemand hat
+  // einen ausgesetzt. Sie kommt geschickt und wird nicht erfragt.
+  zeitplaeneBeobachten((sicht) => bedienung.zeitplaeneNeu(sicht));
+
+  // Und die Meldung einer Automatik, die etwas getan hat. Als **Hinweis** und
+  // nicht als Fehler: es ist ja nichts schiefgegangen. Ein Rollladen, der von
+  // selbst faehrt, ist ohne diese Zeile trotzdem eine Stoerung.
+  zeitplanmeldungBeobachten((text) => melden(text, "hinweis"));
 
   themaKnopfSetzen();
 

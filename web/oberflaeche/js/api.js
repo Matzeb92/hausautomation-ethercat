@@ -231,6 +231,40 @@ export const gruppeSchalten = (id, an) =>
 export const gruppeFahren = (id, fahrt, gehalten = false) =>
   anfragen("POST", `/api/gruppen/${id}/fahren`, { fahrt, gehalten }, ZEITGRENZE_BEFEHL);
 
+
+// ----- Standort und Zeitplaene -----------------------------------------------
+
+/**
+ * Der Standort samt Probe: Ortszeit der Anlage und die Sonnenzeiten von heute.
+ *
+ * Die Uhrzeiten kommen vom **Server** und nicht aus der Uhr des Browsers: sie
+ * sind die Probe auf die eingetragenen Koordinaten und auf die Zeitzone des
+ * Rechners, in der die Zeitplaene laufen.
+ */
+export const standort = () => holen("/api/standort");
+
+export const standortSetzen = (breite, laenge) =>
+  anfragen("PUT", "/api/standort", { breite, laenge });
+
+/** Alle Zeitplaene samt ihrer naechsten Ausloesung. */
+export const zeitplaene = () => holen("/api/zeitplaene");
+
+export const zeitplanAnlegen = (zeitplan) => anfragen("POST", "/api/zeitplaene", zeitplan);
+export const zeitplanAendern = (id, zeitplan) =>
+  anfragen("PATCH", `/api/zeitplaene/${id}`, zeitplan);
+export const zeitplanLoeschen = (id) => anfragen("DELETE", `/api/zeitplaene/${id}`);
+
+/**
+ * Setzt einen Zeitplan fuer die naechste Ausloesung aus — oder nimmt das
+ * zurueck.
+ *
+ * Bedienung und keine Konfiguration: frei erreichbar, umkehrbar, endet von
+ * selbst. Die Antwort ist die ganze Liste, damit die Bedienseite nicht auf die
+ * naechste WebSocket-Nachricht warten muss.
+ */
+export const zeitplanAussetzen = (id, aussetzen) =>
+  anfragen("POST", `/api/zeitplaene/${id}/aussetzen`, { aussetzen });
+
 // ----- Geraete ---------------------------------------------------------------
 
 export const geraete = () => holen("/api/geraete");

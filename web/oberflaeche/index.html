@@ -112,6 +112,14 @@
         <div id="gruppen" class="geraete"></div>
       </section>
       <div id="raeume"></div>
+      <!-- Zeitpläne ganz unten: sie werden selten angefaßt und dürfen die
+           Lichter nicht nach unten schieben. Eingeklappt stehen sie trotzdem
+           nicht — ein Schieber, den man nicht sieht, wird nicht benutzt. -->
+      <section id="zeitplanzeile" class="raumzeile" hidden>
+        <h2 class="raumname">Zeitpläne</h2>
+        <div id="zeitplaene" class="zeitplantafel"></div>
+        <p id="zeitplaene-abgeschaltet" class="leise" hidden></p>
+      </section>
       <p id="bedienung-leer" class="hinweis" hidden>
         Noch keine Geräte eingerichtet.
         <button type="button" class="verweis" data-ansicht="konfiguration">Zur Konfiguration</button>
@@ -206,6 +214,17 @@
                     <use href="#sinnbild-szene"></use>
                   </svg>
                   <span class="gliederungsname">Szenen</span>
+                </button>
+              </div>
+            </li>
+            <li>
+              <div class="gliederungszeile">
+                <button class="gliederungseintrag" type="button" data-abschnitt="zeitplaene"
+                        title="Zeitpläne">
+                  <svg class="sinnbild" viewBox="0 0 24 24" aria-hidden="true">
+                    <use href="#sinnbild-uhr"></use>
+                  </svg>
+                  <span class="gliederungsname">Zeitpläne</span>
                 </button>
               </div>
             </li>
@@ -357,6 +376,75 @@
               <button class="taste" type="submit">Anlegen</button>
             </form>
             <ol id="szenen-liste" class="liste"></ol>
+          </section>
+
+          <section class="block" id="abschnitt-zeitplaene">
+            <h2>Zeitpläne</h2>
+            <p class="leise">
+              Ein Zeitplan fährt ein Gerät, eine Gruppe oder eine Szene zu einer
+              Zeit — zu einer festen Uhrzeit oder nach der Sonne, mit Versatz in
+              Minuten. Ausgelöst wird als gewöhnlicher Befehl: wer gerade von
+              Hand fährt, gewinnt. Eine verpasste Auslösung wird bis zu einer
+              Stunde nachgeholt, danach nicht mehr — sonst führe nachts um drei
+              der Rollladen zu.
+            </p>
+
+            <fieldset class="block" id="standort">
+              <legend>Standort</legend>
+              <p class="leise">
+                Für die Sonnenzeiten. Einfügen, wie es aus der Karte kommt —
+                <code>51.3397, 12.3731</code> oder <code>51°20'23"N 12°22'23"E</code>.
+                Was daraus wird, steht darunter: gehen Sonnenauf- und -untergang
+                zur falschen Zeit, stimmen die Zahlen nicht.
+              </p>
+              <form id="standort-form" class="zeilenformular">
+                <label class="feld fuellt">
+                  <span>Koordinaten</span>
+                  <input name="koordinaten" type="text" autocomplete="off"
+                         placeholder="51.3397, 12.3731">
+                </label>
+                <button class="taste" type="submit">Übernehmen</button>
+              </form>
+              <p id="standort-probe" class="leise"></p>
+            </fieldset>
+
+            <form id="zeitplan-anlegen" class="zeitplanformular">
+              <label class="feld fuellt">
+                <span>Name</span>
+                <input name="name" type="text" required autocomplete="off"
+                       placeholder="Rollladen abends">
+              </label>
+              <label class="feld">
+                <span>Zeit</span>
+                <select name="zeitart">
+                  <option value="uhr">feste Uhrzeit</option>
+                  <option value="aufgang">Sonnenaufgang</option>
+                  <option value="untergang">Sonnenuntergang</option>
+                </select>
+              </label>
+              <label class="feld" data-fuer="uhr">
+                <span>Uhrzeit</span>
+                <input name="uhrzeit" type="time" value="20:00" required>
+              </label>
+              <label class="feld" data-fuer="astro" hidden>
+                <span>Versatz (min)</span>
+                <input name="versatz" type="number" value="0" min="-180" max="180" step="5">
+              </label>
+              <fieldset class="wochentage">
+                <legend>Wochentage</legend>
+                <div class="tagewahl"></div>
+              </fieldset>
+              <label class="feld fuellt">
+                <span>Ziel</span>
+                <select name="ziel"></select>
+              </label>
+              <label class="feld">
+                <span>Was</span>
+                <select name="handlung"></select>
+              </label>
+              <button class="taste" type="submit">Anlegen</button>
+            </form>
+            <ol id="zeitplaene-liste" class="liste"></ol>
           </section>
 
           <section class="block" id="abschnitt-verknuepfungen">
@@ -638,6 +726,13 @@
       <g id="sinnbild-szene">
         <path fill="currentColor" d="M4 4h2v16H4Zm7 0h2v16h-2Zm7 0h2v16h-2Z" />
         <path fill="currentColor" d="M2 7h6v3H2Zm7 8h6v3H9Zm7-5h6v3h-6Z" />
+      </g>
+      <!-- Zeitplan: eine Uhr mit Zeigern auf Viertel nach acht — kein Wecker
+           und kein Kalender: gemeint ist die Uhrzeit, nicht der Tag. -->
+      <g id="sinnbild-uhr">
+        <path fill="currentColor"
+          d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z" />
+        <path fill="currentColor" d="M11 6h2v7h-2Zm1 5h5v2h-5Z" />
       </g>
       <!-- Verknüpfung: zwei Glieder einer Kette, ineinandergehängt. -->
       <path id="sinnbild-verknuepfung" fill="currentColor"

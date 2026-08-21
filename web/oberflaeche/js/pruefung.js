@@ -42,6 +42,16 @@ import { umschalten } from "./thema.js";
 import { datumKurz, szenenziel } from "./konfiguration.js";
 import { gespeichertertext } from "./bedienung.js";
 import { passtZumFilter } from "./diagnose.js";
+import {
+  ausloesungstext,
+  aussetztext,
+  koordinatenDeuten,
+  tagesabstand,
+  versatztext,
+  wochentagetext,
+  zeilentext,
+  zeitangabe,
+} from "./zeitplan.js";
 
 const T = 100000;
 const faelle = [];
@@ -901,6 +911,139 @@ pruefen("Die Lampe eines Kanals ohne Bus sagt, dass er fehlt", () => {
   const zustand = zustandAbleiten({ wert: null, verfuegbar: false, jetzt: T });
   gleich(zustand, ZUSTAND.unbekannt, "Zustand");
   gleich(zustandstext(zustand, false), "nicht am Bus", "Text");
+});
+
+// ----- Zeitpläne: was an der Zeile steht --------------------------------------
+
+pruefen("Alle sieben Tage heißen täglich", () => {
+  gleich(wochentagetext(0b111_1111), "täglich", "alle");
+  gleich(wochentagetext(0b001_1111), "Montag bis Freitag", "Werktage");
+  gleich(wochentagetext(0b110_0000), "am Wochenende", "Wochenende");
+  gleich(wochentagetext(0b100_0000), "nur sonntags", "ein Tag");
+  gleich(wochentagetext(0b100_0001), "Mo, So", "zwei Tage");
+});
+
+pruefen("Der Versatz trägt ein Vorzeichen und kein Minuszeichen aus der Tastatur", () => {
+  gleich(
+    zeitangabe({ art: "astro", ereignis: "untergang", versatz_minuten: -30 }),
+    "Sonnenuntergang −30 min",
+    "davor"
+  );
+  gleich(
+    zeitangabe({ art: "astro", ereignis: "aufgang", versatz_minuten: 15 }),
+    "Sonnenaufgang +15 min",
+    "danach"
+  );
+  // Ohne Versatz steht das Ereignis allein da — „+0 min" wäre Lärm.
+  gleich(
+    zeitangabe({ art: "astro", ereignis: "aufgang", versatz_minuten: 0 }),
+    "Sonnenaufgang",
+    "ohne Versatz"
+  );
+  gleich(zeitangabe({ art: "uhr", stunde: 7, minute: 5 }), "07:05", "feste Uhrzeit");
+});
+
+pruefen("Heute, morgen, Wochentag — in dieser Reihenfolge", () => {
+  const heute = "2026-08-21";
+  gleich(ausloesungstext({ tag: "2026-08-21", uhr: "20:47" }, heute), "heute 20:47", "heute");
+  gleich(ausloesungstext({ tag: "2026-08-22", uhr: "20:47" }, heute), "morgen 20:47", "morgen");
+  gleich(
+    ausloesungstext({ tag: "2026-08-24", uhr: "07:30" }, heute),
+    "Montag 07:30",
+    "in der Woche"
+  );
+  // Weiter weg als eine Woche: dann sagt der Wochentag nichts mehr, und das
+  // Datum steht da.
+  gleich(
+    ausloesungstext({ tag: "2026-09-01", uhr: "07:30" }, heute),
+    "01.09. 07:30",
+    "weit weg"
+  );
+});
+
+// Der Kalendertag kommt vom Server und trägt die Zeitzone der Anlage. Würde
+// hier `Date` gerechnet, hieße „heute" in Kalifornien „gestern".
+pruefen("Der Tagesabstand rechnet über Monats- und Jahresgrenzen", () => {
+  gleich(tagesabstand("2026-08-31", "2026-09-01"), 1, "Monatswechsel");
+  gleich(tagesabstand("2026-12-31", "2027-01-01"), 1, "Jahreswechsel");
+  gleich(tagesabstand("2024-02-28", "2024-03-01"), 2, "Schaltjahr");
+  gleich(tagesabstand("2026-08-21", "2026-08-21"), 0, "derselbe Tag");
+  gleich(tagesabstand(null, "2026-08-21"), null, "ohne Angabe");
+});
+
+pruefen("Ein ausgesetzter Zeitplan nennt, wann er wieder greift", () => {
+  const zeitplan = {
+    aktiv: true,
+    ausgesetzt: true,
+    zeit: { art: "uhr", stunde: 20, minute: 47 },
+    naechste: { tag: "2026-08-22", uhr: "20:47" },
+  };
+  gleich(aussetztext(zeitplan, "2026-08-21"), "ausgesetzt, wieder morgen 20:47", "ausgesetzt");
+  zeitplan.ausgesetzt = false;
+  zeitplan.naechste = { tag: "2026-08-21", uhr: "20:47" };
+  gleich(aussetztext(zeitplan, "2026-08-21"), "nächste Auslösung heute 20:47", "in Betrieb");
+});
+
+pruefen("Abgeschaltet ist etwas anderes als ausgesetzt", () => {
+  const zeitplan = {
+    aktiv: false,
+    ausgesetzt: false,
+    zeit: { art: "uhr", stunde: 20, minute: 0 },
+    naechste: null,
+  };
+  gleich(zeilentext(zeitplan, "2026-08-21"), "abgeschaltet · 20:00", "abgeschaltet");
+});
+
+// ----- Zeitpläne: Koordinaten deuten ------------------------------------------
+
+function koordinatenGleich(eingabe, breite, laenge) {
+  const gedeutet = koordinatenDeuten(eingabe);
+  if (gedeutet === null) throw new Error(`${eingabe}: nicht gedeutet`);
+  if (Math.abs(gedeutet.breite - breite) > 0.001) {
+    throw new Error(`${eingabe}: Breite ${gedeutet.breite} statt ${breite}`);
+  }
+  if (Math.abs(gedeutet.laenge - laenge) > 0.001) {
+    throw new Error(`${eingabe}: Länge ${gedeutet.laenge} statt ${laenge}`);
+  }
+}
+
+pruefen("Koordinaten kommen in jeder Schreibweise an, in der man sie einfügt", () => {
+  koordinatenGleich("51.3397, 12.3731", 51.3397, 12.3731);
+  koordinatenGleich("51,3397 12,3731", 51.3397, 12.3731);
+  koordinatenGleich("51.3397° N, 12.3731° E", 51.3397, 12.3731);
+  koordinatenGleich("N 51° 20.382' E 12° 22.386'", 51.3397, 12.3731);
+  koordinatenGleich("51°20'23\"N 12°22'23\"E", 51.3397, 12.3731);
+  koordinatenGleich("51.3397 12.3731", 51.3397, 12.3731);
+});
+
+pruefen("Süd und West sind negativ", () => {
+  koordinatenGleich("-33.8688, 151.2093", -33.8688, 151.2093);
+  koordinatenGleich("33.8688 S, 151.2093 E", -33.8688, 151.2093);
+  koordinatenGleich("40.7128 N, 74.0060 W", 40.7128, -74.006);
+});
+
+// Eine geratene Koordinate ergibt keinen Fehler, sondern eine falsche Uhrzeit —
+// und die sieht echt aus. Deshalb wird nichts zurechtgebogen.
+pruefen("Was sich nicht eindeutig deuten läßt, wird abgewiesen", () => {
+  for (const eingabe of [
+    "",
+    "Leipzig",
+    "51.3397",
+    "51.3397, 12.3731, 42",
+    "95, 12",
+    "51, 200",
+    "-51 N, 12 E",
+  ]) {
+    if (koordinatenDeuten(eingabe) !== null) {
+      throw new Error(`${eingabe} wurde angenommen`);
+    }
+  }
+});
+
+pruefen("Der Versatz zur Weltzeit steht als UTC±", () => {
+  gleich(versatztext(120), "UTC+2", "Sommerzeit");
+  gleich(versatztext(0), "UTC+0", "Weltzeit");
+  gleich(versatztext(-330), "UTC−5:30", "halbe Stunde");
 });
 
 // ----- Ergebnis zeigen -------------------------------------------------------

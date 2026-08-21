@@ -56,6 +56,23 @@ const horcher = new Set();
  */
 const ablehnungshorcher = new Set();
 
+/**
+ * Wer eine neue Sicht auf die Zeitplaene sehen will.
+ *
+ * Wie die Ablehnung ein **Ereignis** und kein Zustand: der Taktgeber legt eine
+ * neue Sicht hin, wenn sich etwas geaendert hat, und sie geht einmal an die
+ * Horcher. Kein Polling — `docs/oberflaeche.md`.
+ */
+const zeitplanhorcher = new Set();
+
+/**
+ * Wer die Meldungen der Zeitplaene sehen will.
+ *
+ * Getrennt von der Sicht: die Sicht ist ein Zustand und wird gezeichnet, die
+ * Meldung ist ein Ereignis und gehoert einmal in den Meldungsstapel.
+ */
+const zeitplanmeldungshorcher = new Set();
+
 let steckdose = null;
 let offen = false;
 let wartezeit = ERSTE_WARTEZEIT;
@@ -80,6 +97,29 @@ export function beobachten(rueckruf) {
 export function ablehnungBeobachten(rueckruf) {
   ablehnungshorcher.add(rueckruf);
   return () => ablehnungshorcher.delete(rueckruf);
+}
+
+/**
+ * Meldet sich, wenn der Server eine neue Sicht auf die Zeitplaene schickt.
+ *
+ * Der Rueckruf bekommt `{ heute, zeitplaene }`. Liefert eine Funktion zum
+ * Abmelden.
+ */
+export function zeitplaeneBeobachten(rueckruf) {
+  zeitplanhorcher.add(rueckruf);
+  return () => zeitplanhorcher.delete(rueckruf);
+}
+
+/**
+ * Meldet sich, wenn ein Zeitplan etwas getan hat.
+ *
+ * Der Rueckruf bekommt den fertigen Satz. **Alle** Browser bekommen ihn: wer am
+ * Panel steht, hat unter Umstaenden ein anderes Geraet in der Hand — und ein
+ * Rollladen, der von selbst faehrt, ist ohne diese Zeile eine Stoerung.
+ */
+export function zeitplanmeldungBeobachten(rueckruf) {
+  zeitplanmeldungshorcher.add(rueckruf);
+  return () => zeitplanmeldungshorcher.delete(rueckruf);
 }
 
 /**
@@ -173,6 +213,36 @@ function uebernehmen(nachricht) {
         });
       } catch (fehler) {
         console.error("Fehler beim Melden einer Ablehnung:", fehler);
+      }
+    }
+    benachrichtigen();
+    return;
+  }
+
+  // Was ein Zeitplan getan hat. Einmal in den Meldungsstapel, wie eine
+  // Ablehnung.
+  if (nachricht.art === "zeitplan") {
+    offen = true;
+    for (const rueckruf of zeitplanmeldungshorcher) {
+      try {
+        rueckruf(nachricht.meldung);
+      } catch (fehler) {
+        console.error("Fehler beim Melden eines Zeitplans:", fehler);
+      }
+    }
+    benachrichtigen();
+    return;
+  }
+
+  // Die Zeitplaene: eine eigene Nachricht, weil sie sich unabhaengig von den
+  // Werten aendern — eine Ausloesung geht vorbei, jemand setzt einen aus.
+  if (nachricht.art === "zeitplaene") {
+    offen = true;
+    for (const rueckruf of zeitplanhorcher) {
+      try {
+        rueckruf(nachricht.sicht);
+      } catch (fehler) {
+        console.error("Fehler beim Zeichnen der Zeitpläne:", fehler);
       }
     }
     benachrichtigen();
