@@ -16,6 +16,8 @@
 //! jede neue Geraeteart umgebaut werden. Mit [`Rolle`] ist jeder dieser Faelle
 //! dieselbe Struktur: eine Abbildung von Rolle auf Datenpunkt.
 
+pub mod astro;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
