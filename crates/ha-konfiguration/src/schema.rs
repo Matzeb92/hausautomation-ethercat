@@ -49,6 +49,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_11,
     MIGRATION_12,
     MIGRATION_13,
+    MIGRATION_14,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -614,6 +615,113 @@ CREATE TABLE standort (
     -- Unix-Sekunden, wie `bus.zuletzt_gescannt`.
     geaendert INTEGER
 );
+"#;
+
+/// Zeitplaene: was die Anlage von selbst tut, und wann.
+const MIGRATION_14: &str = r#"
+-- Ein Zeitplan faehrt ein Geraet, eine Gruppe oder eine Szene zu einer Zeit.
+--
+-- # Warum drei Fremdschluessel und nicht eine Nummer mit einer Art daneben
+--
+-- Weil `adressat_art TEXT, adressat_id INTEGER` keinen Fremdschluessel
+-- zuliesse: die Datenbank wuesste nicht, auf welche Tabelle die Nummer zeigt.
+-- Ein geloeschtes Geraet liesse dann einen Zeitplan zurueck, der auf nichts
+-- zeigt — und der faehrt entweder ins Leere oder, schlimmer, auf ein Geraet,
+-- das spaeter dieselbe Nummer bekommt.
+--
+-- Mit drei nullbaren Spalten und einem CHECK, dass genau eine gesetzt ist, gibt
+-- es echte Fremdschluessel. Ein geloeschtes Ziel nimmt seinen Zeitplan mit
+-- (`ON DELETE CASCADE`) — er waere ohne sein Ziel keiner. Die Rueckfrage beim
+-- Loeschen nennt das vorher; still verschwinden soll nichts.
+--
+-- # Warum die Handlung bei einer Szene fehlt
+--
+-- Weil eine Szene ihre Ziele selbst traegt. Der CHECK haelt fest, was sonst
+-- eine Verabredung waere: Geraet und Gruppe **brauchen** eine Handlung, eine
+-- Szene **darf keine** haben.
+--
+-- # Warum die Wochentage eine Zahl sind
+--
+-- Sieben Bits, Montag ist Bit 0. „Montag und Montag" hat keine Bedeutung, und
+-- eine zweite Tabelle liesse es hinschreiben. `BETWEEN 1 AND 127` schliesst
+-- die leere Auswahl aus: ein Zeitplan, der nie ausloest, saehe am Panel aus wie
+-- ein kaputter.
+--
+-- # Warum `zuletzt_ausgeloest` den Zeitpunkt der Ausloesung traegt
+--
+-- Und nicht den des Ausfuehrens. Verglichen wird eine Ausloesung mit sich
+-- selbst: hier steht 20:00 und nicht 20:03. Daran haengt „nie zweimal dieselbe
+-- Ausloesung", und die Regel gilt damit auch in der Nacht, in der es 02:30
+-- zweimal gibt. Eine nachgeholte Ausloesung traegt ihren eigentlichen
+-- Zeitpunkt.
+--
+-- # Warum `ausgesetzt_bis` ein Zeitpunkt ist und kein Datum
+--
+-- Weil „heute" fuer einen Zeitplan nicht um Mitternacht endet. Ein Zeitplan um
+-- 23:50, um 23:00 ausgesetzt, darf nicht zehn Minuten spaeter wieder greifen.
+-- Hier steht die **uebernaechste** Ausloesung; damit faellt genau die naechste
+-- aus, und die Grenze liegt zwischen zwei Ausloesungen statt an einer Uhrzeit.
+--
+-- Das Aussetzen steht in der Datenbank und nicht im Arbeitsspeicher: es soll
+-- einen Neustart ueberleben. Wer samstags abends ausgesetzt hat und um 19 Uhr
+-- ein Update einspielt, will nicht um 20 Uhr die Rollladen zufahren sehen.
+--
+-- # Warum es keine Reihenfolge gibt
+--
+-- Anders als bei Gruppen und Szenen. Sortiert wird nach der **naechsten
+-- Ausloesung** — das ist die Ordnung, die den Bediener interessiert, und sie
+-- veraltet nie. Eine von Hand gepflegte staende daneben und waere nach der
+-- ersten Aenderung falsch.
+CREATE TABLE zeitplan (
+    id        INTEGER PRIMARY KEY,
+    name      TEXT    NOT NULL UNIQUE,
+    -- 1 heisst „gilt". 0 heisst abgeschaltet — eine Einstellung in der
+    -- Konfiguration, etwas anderes als das Aussetzen darunter.
+    aktiv     INTEGER NOT NULL DEFAULT 1 CHECK (aktiv IN (0, 1)),
+
+    zeitart   TEXT    NOT NULL CHECK (zeitart IN ('uhr', 'astro')),
+    stunde    INTEGER CHECK (stunde IS NULL OR stunde BETWEEN 0 AND 23),
+    minute    INTEGER CHECK (minute IS NULL OR minute BETWEEN 0 AND 59),
+    ereignis  TEXT    CHECK (ereignis IS NULL OR ereignis IN ('aufgang', 'untergang')),
+    -- Hoechstens drei Stunden: ein groesserer Versatz haette keinen Bezug mehr
+    -- zur Sonne und liesse sich als feste Uhrzeit ehrlicher hinschreiben.
+    versatz_minuten INTEGER CHECK (versatz_minuten IS NULL
+                                   OR versatz_minuten BETWEEN -180 AND 180),
+
+    tage      INTEGER NOT NULL CHECK (tage BETWEEN 1 AND 127),
+
+    geraet_id INTEGER REFERENCES geraet(id) ON DELETE CASCADE,
+    gruppe_id INTEGER REFERENCES gruppe(id) ON DELETE CASCADE,
+    szene_id  INTEGER REFERENCES szene(id)  ON DELETE CASCADE,
+
+    handlung_art  TEXT CHECK (handlung_art IS NULL
+                              OR handlung_art IN ('schalten', 'position', 'fahren')),
+    handlung_wert INTEGER,
+
+    -- Beide in Unix-Sekunden, wie `bus.zuletzt_gescannt`.
+    zuletzt_ausgeloest INTEGER,
+    ausgesetzt_bis     INTEGER,
+
+    -- Die Regeln ueber mehrere Spalten stehen zum Schluss: SQLite laesst nach
+    -- der ersten Tabellenregel keine Spalte mehr folgen.
+    --
+    -- Zur Zeitart gehoeren genau die Felder, die sie braucht — und keines der
+    -- anderen. Sonst stuende in einem Astro-Zeitplan eine Uhrzeit, die niemand
+    -- benutzt und die beim naechsten Lesen jemand fuer die Wahrheit haelt.
+    CHECK ((zeitart = 'uhr'   AND stunde IS NOT NULL AND minute IS NOT NULL
+                              AND ereignis IS NULL AND versatz_minuten IS NULL)
+        OR (zeitart = 'astro' AND ereignis IS NOT NULL AND versatz_minuten IS NOT NULL
+                              AND stunde IS NULL AND minute IS NULL)),
+    -- Genau ein Ziel.
+    CHECK ((geraet_id IS NOT NULL) + (gruppe_id IS NOT NULL) + (szene_id IS NOT NULL) = 1),
+    -- Geraet und Gruppe brauchen eine Handlung, eine Szene darf keine haben.
+    CHECK ((szene_id IS NOT NULL AND handlung_art IS NULL AND handlung_wert IS NULL)
+        OR (szene_id IS NULL     AND handlung_art IS NOT NULL AND handlung_wert IS NOT NULL))
+);
+
+CREATE INDEX zeitplan_nach_geraet ON zeitplan (geraet_id);
+CREATE INDEX zeitplan_nach_gruppe ON zeitplan (gruppe_id);
+CREATE INDEX zeitplan_nach_szene  ON zeitplan (szene_id);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

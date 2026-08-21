@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use ha_geraete::zeitplan::Handlung;
 use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle, Ziel};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_konfiguration::{Stand, StandGeraet, Verstoss};
@@ -47,6 +48,7 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     wandtaster_pruefen(stand, &mut verstoesse);
     fahrdauern_pruefen(stand, &mut verstoesse);
     szenenschritte_pruefen(stand, &mut verstoesse);
+    zeitplaene_pruefen(stand, &mut verstoesse);
 
     verstoesse
 }
@@ -128,6 +130,108 @@ fn szenenschritte_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
                 "die Szene „{}“ will, dass „{}“ {verlangt} wird, aber ein Gerät der Art {} \
                  kann das nicht — dieser Schritt bliebe beim Abruf liegen",
                 schritt.szene,
+                geraet.name,
+                art.als_text()
+            ),
+        });
+    }
+}
+
+
+/// Ein Zeitplan muss zu seinem Ziel passen — und eine Sonnenzeit braucht einen
+/// Standort.
+///
+/// # Warum das eine Stimmigkeitsregel ist und keine Pruefung beim Anlegen
+///
+/// Aus demselben Grund wie bei den Szenenschritten: beim Anlegen passt es,
+/// sonst haette die Oberflaeche die Handlung gar nicht angeboten. Kaputtgehen
+/// kann es **danach** — wer aus einem Rollladen ein Licht macht, laesst einen
+/// Zeitplan zurueck, der jeden Abend „ab" auf ein Licht schickt und lautlos
+/// nichts tut. Ein Zeitplan ist dabei tueckischer als eine Szene: niemand steht
+/// daneben, wenn er ausbleibt.
+///
+/// # Warum die Gruppe hier nicht geprueft wird
+///
+/// Weil dafuer die Mitgliedschaften im [`Stand`] stehen muessten, und Gruppen
+/// stehen dort bewusst nicht. Ob eine Gruppe gemischt ist, sagt ohnehin ihre
+/// eigene Zeile in der Konfiguration („gemischt, gemeinsam bedienbar ist
+/// nichts"), und die Zeitplanliste sagt es an ihrem Zeitplan noch einmal.
+fn zeitplaene_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+    let geraete: BTreeMap<i64, &StandGeraet> = stand
+        .geraete
+        .iter()
+        .map(|geraet| (geraet.id, geraet))
+        .collect();
+
+    for zeitplan in &stand.zeitplaene {
+        if zeitplan.zeitart == "astro" && !stand.standort_gesetzt {
+            verstoesse.push(Verstoss {
+                kennung: format!("zeitplan-ohne-standort:{}", zeitplan.id),
+                meldung: format!(
+                    "der Zeitplan „{}“ richtet sich nach der Sonne, aber es ist kein Standort \
+                     eingerichtet — ohne ihn löst er nie aus",
+                    zeitplan.name
+                ),
+            });
+        }
+
+        // Eine Gruppe oder eine Szene traegt ihre eigene Pruefung: die Gruppe
+        // ueber ihre Mitglieder, die Szene ueber ihre Schritte.
+        let Some(geraet_id) = zeitplan.geraet_id else {
+            continue;
+        };
+        let Some(geraet) = geraete.get(&geraet_id) else {
+            verstoesse.push(Verstoss {
+                kennung: format!("zeitplan-ohne-geraet:{}", zeitplan.id),
+                meldung: format!(
+                    "der Zeitplan „{}“ nennt ein Gerät, das es nicht gibt",
+                    zeitplan.name
+                ),
+            });
+            continue;
+        };
+
+        // Eine Art, die dieser Programmstand nicht kennt, wird uebersprungen
+        // statt geraten — wie bei den Szenenschritten.
+        let Ok(art) = Geraeteart::aus_text(&geraet.art) else {
+            continue;
+        };
+
+        let handlung = match (&zeitplan.handlung_art, zeitplan.handlung_wert) {
+            (Some(art), Some(wert)) => Handlung::aus_teilen(art, wert),
+            // Der CHECK der Tabelle laesst das nicht zu; geraten wird trotzdem
+            // nicht.
+            _ => Err(Geraetefehler::UnbekanntesZiel(String::from("(keine)"))),
+        };
+
+        let (moeglich, verlangt) = match handlung {
+            Ok(Handlung::Schalten(_)) => (art.schaltbar(), "geschaltet"),
+            Ok(Handlung::Position(_)) => (art.fahrbar(), "auf eine Position gefahren"),
+            Ok(Handlung::Fahren(_)) => (art.fahrbar(), "gefahren"),
+            Err(fehler) => {
+                verstoesse.push(Verstoss {
+                    kennung: format!("zeitplan-handlung-unlesbar:{}", zeitplan.id),
+                    meldung: format!(
+                        "der Zeitplan „{}“ verlangt etwas, das dieser Programmstand nicht \
+                         deuten kann: {fehler}",
+                        zeitplan.name
+                    ),
+                });
+                continue;
+            }
+        };
+        if moeglich {
+            continue;
+        }
+
+        verstoesse.push(Verstoss {
+            // Aus der Zeilennummer und nicht aus Namen: eine Umbenennung darf
+            // aus einer geduldeten Altlast keinen neuen Verstoss machen.
+            kennung: format!("zeitplan-unpassend:{}", zeitplan.id),
+            meldung: format!(
+                "der Zeitplan „{}“ will, dass „{}“ {verlangt} wird, aber ein Gerät der Art {} \
+                 kann das nicht — er löst aus und bewirkt nichts",
+                zeitplan.name,
                 geraet.name,
                 art.als_text()
             ),

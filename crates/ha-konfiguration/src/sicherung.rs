@@ -40,6 +40,9 @@ pub struct Sicherung {
     /// Die Szenen. Ebenso.
     #[serde(default)]
     pub szenen: Vec<SzeneSicherung>,
+    /// Die Zeitplaene. Ebenso.
+    #[serde(default)]
+    pub zeitplaene: Vec<ZeitplanSicherung>,
     /// Der Standort fuer die Sonnenzeiten.
     ///
     /// Er gehoert zur **Anlage** und nicht zum Geraet — anders als der
@@ -229,4 +232,43 @@ fn abschaltgrenze_vorgabe() -> i64 {
 /// Spalte in `schema.rs`.
 fn von_hand_verstellbar_vorgabe() -> bool {
     true
+}
+
+/// Ein Zeitplan in der Sicherungsdatei.
+///
+/// Sein Ziel steht wie ueberall hier als **Name** und nicht als Zaehlnummer.
+/// Welche Art von Ziel es ist, sagt `zielart` — anders als in der Datenbank,
+/// wo drei Spalten stehen: eine Datei soll lesbar sein, und `"gruppe"` neben
+/// `"Südseite"` liest sich besser als zwei leere Felder und ein gefuelltes.
+///
+/// Der Raum gehoert dazu, wenn das Ziel ein **Geraet** ist: Geraetenamen sind
+/// nur je Raum eindeutig. Bei Gruppe und Szene bleibt er leer, denn die stehen
+/// in keinem Raum.
+///
+/// **Nicht enthalten sind `zuletzt_ausgeloest` und `ausgesetzt_bis`.** Das eine
+/// ist eine Beobachtung, das andere eine Bedienung von heute abend — beides
+/// gehoert nicht in die Konfiguration einer Anlage. Eine Sicherung von gestern
+/// brachte sonst das Aussetzen von gestern zurueck.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZeitplanSicherung {
+    pub name: String,
+    pub aktiv: bool,
+    /// `"uhr"` oder `"astro"`.
+    pub zeitart: String,
+    pub stunde: Option<u8>,
+    pub minute: Option<u8>,
+    /// `"aufgang"` oder `"untergang"`.
+    pub ereignis: Option<String>,
+    pub versatz_minuten: Option<i16>,
+    /// Bitmaske der Wochentage, Montag ist Bit 0.
+    pub tage: u8,
+    /// `"geraet"`, `"gruppe"` oder `"szene"`.
+    pub zielart: String,
+    pub ziel: String,
+    /// Der Raum des Geraets — nur bei `zielart = "geraet"`, und `None` heisst
+    /// dort „ohne Raum".
+    pub raum: Option<String>,
+    /// `"schalten"`, `"position"` oder `"fahren"`; bei einer Szene leer.
+    pub handlung_art: Option<String>,
+    pub handlung_wert: Option<i64>,
 }

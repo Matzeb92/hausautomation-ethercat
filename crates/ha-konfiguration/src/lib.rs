@@ -156,6 +156,34 @@ pub struct Stand {
     /// sonst — wer aus einem Rollladen ein Licht macht, laesst eine
     /// Positionsangabe zurueck, die nichts mehr tut.
     pub szenenschritte: Vec<StandSzenenschritt>,
+    /// Die Zeitplaene.
+    ///
+    /// Aus demselben Grund hier wie die Szenenschritte: ein Zeitplan traegt
+    /// eine **Handlung**, und ob die zur Art seines Ziels passt, sagt niemand
+    /// sonst. Wer aus einem Rollladen ein Licht macht, laesst einen Zeitplan
+    /// zurueck, der jeden Abend lautlos nichts tut.
+    pub zeitplaene: Vec<StandZeitplan>,
+    /// Ob ein Standort eingerichtet ist.
+    ///
+    /// Eine einzelne Angabe im Stand, und sie traegt genau eine Regel: ein
+    /// Zeitplan nach Sonnenauf- oder -untergang braucht einen Standort. Ohne
+    /// ihn gibt es keine Sonnenzeit — der Zeitplan stuende da und loeste nie
+    /// aus.
+    pub standort_gesetzt: bool,
+}
+
+/// Ein Zeitplan im [`Stand`]. Zeitart und Handlung wieder als Text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandZeitplan {
+    pub id: i64,
+    pub name: String,
+    /// `"uhr"` oder `"astro"`.
+    pub zeitart: String,
+    pub geraet_id: Option<i64>,
+    pub gruppe_id: Option<i64>,
+    pub szene_id: Option<i64>,
+    pub handlung_art: Option<String>,
+    pub handlung_wert: Option<i64>,
 }
 
 /// Ein Szenenschritt im [`Stand`]. Ziel wieder als Text und Zahl.
@@ -307,6 +335,86 @@ pub struct SzenenschrittZeile {
     pub art: String,
     /// 0 oder 1 bei `schalten`, Promille bei `position`.
     pub wert: i64,
+}
+
+/// Ein Zeitplan, wie er gespeichert ist.
+///
+/// Alles Fachliche steht als **Text und Zahl**, wie bei [`SzeneZeile`]: dieses
+/// Crate deutet weder Zeitarten noch Handlungen. `ha-geraete` kennt die
+/// Bedeutung, `ha-api` uebersetzt an der Grenze.
+///
+/// Genau eine der drei Zielnummern ist gesetzt; ein `CHECK` in der Tabelle
+/// haelt das fest, damit es keine Verabredung bleibt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZeitplanZeile {
+    pub id: i64,
+    pub name: String,
+    pub aktiv: bool,
+    /// `"uhr"` oder `"astro"`.
+    pub zeitart: String,
+    pub stunde: Option<u8>,
+    pub minute: Option<u8>,
+    /// `"aufgang"` oder `"untergang"`.
+    pub ereignis: Option<String>,
+    pub versatz_minuten: Option<i16>,
+    /// Bitmaske der Wochentage, Montag ist Bit 0.
+    pub tage: u8,
+    pub geraet_id: Option<i64>,
+    pub gruppe_id: Option<i64>,
+    pub szene_id: Option<i64>,
+    /// `"schalten"`, `"position"` oder `"fahren"`; bei einer Szene `None`.
+    pub handlung_art: Option<String>,
+    pub handlung_wert: Option<i64>,
+    /// Der Zeitpunkt der zuletzt ausgefuehrten Ausloesung — nicht der des
+    /// Ausfuehrens.
+    pub zuletzt_ausgeloest: Option<i64>,
+    /// Die erste Ausloesung, die wieder gelten soll.
+    pub ausgesetzt_bis: Option<i64>,
+}
+
+/// Was beim Anlegen und Aendern hereinkommt.
+///
+/// Ohne Nummer, ohne `zuletzt_ausgeloest` und ohne `ausgesetzt_bis`: das eine
+/// vergibt die Datenbank, die beiden anderen sind Beobachtung und Bedienung und
+/// gehen eine Konfigurationsaenderung nichts an.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ZeitplanEingabe {
+    pub name: String,
+    pub aktiv: bool,
+    pub zeitart: String,
+    pub stunde: Option<u8>,
+    pub minute: Option<u8>,
+    pub ereignis: Option<String>,
+    pub versatz_minuten: Option<i16>,
+    pub tage: u8,
+    pub geraet_id: Option<i64>,
+    pub gruppe_id: Option<i64>,
+    pub szene_id: Option<i64>,
+    pub handlung_art: Option<String>,
+    pub handlung_wert: Option<i64>,
+}
+
+/// Liest eine Zeile der Tabelle `zeitplan`. Die Spaltenreihenfolge steht in den
+/// beiden Abfragen und hier — an einer Stelle, damit sie nicht auseinanderlaufen.
+fn zeitplanzeile(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<ZeitplanZeile> {
+    Ok(ZeitplanZeile {
+        id: zeile.get(0)?,
+        name: zeile.get(1)?,
+        aktiv: zeile.get(2)?,
+        zeitart: zeile.get(3)?,
+        stunde: zeile.get(4)?,
+        minute: zeile.get(5)?,
+        ereignis: zeile.get(6)?,
+        versatz_minuten: zeile.get(7)?,
+        tage: zeile.get(8)?,
+        geraet_id: zeile.get(9)?,
+        gruppe_id: zeile.get(10)?,
+        szene_id: zeile.get(11)?,
+        handlung_art: zeile.get(12)?,
+        handlung_wert: zeile.get(13)?,
+        zuletzt_ausgeloest: zeile.get(14)?,
+        ausgesetzt_bis: zeile.get(15)?,
+    })
 }
 
 /// Eine Gruppe, wie sie gespeichert ist.
@@ -587,11 +695,34 @@ impl Konfiguration {
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
+        let zeitplaene = self
+            .verbindung
+            .prepare(
+                "SELECT id, name, zeitart, geraet_id, gruppe_id, szene_id,
+                        handlung_art, handlung_wert
+                 FROM zeitplan ORDER BY id",
+            )?
+            .query_map([], |zeile| {
+                Ok(StandZeitplan {
+                    id: zeile.get(0)?,
+                    name: zeile.get(1)?,
+                    zeitart: zeile.get(2)?,
+                    geraet_id: zeile.get(3)?,
+                    gruppe_id: zeile.get(4)?,
+                    szene_id: zeile.get(5)?,
+                    handlung_art: zeile.get(6)?,
+                    handlung_wert: zeile.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(Stand {
             geraete,
             verknuepfungen,
             antriebsverknuepfungen,
             szenenschritte,
+            zeitplaene,
+            standort_gesetzt: self.standort()?.is_some(),
         })
     }
 
@@ -2594,6 +2725,173 @@ impl Konfiguration {
             .optional()?)
     }
 
+    // ----- Zeitplaene ------------------------------------------------------
+
+    /// Alle Zeitplaene, nach Namen sortiert.
+    ///
+    /// # Warum nach Namen und nicht nach der naechsten Ausloesung
+    ///
+    /// Weil dieses Crate keine Uhr hat und keine haben soll. Die naechste
+    /// Ausloesung ergibt sich aus Ortszeit und Standort, und danach sortiert
+    /// die Schicht, die beides kennt.
+    pub fn zeitplaene(&self) -> Result<Vec<ZeitplanZeile>, KonfigFehler> {
+        Ok(self
+            .verbindung
+            .prepare(
+                "SELECT id, name, aktiv, zeitart, stunde, minute, ereignis, versatz_minuten,
+                        tage, geraet_id, gruppe_id, szene_id, handlung_art, handlung_wert,
+                        zuletzt_ausgeloest, ausgesetzt_bis
+                 FROM zeitplan ORDER BY name",
+            )?
+            .query_map([], zeitplanzeile)?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn zeitplan(&self, id: i64) -> Result<Option<ZeitplanZeile>, KonfigFehler> {
+        Ok(self
+            .verbindung
+            .query_row(
+                "SELECT id, name, aktiv, zeitart, stunde, minute, ereignis, versatz_minuten,
+                        tage, geraet_id, gruppe_id, szene_id, handlung_art, handlung_wert,
+                        zuletzt_ausgeloest, ausgesetzt_bis
+                 FROM zeitplan WHERE id = ?1",
+                params![id],
+                zeitplanzeile,
+            )
+            .optional()?)
+    }
+
+    pub fn zeitplan_anlegen(&mut self, eingabe: &ZeitplanEingabe) -> Result<i64, KonfigFehler> {
+        self.schreiben(|k| {
+            let name = eingabe.name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            k.verbindung
+                .execute(
+                    "INSERT INTO zeitplan
+                        (name, aktiv, zeitart, stunde, minute, ereignis, versatz_minuten,
+                         tage, geraet_id, gruppe_id, szene_id, handlung_art, handlung_wert)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![
+                        name,
+                        eingabe.aktiv,
+                        eingabe.zeitart,
+                        eingabe.stunde,
+                        eingabe.minute,
+                        eingabe.ereignis,
+                        eingabe.versatz_minuten,
+                        eingabe.tage,
+                        eingabe.geraet_id,
+                        eingabe.gruppe_id,
+                        eingabe.szene_id,
+                        eingabe.handlung_art,
+                        eingabe.handlung_wert,
+                    ],
+                )
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(k.verbindung.last_insert_rowid())
+        })
+    }
+
+    /// Ersetzt einen Zeitplan bis auf seine Nummer.
+    ///
+    /// # Warum das Aussetzen dabei stehen bleibt
+    ///
+    /// Weil es eine **Bedienung** ist und keine Konfiguration. Wer abends
+    /// aussetzt und danach den Namen berichtigt, hat nicht die Absicht
+    /// zurueckgenommen, heute nicht zu fahren.
+    ///
+    /// Der Vermerk ueber die letzte Ausloesung bleibt aus dem anderen Grund
+    /// stehen: er verhindert, dass eine Aenderung um 20:05 die Ausloesung von
+    /// 20:00 noch einmal faellig macht.
+    pub fn zeitplan_aendern(
+        &mut self,
+        id: i64,
+        eingabe: &ZeitplanEingabe,
+    ) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let name = eingabe.name.trim();
+            if name.is_empty() {
+                return Err(KonfigFehler::NameLeer);
+            }
+            let betroffen = k
+                .verbindung
+                .execute(
+                    "UPDATE zeitplan
+                        SET name = ?2, aktiv = ?3, zeitart = ?4, stunde = ?5, minute = ?6,
+                            ereignis = ?7, versatz_minuten = ?8, tage = ?9,
+                            geraet_id = ?10, gruppe_id = ?11, szene_id = ?12,
+                            handlung_art = ?13, handlung_wert = ?14
+                      WHERE id = ?1",
+                    params![
+                        id,
+                        name,
+                        eingabe.aktiv,
+                        eingabe.zeitart,
+                        eingabe.stunde,
+                        eingabe.minute,
+                        eingabe.ereignis,
+                        eingabe.versatz_minuten,
+                        eingabe.tage,
+                        eingabe.geraet_id,
+                        eingabe.gruppe_id,
+                        eingabe.szene_id,
+                        eingabe.handlung_art,
+                        eingabe.handlung_wert,
+                    ],
+                )
+                .map_err(|fehler| {
+                    eindeutig_deuten(fehler, || KonfigFehler::NameVergeben(name.to_owned()))
+                })?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    pub fn zeitplan_loeschen(&mut self, id: i64) -> Result<bool, KonfigFehler> {
+        self.schreiben(|k| {
+            let betroffen = k
+                .verbindung
+                .execute("DELETE FROM zeitplan WHERE id = ?1", params![id])?;
+            Ok(betroffen > 0)
+        })
+    }
+
+    /// Vermerkt, welche Ausloesung ausgefuehrt wurde.
+    ///
+    /// `ausloesung` ist der **Zeitpunkt der Ausloesung** und nicht der des
+    /// Ausfuehrens: daran haengt „nie zweimal dieselbe Ausloesung".
+    ///
+    /// # Warum das nicht durch den Stimmigkeitstrichter geht
+    ///
+    /// Weil es keine Konfiguration ist, sondern eine Beobachtung — wie die
+    /// Antriebsposition. Der Stand aendert sich dadurch nicht, und der
+    /// Taktgeber schriebe sonst im Sekundentakt zweimal den ganzen Stand ab.
+    pub fn zeitplan_ausgeloest(&mut self, id: i64, ausloesung: i64) -> Result<(), KonfigFehler> {
+        self.verbindung.execute(
+            "UPDATE zeitplan SET zuletzt_ausgeloest = ?2 WHERE id = ?1",
+            params![id, ausloesung],
+        )?;
+        Ok(())
+    }
+
+    /// Setzt einen Zeitplan aus — oder nimmt das zurueck (`None`).
+    ///
+    /// `bis` ist die erste Ausloesung, die wieder gelten soll. Ausgerechnet
+    /// wird sie eine Schicht hoeher, wo die Uhr steht.
+    ///
+    /// Wie [`Konfiguration::zeitplan_ausgeloest`] ohne Trichter: das Aussetzen
+    /// ist eine Bedienung und keine Konfiguration.
+    pub fn zeitplan_aussetzen(&mut self, id: i64, bis: Option<i64>) -> Result<bool, KonfigFehler> {
+        let betroffen = self.verbindung.execute(
+            "UPDATE zeitplan SET ausgesetzt_bis = ?2 WHERE id = ?1",
+            params![id, bis],
+        )?;
+        Ok(betroffen > 0)
+    }
+
     // ----- Sicherung -------------------------------------------------------
 
     /// Die vollstaendige Konfiguration als Sicherung.
@@ -2738,6 +3036,57 @@ impl Konfiguration {
             })
             .collect();
 
+        // Die Namen der Gruppen und Szenen, um ein Zeitplanziel so zu
+        // bezeichnen, wie ein Mensch es liest.
+        let gruppennamen: BTreeMap<i64, String> = self
+            .gruppen()?
+            .into_iter()
+            .map(|gruppe| (gruppe.id, gruppe.name))
+            .collect();
+        let szenennamen: BTreeMap<i64, String> = self
+            .szenen()?
+            .into_iter()
+            .map(|szene| (szene.id, szene.name))
+            .collect();
+
+        let zeitplaene = self
+            .zeitplaene()?
+            .into_iter()
+            .filter_map(|zeitplan| {
+                // Genau eine der drei Nummern ist gesetzt; der CHECK der
+                // Tabelle haelt das fest.
+                let (zielart, ziel, raum) = match (
+                    zeitplan.geraet_id,
+                    zeitplan.gruppe_id,
+                    zeitplan.szene_id,
+                ) {
+                    (Some(id), _, _) => (
+                        "geraet",
+                        geraetenamen.get(&id)?.clone(),
+                        geraeteraeume.get(&id).cloned().flatten(),
+                    ),
+                    (_, Some(id), _) => ("gruppe", gruppennamen.get(&id)?.clone(), None),
+                    (_, _, Some(id)) => ("szene", szenennamen.get(&id)?.clone(), None),
+                    _ => return None,
+                };
+                Some(sicherung::ZeitplanSicherung {
+                    name: zeitplan.name,
+                    aktiv: zeitplan.aktiv,
+                    zeitart: zeitplan.zeitart,
+                    stunde: zeitplan.stunde,
+                    minute: zeitplan.minute,
+                    ereignis: zeitplan.ereignis,
+                    versatz_minuten: zeitplan.versatz_minuten,
+                    tage: zeitplan.tage,
+                    zielart: String::from(zielart),
+                    ziel,
+                    raum,
+                    handlung_art: zeitplan.handlung_art,
+                    handlung_wert: zeitplan.handlung_wert,
+                })
+            })
+            .collect();
+
         Ok(Sicherung {
             schema_version: SCHEMA_VERSION,
             busse,
@@ -2753,6 +3102,7 @@ impl Konfiguration {
             antriebsverknuepfungen,
             gruppen,
             szenen,
+            zeitplaene,
             standort: self
                 .standort()?
                 .map(|(breite, laenge)| sicherung::StandortSicherung { breite, laenge }),
@@ -3022,12 +3372,14 @@ impl Konfiguration {
         // Fremdschluessel mitgeraeumt, die Gruppen selbst nicht — sie haengen
         // an nichts.
         transaktion.execute("DELETE FROM gruppe", [])?;
+        let mut gruppe_ids: BTreeMap<String, i64> = BTreeMap::new();
         for gruppe in &sicherung.gruppen {
             transaktion.execute(
                 "INSERT INTO gruppe (name, reihenfolge) VALUES (?1, ?2)",
                 params![gruppe.name, gruppe.reihenfolge],
             )?;
             let gruppe_id = transaktion.last_insert_rowid();
+            gruppe_ids.insert(gruppe.name.clone(), gruppe_id);
 
             for mitglied in &gruppe.mitglieder {
                 let geraet_id = *geraet_ids
@@ -3049,12 +3401,14 @@ impl Konfiguration {
         // Die Szenen zuletzt, aus demselben Grund wie die Gruppen: sie
         // verweisen auf Geraete, die es erst geben muss.
         transaktion.execute("DELETE FROM szene", [])?;
+        let mut szene_ids: BTreeMap<String, i64> = BTreeMap::new();
         for szene in &sicherung.szenen {
             transaktion.execute(
                 "INSERT INTO szene (name, reihenfolge) VALUES (?1, ?2)",
                 params![szene.name, szene.reihenfolge],
             )?;
             let szene_id = transaktion.last_insert_rowid();
+            szene_ids.insert(szene.name.clone(), szene_id);
 
             for schritt in &szene.schritte {
                 let geraet_id = *geraet_ids
@@ -3072,6 +3426,70 @@ impl Konfiguration {
                     params![szene_id, geraet_id, schritt.art, schritt.wert],
                 )?;
             }
+        }
+
+        // Die Zeitplaene ganz zuletzt: sie verweisen auf Geraete, Gruppen und
+        // Szenen, und die muss es alle erst geben. `DELETE FROM geraet`,
+        // `gruppe` und `szene` oben haben sie ueber die Fremdschluessel schon
+        // mitgeraeumt — die Zeile hier faengt die Zeitplaene ab, deren Ziel es
+        // in beiden Staenden nicht gibt.
+        transaktion.execute("DELETE FROM zeitplan", [])?;
+        for zeitplan in &sicherung.zeitplaene {
+            let fehlt = || {
+                KonfigFehler::SicherungUnschluessig(format!(
+                    "der Zeitplan {:?} nennt {} {:?}, das es in der Sicherung nicht gibt",
+                    zeitplan.name, zeitplan.zielart, zeitplan.ziel
+                ))
+            };
+            let (geraet_id, gruppe_id, szene_id) = match zeitplan.zielart.as_str() {
+                "geraet" => (
+                    Some(
+                        *geraet_ids
+                            .get(&(zeitplan.raum.clone(), zeitplan.ziel.clone()))
+                            .ok_or_else(fehlt)?,
+                    ),
+                    None,
+                    None,
+                ),
+                "gruppe" => (
+                    None,
+                    Some(*gruppe_ids.get(&zeitplan.ziel).ok_or_else(fehlt)?),
+                    None,
+                ),
+                "szene" => (
+                    None,
+                    None,
+                    Some(*szene_ids.get(&zeitplan.ziel).ok_or_else(fehlt)?),
+                ),
+                sonst => {
+                    return Err(KonfigFehler::SicherungUnschluessig(format!(
+                        "der Zeitplan {:?} nennt eine Zielart {sonst:?}, die es nicht gibt",
+                        zeitplan.name
+                    )))
+                }
+            };
+
+            transaktion.execute(
+                "INSERT INTO zeitplan
+                    (name, aktiv, zeitart, stunde, minute, ereignis, versatz_minuten,
+                     tage, geraet_id, gruppe_id, szene_id, handlung_art, handlung_wert)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    zeitplan.name,
+                    zeitplan.aktiv,
+                    zeitplan.zeitart,
+                    zeitplan.stunde,
+                    zeitplan.minute,
+                    zeitplan.ereignis,
+                    zeitplan.versatz_minuten,
+                    zeitplan.tage,
+                    geraet_id,
+                    gruppe_id,
+                    szene_id,
+                    zeitplan.handlung_art,
+                    zeitplan.handlung_wert,
+                ],
+            )?;
         }
 
         // Der Standort zum Schluss: er haengt an nichts und nimmt nichts mit.

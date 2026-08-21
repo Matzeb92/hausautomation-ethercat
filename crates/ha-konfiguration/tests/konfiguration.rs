@@ -11,7 +11,8 @@ use std::sync::Arc;
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use ha_kern::quelle::{Kanalfund, Klemmenangabe};
 use ha_konfiguration::{
-    Befund, Herkunft, KonfigFehler, Konfiguration, SzenenschrittZeile, SCHEMA_VERSION,
+    Befund, Herkunft, KonfigFehler, Konfiguration, SzenenschrittZeile, ZeitplanEingabe,
+    SCHEMA_VERSION,
 };
 
 const JETZT: i64 = 1_800_000_000;
@@ -845,7 +846,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(SCHEMA_VERSION, 14);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -1981,4 +1982,146 @@ fn der_standort_reist_in_der_sicherung_mit() {
     let ohne = leere.exportieren().expect("exportieren");
     ziel.importieren(&ohne).expect("importieren");
     assert_eq!(ziel.standort().expect("lesen"), None);
+}
+
+// ----- Zeitpläne ------------------------------------------------------------
+
+fn zeitplan_um(name: &str, stunde: u8, geraet_id: i64) -> ZeitplanEingabe {
+    ZeitplanEingabe {
+        name: String::from(name),
+        aktiv: true,
+        zeitart: String::from("uhr"),
+        stunde: Some(stunde),
+        minute: Some(0),
+        tage: 0b111_1111,
+        geraet_id: Some(geraet_id),
+        handlung_art: Some(String::from("schalten")),
+        handlung_wert: Some(1),
+        ..ZeitplanEingabe::default()
+    }
+}
+
+#[test]
+fn ein_zeitplan_ueberlebt_das_anlegen_und_aendern() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let geraet = licht_anlegen(&mut konfiguration, 1, "Deckenlicht", None);
+
+    let id = konfiguration
+        .zeitplan_anlegen(&zeitplan_um("Abends", 20, geraet))
+        .expect("anlegen");
+    let zeile = konfiguration.zeitplan(id).expect("lesen").expect("Zeile");
+    assert_eq!(zeile.name, "Abends");
+    assert!(zeile.aktiv);
+    assert_eq!(zeile.stunde, Some(20));
+    assert_eq!(zeile.tage, 0b111_1111);
+    assert_eq!(zeile.zuletzt_ausgeloest, None);
+    assert_eq!(zeile.ausgesetzt_bis, None);
+
+    let mut geaendert = zeitplan_um("Abends", 21, geraet);
+    geaendert.aktiv = false;
+    assert!(konfiguration
+        .zeitplan_aendern(id, &geaendert)
+        .expect("ändern"));
+    let zeile = konfiguration.zeitplan(id).expect("lesen").expect("Zeile");
+    assert_eq!(zeile.stunde, Some(21));
+    assert!(!zeile.aktiv);
+
+    assert!(konfiguration.zeitplan_loeschen(id).expect("löschen"));
+    assert_eq!(konfiguration.zeitplan(id).expect("lesen"), None);
+}
+
+/// Das Aussetzen ist eine Bedienung und keine Konfiguration: eine Änderung am
+/// Zeitplan nimmt es nicht zurück.
+#[test]
+fn eine_aenderung_hebt_das_aussetzen_nicht_auf() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let geraet = licht_anlegen(&mut konfiguration, 1, "Deckenlicht", None);
+    let id = konfiguration
+        .zeitplan_anlegen(&zeitplan_um("Abends", 20, geraet))
+        .expect("anlegen");
+
+    assert!(konfiguration
+        .zeitplan_aussetzen(id, Some(JETZT + 86_400))
+        .expect("aussetzen"));
+    konfiguration
+        .zeitplan_ausgeloest(id, JETZT)
+        .expect("vermerken");
+
+    konfiguration
+        .zeitplan_aendern(id, &zeitplan_um("Abends früher", 19, geraet))
+        .expect("ändern");
+
+    let zeile = konfiguration.zeitplan(id).expect("lesen").expect("Zeile");
+    assert_eq!(zeile.name, "Abends früher");
+    assert_eq!(zeile.ausgesetzt_bis, Some(JETZT + 86_400));
+    assert_eq!(zeile.zuletzt_ausgeloest, Some(JETZT));
+}
+
+/// Ein gelöschtes Gerät nimmt seinen Zeitplan mit — er wäre ohne sein Ziel
+/// keiner.
+#[test]
+fn ein_geloeschtes_geraet_nimmt_seinen_zeitplan_mit() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let geraet = licht_anlegen(&mut konfiguration, 1, "Deckenlicht", None);
+    let id = konfiguration
+        .zeitplan_anlegen(&zeitplan_um("Abends", 20, geraet))
+        .expect("anlegen");
+
+    konfiguration.geraet_loeschen(geraet).expect("löschen");
+    assert_eq!(konfiguration.zeitplan(id).expect("lesen"), None);
+}
+
+/// Was in der Sicherung steht, ist die Konfiguration — nicht das Aussetzen von
+/// heute abend und nicht der Vermerk über die letzte Auslösung.
+#[test]
+fn ein_zeitplan_reist_in_der_sicherung_mit_ohne_seine_bedienung() {
+    let (mut quell, _) = benannte_anlage();
+    let geraet = licht_anlegen(&mut quell, 1, "Deckenlicht", None);
+    let id = quell
+        .zeitplan_anlegen(&zeitplan_um("Abends", 20, geraet))
+        .expect("anlegen");
+    quell.zeitplan_aussetzen(id, Some(JETZT)).expect("aussetzen");
+    quell.zeitplan_ausgeloest(id, JETZT).expect("vermerken");
+
+    let sicherung = quell.exportieren().expect("exportieren");
+    assert_eq!(sicherung.zeitplaene.len(), 1);
+    assert_eq!(sicherung.zeitplaene[0].zielart, "geraet");
+
+    let (mut ziel, _) = benannte_anlage();
+    ziel.importieren(&sicherung).expect("importieren");
+    let zeilen = ziel.zeitplaene().expect("lesen");
+    assert_eq!(zeilen.len(), 1);
+    assert_eq!(zeilen[0].name, "Abends");
+    assert_eq!(zeilen[0].stunde, Some(20));
+    assert_eq!(
+        zeilen[0].ausgesetzt_bis, None,
+        "das Aussetzen von gestern kam zurück"
+    );
+    assert_eq!(zeilen[0].zuletzt_ausgeloest, None);
+}
+
+/// Der Stand trägt die Zeitpläne — er ist das, was die Stimmigkeitsregel
+/// sieht. Ob ein Zeitplan zu seinem Gerät paßt, entscheidet `ha_api::stimmigkeit`;
+/// dieses Crate deutet Gerätearten nicht.
+#[test]
+fn der_stand_traegt_die_zeitplaene_und_den_standort() {
+    let (mut konfiguration, _) = benannte_anlage();
+    let geraet = licht_anlegen(&mut konfiguration, 1, "Deckenlicht", None);
+
+    let stand = konfiguration.stand().expect("Stand");
+    assert!(stand.zeitplaene.is_empty());
+    assert!(!stand.standort_gesetzt);
+
+    konfiguration
+        .zeitplan_anlegen(&zeitplan_um("Abends", 20, geraet))
+        .expect("anlegen");
+    konfiguration
+        .standort_setzen(51.3397, 12.3731, JETZT)
+        .expect("setzen");
+
+    let stand = konfiguration.stand().expect("Stand");
+    assert_eq!(stand.zeitplaene.len(), 1);
+    assert_eq!(stand.zeitplaene[0].geraet_id, Some(geraet));
+    assert_eq!(stand.zeitplaene[0].handlung_art.as_deref(), Some("schalten"));
+    assert!(stand.standort_gesetzt);
 }
