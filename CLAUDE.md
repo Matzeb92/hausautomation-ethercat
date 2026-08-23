@@ -88,14 +88,30 @@ kein pauschales Verhalten.
 ## Konventionen
 
 **Sprache.** Alles auf Deutsch. Wo Umlaute stehen, entscheidet, **wer den Text
-wo liest**:
+wo liest** — und bei Kommentaren zusätzlich, **in welcher Datei er steht**:
 
-- **In Quelldateien ein Alphabet: Bezeichner und Kommentare ohne Umlaute und
-  ohne ß** — `hoehe`, `verzoegerung`, `groesse`, und daneben „die Verzoegerung"
-  im Kommentar. Sonst stünden im selben Blick zwei Schreibweisen desselben
-  Begriffs. Gilt für Variablen, Funktionen, Typen, Felder, Dateinamen,
-  Datenpunktnamen, CSS-Klassen und jeden Kommentar samt Doc-Kommentar. Namen
-  aus Fremdbibliotheken bleiben unverändert.
+- **Bezeichner tragen nie einen Umlaut, in keiner Sprache** — `hoehe`,
+  `verzoegerung`, `groesse`. Gilt für Variablen, Funktionen, Typen, Felder,
+  Dateinamen, Datenpunktnamen und CSS-Klassen. Namen aus Fremdbibliotheken
+  bleiben unverändert.
+- **Ein Alphabet je Datei, nicht je Projekt.** Kommentare folgen der Sprache,
+  in der sie stehen:
+  - **Rust und CSS ohne Umlaute und ohne ß.** Dort steht die Prosa dicht an den
+    Bezeichnern — `// die Verzoegerung` unmittelbar über `verzoegerung`, ein
+    Halbsatz hinter einer Deklaration. Zwei Schreibweisen desselben Begriffs im
+    selben Blick sind genau das, was diese Regel verhindert.
+  - **JavaScript und HTML in richtigem Deutsch**, mit Umlauten und ß. Dort sind
+    die Kommentare durchgehender Fließtext: ganze Absätze über einer Funktion,
+    in HTML neben der Beschriftung, die sie erklären. Ein Bezeichner steht
+    darin nur in Backticks, und dann gilt die Faustregel unten.
+  - **Gezählt, nicht geraten** (Stand August 2026). Kommentarzeilen mit Umlaut:
+    Rust 194 von 9343, CSS 4 von 526 — je rund 2 % und darunter. JavaScript 269
+    von 2642, also 10 %, und in `bedienung.js` wie `konfiguration.js` sind es
+    die Doc-Kommentare durchgehend; HTML 22 von 38 Kommentaren. Die Regel
+    schreibt fest, was gelebt wird, statt gegen den Bestand zu stehen.
+  - **Eine neue Datei folgt ihrer Sprache, nicht dem Projekt.** Eine neue `.rs`
+    schreibt „die Verzoegerung", eine neue `.js` schreibt „die Verzögerung" —
+    auch wenn beide am selben Tag für dieselbe Sache entstehen.
 - **Was ein Mensch ohne den Code daneben liest, ist richtiges Deutsch** mit
   Umlauten und ß: Oberflächentexte, Fehlermeldungen (auch die aus der API, denn
   sie erscheinen in der Oberfläche), Namen von Prüfungen, die auf einer Seite
