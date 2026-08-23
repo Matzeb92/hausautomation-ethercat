@@ -1046,6 +1046,121 @@ pruefen("Der Versatz zur Weltzeit steht als UTC±", () => {
   gleich(versatztext(-330), "UTC−5:30", "halbe Stunde");
 });
 
+// ----- Die Ziehflaechen ------------------------------------------------------
+
+/*
+ * Keine Ziehgeste rollt die Seite.
+ *
+ * Diese Behauptungen messen kein Ergebnis einer Rechnung, sondern das
+ * Stilblatt — und zwar an genau dem Markup, das die Oberflaeche baut. Das ist
+ * hier der einzige Weg: `touch-action` vererbt sich nicht, massgeblich ist das
+ * **getroffene** Element, und ob eines vergessen wurde, sieht man dem Quelltext
+ * nicht an. Genau so entstand der gemeldete Fehler — die Schieberbahn war
+ * geschuetzt, die Fuellung darin, die fast immer unter dem Finger liegt, nicht.
+ *
+ * Am Browser gemessen und nicht nachgelesen: es zaehlt, was der Browser des
+ * Panels daraus macht.
+ */
+const ZIEHFLAECHEN = [
+  {
+    name: "Der Positionsschieber der Detailansicht",
+    bauen: () => {
+      const bahn = document.createElement("div");
+      bahn.className = "schieber-bahn";
+      for (const klasse of ["schieber-fuellung", "schieber-ziel", "schieber-griff"]) {
+        const teil = document.createElement("div");
+        teil.className = klasse;
+        bahn.append(teil);
+      }
+      return bahn;
+    },
+  },
+  {
+    name: "Die Bahn des Zentralbefehls",
+    bauen: () => {
+      const bahn = document.createElement("div");
+      bahn.className = "zentralbahn";
+      const links = document.createElement("span");
+      links.className = "zentral-ende";
+      links.textContent = "▲ auf";
+      const griff = document.createElement("button");
+      griff.type = "button";
+      griff.className = "zentral-griff";
+      griff.textContent = "↔";
+      const rechts = document.createElement("span");
+      rechts.className = "zentral-ende";
+      rechts.textContent = "ab ▼";
+      bahn.append(links, griff, rechts);
+      return bahn;
+    },
+  },
+  {
+    name: "Die gehaltene Fahrtaste",
+    bauen: () => {
+      const taste = document.createElement("button");
+      taste.type = "button";
+      taste.className = "fahrtaste";
+      taste.textContent = "▼";
+      return taste;
+    },
+  },
+];
+
+// Im Dokument, aber aus dem Bild: mit `hidden` waere es ein anderer Fall als
+// der echte, und gemessen werden soll, was am Panel gilt.
+const ziehprobe = document.createElement("div");
+ziehprobe.style.cssText = "position: absolute; left: -9999px; top: 0";
+document.body.append(ziehprobe);
+
+for (const flaeche of ZIEHFLAECHEN) {
+  pruefen(`${flaeche.name} gibt den Finger nicht ans Rollen`, () => {
+    const wurzel = flaeche.bauen();
+    ziehprobe.replaceChildren(wurzel);
+    for (const teil of [wurzel, ...wurzel.querySelectorAll("*")]) {
+      const benennung = teil.className || teil.localName;
+      gleich(getComputedStyle(teil).touchAction, "none", `touch-action an ${benennung}`);
+    }
+  });
+}
+
+ziehprobe.remove();
+
+/*
+ * Die Sperre hinter einem Dialog haengt an `:has()` und `:modal`. Beides kann
+ * ein Browser koennen oder nicht, und faellt es aus, rollt die Seite hinter der
+ * Detailansicht wieder mit — lautlos. Also wird es gemessen und nicht
+ * angenommen.
+ */
+pruefen("Ein offener Dialog sperrt das Rollen der Seite dahinter", () => {
+  const dialog = document.createElement("dialog");
+  document.body.append(dialog);
+  try {
+    dialog.showModal();
+    if (!document.documentElement.matches(":has(dialog:modal)")) {
+      throw new Error("der Browser kennt `:has(dialog:modal)` nicht");
+    }
+    gleich(getComputedStyle(document.documentElement).overflowY, "hidden", "Rollen der Seite");
+  } finally {
+    dialog.close();
+    dialog.remove();
+  }
+});
+
+pruefen("Ohne Dialog rollt die Seite wieder", () => {
+  gleich(getComputedStyle(document.documentElement).overflowY, "visible", "Rollen der Seite");
+});
+
+/*
+ * Und ein Wisch bleibt ein Wisch. Ohne diese Angabe deutet der Browser ein
+ * waagerechtes Ueberziehen als Blaettern im Verlauf — und weil die drei
+ * Bereiche am Anker haengen, ist jeder Verlaufsschritt ein Bereichswechsel.
+ */
+pruefen("Ein Wisch über den Rand hinaus blättert nicht im Verlauf", () => {
+  const stil = getComputedStyle(document.documentElement);
+  gleich(stil.overscrollBehaviorX, "none", "waagerecht");
+  gleich(stil.overscrollBehaviorY, "none", "senkrecht");
+});
+
 // ----- Ergebnis zeigen -------------------------------------------------------
 
 // Erst abwarten, was noch laeuft. Ohne das stuende die Seite fertig da,

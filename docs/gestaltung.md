@@ -181,6 +181,39 @@ Rand oder einen kurzen Impuls.
 Die Anzeige zeigt das **Ist**, nie den Wunsch. Nach dem Antippen erscheint der
 Wartezustand, nicht der Zielzustand.
 
+### Ziehen bewegt nie die Seite
+
+Wer auf einem Bedienelement zieht, bedient es — die Seite dahinter bleibt
+stehen. Am Panel gibt es nur einen Finger, und der kann nicht zugleich einen
+Griff führen und rollen. Rollt die Seite trotzdem mit, nimmt der Browser dem
+Bedienelement seinen Zeiger weg, und die Geste endet in nichts.
+
+Drei Ziehflächen gibt es: den **Positionsschieber** der Detailansicht, die
+**Bahn eines Zentralbefehls** und die **gehaltene Fahrtaste**. Für sie gilt:
+
+- **`touch-action: none`, und zwar samt allem, was darin liegt.** Die Angabe
+  vererbt sich nicht, und maßgeblich ist das *getroffene* Element. Eine
+  geschützte Bahn mit einem ungeschützten Kind darin ist ungeschützt: die
+  Füllung des Schiebers liegt über der Bahn und fast immer unter dem Finger.
+  `preventDefault` genügt hier nicht — bei passiven Zuhörern kommt es zu spät.
+- **Gerollt wird daneben.** Eine Ziehfläche ist eine Trefferfläche groß, der
+  Rest der Kachel und der Zeile bleibt frei. Nur so bleibt eine lange Seite
+  bedienbar.
+
+Zwei Regeln für die ganze Seite tragen dasselbe:
+
+- **`overscroll-behavior: none`.** Ohne sie deutet der Browser ein waagerechtes
+  Überziehen als Blättern im Verlauf. Die drei Bereiche hängen am Anker
+  (`#bedienung`, `#konfiguration`, `#diagnose`), also ist jeder Verlaufsschritt
+  ein Bereichswechsel — ein Daumen, der neben dem Zentralgriff landet, wechselt
+  die Ansicht, statt alle Rollladen zu fahren.
+- **Ein offener Dialog friert die Seite dahinter ein.** Ein Dialog ist eine
+  Frage; was dahinter liegt, ist bis zur Antwort nicht bedienbar und darf sich
+  darum auch nicht bewegen.
+
+Geprüft wird das nicht durch Nachlesen, sondern am geladenen Stilblatt: die
+Ziehflächen haben ihre Behauptungen in `pruefung.html`.
+
 ### Meldungen
 
 Meldungen stehen unter dem Kopf, **die neueste oben**, und jede trägt Datum und
@@ -396,6 +429,19 @@ Beide verlangen eine **bewusste Ziehgeste**, keinen Tastendruck. Der
 Rollladen-Schieber lässt sich aus der Mitte nach beiden Seiten ziehen (auf /
 ab), damit es keinen Mischfall gibt, in dem eine Richtung fehlt.
 
+**Angefasst wird die ganze Bahn, nicht nur der Griff.** Der Griff ist eine
+Trefferfläche breit, die Bahn geht über die ganze Kachel — nähme nur der Griff
+den Zug an, wäre jeder Daumen daneben eine Geste, die ins Leere läuft. Und weil
+daneben die Seite rollt, wurde daraus am Panel ein Blättern im Verlauf und
+damit ein Bereichswechsel: eine Geste, die alle Rollladen fahren sollte, öffnete
+die Konfiguration. Der Griff ist die **Anzeige** der Geste, nicht ihre
+Bedingung.
+
+Er läuft dabei nicht unter den Finger, sondern folgt dem Weg ab dem
+Ansatzpunkt: gemessen wird der Zug, nicht die Stelle. Sonst spränge er beim
+Anfassen quer über die Bahn, und der Weg bis zur Schwelle wäre je nach
+Ansatzpunkt ein anderer.
+
 **Beide Zentralbefehle bekommen dieselbe Geste**, auch das Licht: links ist
 „aus" beziehungsweise „auf", rechts „an" beziehungsweise „ab". Zwei
 verschiedene Gesten für zwei nebeneinanderliegende Kacheln wären zwei Dinge zu
@@ -440,6 +486,11 @@ Antippen des ruhenden Griffs hält an. Er braucht kein eigenes Bedienelement: de
 Griff steht in der Mitte genau dort, wo der Finger ohnehin ansetzt. Das
 widerspricht dem „kein Tastendruck" nicht — das galt dem Zentral*befehl*. Halt
 ist die sichere Richtung und muss leicht erreichbar sein.
+
+**Nur der Griff hält an, nicht die ganze Bahn.** Gezogen wird überall, getippt
+wird in der Mitte. An den Enden steht „auf ▲" beziehungsweise „ab ▼" — eine
+Fläche, die nach Richtung aussieht und beim Antippen anhält, wäre eine Falle.
+Ein Tipper neben den Griff tut deshalb **nichts**.
 
 Beim Licht gibt es nichts anzuhalten; ein Antippen tut dort **nichts**. Lieber
 keine Wirkung als eine geratene.

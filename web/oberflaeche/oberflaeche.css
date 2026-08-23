@@ -82,6 +82,13 @@
   /* Der Kopf bleibt stehen: der Stapel darf die Bedienung nicht verdraengen. */
   max-height: 40vh;
   overflow-y: auto;
+  /*
+   * Am Ende des Stapels ist Schluss. Ohne das reicht der Browser das Rollen an
+   * die Seite weiter, und der Bediener, der drei Meldungen durchsieht, hat
+   * ploetzlich die Bedienseite unter dem Kopf weggeschoben — obwohl er den
+   * Finger nie ausserhalb des Stapels hatte.
+   */
+  overscroll-behavior: contain;
 }
 
 .meldung {
@@ -377,6 +384,16 @@ main {
   font-size: 1.1rem;
   line-height: 1;
   cursor: pointer;
+  /*
+   * Eine gehaltene Taste ist eine Geste und keine Beruehrung: `halten.js`
+   * erfasst den Zeiger und schickt nach, solange der Finger liegt. Rollte die
+   * Seite unter ihm los, naehme der Browser die Erfassung zurueck, die Fahrt
+   * bliebe stehen — und der Bediener saehe nur, dass die Taste nicht haelt.
+   *
+   * Gerollt wird daneben. Die Taste ist eine Trefferflaeche gross, der Rest
+   * der Kachel bleibt frei.
+   */
+  touch-action: none;
 }
 
 .fahrtaste:active {
@@ -454,7 +471,25 @@ main {
   border-radius: var(--rundung);
   border: var(--rand) solid var(--flaeche-rand);
   background: var(--bahn);
-  /* Waagerechtes Wischen gehoert der Geste und nicht dem Rollen der Seite. */
+  /* Die ganze Bahn nimmt den Zug an, nicht nur der Griff darin — deshalb zeigt
+     sie das auch auf ihrer ganzen Breite. */
+  cursor: grab;
+}
+
+.zentralbahn:active {
+  cursor: grabbing;
+}
+
+/*
+ * Waagerechtes Wischen gehoert der Geste und nicht dem Rollen der Seite.
+ *
+ * Und zwar **samt allem, was in der Bahn liegt**: `touch-action` vererbt sich
+ * nicht, und massgeblich ist das getroffene Element. Ein Kind ohne eigene
+ * Angabe gaebe den Finger also wieder dem Rollen — die Bahn waere geschuetzt
+ * und der Griff darin nicht.
+ */
+.zentralbahn,
+.zentralbahn * {
   touch-action: none;
 }
 
@@ -487,10 +522,10 @@ main {
   font-size: var(--schrift-gross);
   line-height: 1;
   cursor: grab;
-  /* Kein Uebergang waehrend des Ziehens: der Griff soll am Finger kleben. Das
+  /* Bewusst ohne `transition`: der Griff soll am Finger kleben. Das
      Zurueckfedern ist ohne Animation ein Sprung, und das ist hier richtig —
-     eine Feder saehe aus, als geschaehe noch etwas. */
-  touch-action: none;
+     eine Feder saehe aus, als geschaehe noch etwas. `touch-action` steht
+     oben, fuer die Bahn und alles darin. */
 }
 
 .zentral-griff:active {
@@ -1030,6 +1065,27 @@ body[data-verbindung="getrennt"] .kanalschalter {
 
 /* ----- Rueckfrage ---------------------------------------------------------- */
 
+/*
+ * Solange ein Dialog offen ist, steht die Seite dahinter still.
+ *
+ * Ein Dialog ist eine Frage, die beantwortet werden will — was dahinter liegt,
+ * ist bis dahin nicht bedienbar, und dann darf es sich auch nicht bewegen. Am
+ * Panel fiel es zuerst am Positionsschieber der Detailansicht auf: der Finger
+ * zog den Griff, und der Hintergrund rollte mit.
+ *
+ * `overflow: hidden` am `html` und nicht am `body`: nur dort bleibt die
+ * Rollposition erhalten, sonst spraenge die Seite beim Schliessen nach oben.
+ * Der Dialog selbst bleibt rollbar — er liegt in der obersten Ebene und
+ * bringt sein eigenes `overflow` mit.
+ *
+ * `:modal` und nicht `[open]`: ein spaeterer Dialog, der ueber `show()`
+ * erscheint, sperrt die Seite nicht, denn er sperrt auch ihre Bedienung
+ * nicht.
+ */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
 dialog {
   max-width: 34rem;
   padding: var(--abstand-gross);
@@ -1277,8 +1333,22 @@ dialog h2 {
   border: 1px solid var(--flaeche-rand);
   border-radius: var(--rundung);
   overflow: visible;
-  touch-action: none;
   cursor: pointer;
+}
+
+/*
+ * Senkrechtes Ziehen gehoert der Geste und nicht dem Rollen der Seite — und
+ * zwar **samt allem, was in der Bahn liegt**.
+ *
+ * Das war der gemeldete Fehler: `touch-action` vererbt sich nicht, und
+ * massgeblich ist das getroffene Element. Die Fuellung liegt ueber der Bahn
+ * und reicht von oben bis zur Position des Behangs, also traf der Finger fast
+ * immer sie und nicht die Bahn. Die Bahn war geschuetzt, die Fuellung darin
+ * nicht — und der Zug am Griff rollte die Seite dahinter.
+ */
+.schieber-bahn,
+.schieber-bahn * {
+  touch-action: none;
 }
 
 .schieber-fuellung {
@@ -1286,6 +1356,9 @@ dialog h2 {
   inset: 0 0 auto 0;
   background: var(--rollladen-zu);
   border-radius: var(--rundung) var(--rundung) 0 0;
+  /* Anzeige, kein Bedienelement: der Finger gehoert der Bahn darunter, so wie
+     bei Griff und Zielmarke auch. */
+  pointer-events: none;
 }
 
 /*

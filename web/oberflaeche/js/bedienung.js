@@ -485,11 +485,34 @@ function zentralkachel(befehl) {
  * Ein abgebrochener Zeiger löst nicht aus. Er heißt: der Finger ist weg, ohne
  * dass jemand losgelassen hat — und ein Befehl an das ganze Haus, den niemand
  * bestätigt hat, wäre geraten.
+ *
+ * # Warum die ganze Bahn den Zug annimmt und nicht nur der Griff
+ *
+ * Der Griff ist eine Trefferfläche breit, die Bahn geht über die ganze Kachel.
+ * Nahm nur der Griff den Zug an, war jeder Daumen daneben eine Geste, die ins
+ * Leere lief — und weil daneben die Seite rollt, wurde aus dem Zug am Ende ein
+ * Blättern im Verlauf und damit ein Bereichswechsel. Der Griff ist die
+ * **Anzeige** der Geste, nicht ihre Bedingung.
+ *
+ * Der Griff läuft dabei nicht unter den Finger, sondern folgt dem Weg ab dem
+ * Ansatzpunkt: gemessen wird der Zug, nicht die Stelle. Sonst spränge er beim
+ * Anfassen quer über die Bahn, und der Weg bis zur Schwelle wäre je nach
+ * Ansatzpunkt ein anderer.
  */
 function ziehbarMachen(befehl, bahn, griff) {
   let zeigerId = null;
   let start = 0;
   let weg = 0;
+  /*
+   * Ob der Zug **auf dem Griff** begann. Nur dann ist ein Antippen der Halt.
+   *
+   * Ein Tipper auf das Bahnende soll nichts tun: dort steht „auf ▲"
+   * beziehungsweise „ab ▼", und eine Fläche, die nach Richtung aussieht und
+   * anhält, wäre eine Falle. Angehalten wird in der Mitte, wo der Griff steht
+   * — so steht es in `docs/gestaltung.md`, und daran ändert der breitere
+   * Ansatz nichts.
+   */
+  let amGriff = false;
 
   const zeichnen = () => {
     griff.style.transform = `translateX(${griffweg(weg, bahn.clientWidth)}px)`;
@@ -500,20 +523,25 @@ function ziehbarMachen(befehl, bahn, griff) {
 
   const zuruecksetzen = () => {
     zeigerId = null;
+    amGriff = false;
     weg = 0;
     griff.style.transform = "";
     delete bahn.dataset.geladen;
   };
 
-  griff.addEventListener("pointerdown", (ereignis) => {
+  // Alles auf der Bahn, auch die Erfassung: der Zug darf überall ansetzen, und
+  // dann ist die Bahn das Element, das ihn annimmt. Ein Druck auf den Griff
+  // steigt ohnehin hierher auf.
+  bahn.addEventListener("pointerdown", (ereignis) => {
     zeigerId = ereignis.pointerId;
-    griff.setPointerCapture(zeigerId);
+    bahn.setPointerCapture(zeigerId);
     start = ereignis.clientX;
+    amGriff = griff.contains(ereignis.target);
     weg = 0;
     zeichnen();
   });
 
-  griff.addEventListener("pointermove", (ereignis) => {
+  bahn.addEventListener("pointermove", (ereignis) => {
     if (zeigerId === null) return;
     weg = ereignis.clientX - start;
     zeichnen();
@@ -522,17 +550,18 @@ function ziehbarMachen(befehl, bahn, griff) {
   const loslassen = (abbruch) => {
     if (zeigerId === null) return;
     const richtung = abbruch ? null : ziehrichtung(weg, bahn.clientWidth);
-    // Ein Antippen ohne Weg ist der Halt — siehe `zentralHalt`.
-    const angetippt = !abbruch && richtung === null && Math.abs(weg) < 4;
+    // Ein Antippen des Griffs ohne Weg ist der Halt — siehe `zentralHalt`. Ein
+    // Antippen der Bahn daneben ist gar nichts.
+    const angetippt = !abbruch && amGriff && richtung === null && Math.abs(weg) < 4;
     zuruecksetzen();
 
     if (richtung !== null) zentralAusloesen(befehl, richtung);
     else if (angetippt) zentralHalt(befehl);
   };
 
-  griff.addEventListener("pointerup", () => loslassen(false));
-  griff.addEventListener("pointercancel", () => loslassen(true));
-  griff.addEventListener("lostpointercapture", () => loslassen(true));
+  bahn.addEventListener("pointerup", () => loslassen(false));
+  bahn.addEventListener("pointercancel", () => loslassen(true));
+  bahn.addEventListener("lostpointercapture", () => loslassen(true));
 
   // # Die Geste über die Tastatur
   //

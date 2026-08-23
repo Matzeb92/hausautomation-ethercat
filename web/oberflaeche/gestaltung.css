@@ -185,6 +185,26 @@ html {
   /* Feste Grundgroesse: die Oberflaeche haengt an einem bekannten Panel. */
   font-size: var(--schrift);
   -webkit-text-size-adjust: none;
+  /*
+   * Ein Wisch darf nie mehr sein als ein Rollen.
+   *
+   * Ohne diese Angabe deutet der Browser ein waagerechtes Ueberziehen als
+   * Blaettern in der Verlaufsgeschichte. Die drei Bereiche haengen aber am
+   * Anker (`#bedienung`, `#konfiguration`, `#diagnose`), also ist jeder
+   * Bereichswechsel ein Verlaufseintrag — und ein Daumen, der neben einem
+   * Griff landet, wechselt die Ansicht, statt zu bedienen.
+   *
+   * Es unterdrueckt nur die Wirkungen des Ueberziehens, nicht das Rollen
+   * selbst: die Seite laesst sich weiterhin ueberall bewegen.
+   */
+  overscroll-behavior: none;
+  /*
+   * Platz fuer die Rollleiste bleibt immer stehen. Sonst versprang die Seite
+   * um deren Breite, sobald ein Dialog das Rollen sperrt (siehe die Sperre in
+   * `oberflaeche.css`). Am Panel ist die Leiste ueberlagernd und die Angabe
+   * folgenlos.
+   */
+  scrollbar-gutter: stable;
 }
 
 body {
