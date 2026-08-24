@@ -239,13 +239,29 @@ Die Wurzel liegt deshalb nicht in der Geste, sondern im Verlauf:
   und die Angabe sich nicht vererbt.
 - **Am Panel nimmt der Browser die Geste gar nicht erst an.** Das ist die
   einzige Stelle, die auch den letzten Fall abdeckt, denn die Geste gehört ihm.
-  Firefox kennt dafür drei Einstellungen:
+  Sein Swipe-Tracker schiebt dabei **die ganze Seite** seitlich weg und lässt
+  sie zurückfedern. Das sieht aus wie ein Panelwechsel der Anwendung und ist
+  keiner: eine eigene Wischnavigation zwischen den drei Bereichen hat sie nie
+  gehabt — gewechselt wird über `hidden`, und Zeigerereignisse hängen allein an
+  den beiden Schiebern und den Fahrtasten. Wer den Verdacht noch einmal fasst,
+  sucht nach `touchstart`, `swipe` und `scroll-snap`; nichts davon kommt vor.
+  Und `touch-action` richtet gegen den Tracker nichts aus, weil der eine Ebene
+  über dem Inhalt arbeitet.
+
+  Drei Einstellungen schalten ihn ab, **geprüft gegen Firefox 153** — Namen und
+  Standardwerte stammen aus `omni.ja` und `libxul.so` des installierten Pakets,
+  nicht aus dem Gedächtnis:
 
   ```
-  browser.gesture.swipe.left       ""      (statt Browser:BackOrBackDuplicate)
-  browser.gesture.swipe.right      ""      (statt Browser:ForwardOrForwardDuplicate)
-  widget.disable-swipe-tracker     true
+  browser.gesture.swipe.left     ""      (Standard: "Browser:BackOrBackDuplicate")
+  browser.gesture.swipe.right    ""      (Standard: "Browser:ForwardOrForwardDuplicate")
+  widget.disable-swipe-tracker   true    (Standard: false)
   ```
+
+  Die ersten beiden lösen die Tastenbindung, die dritte schaltet den Tracker ab,
+  der die Geste überhaupt erkennt — und damit auch die Schiebeanimation. Dazu
+  wahlweise `apz.overscroll.enabled = false`, wenn die Seite unter dem Finger
+  nicht einmal mehr federn soll.
 
   Gesetzt werden sie am Kiosk — über `about:config`, eine `user.js` im Profil
   oder `programs.firefox.preferences` in der NixOS-Konfiguration. Sie gehören
