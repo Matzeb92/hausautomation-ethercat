@@ -1173,12 +1173,19 @@ for (const [name, element] of [
  * Der eigentliche Riegel: ohne Verlaufseintraege kann kein Blaettern — weder
  * per Wisch noch per Taste — eine andere Ansicht hervorholen. Das ist genau
  * die Art Regel, die beim naechsten `location.hash = …` lautlos zurueckfaellt,
- * also wird sie gemessen.
+ * also wird sie gemessen — an beiden Stellen, die einen Eintrag anlegen
+ * koennten: am Wechsel und am Start.
  *
- * Nicht gemessen wird hier `anker.festhalten`: es haengt einen bleibenden
- * Zuhoerer an das Fenster und machte diese Seite selbst unverlassbar. Die
- * Zurueck-Taste wird am Panel geprueft.
+ * `anker.festhalten` haengt dabei einen bleibenden Zuhoerer ans Fenster. Der
+ * stoert hier nicht mehr, seit er nichts mehr anlegt: er zieht die Adresse
+ * allein bei einem `popstate` zurecht, und den loest keine Pruefung aus.
  */
+pruefen("Der Start legt keinen Verlaufseintrag an", () => {
+  const tiefe = history.length;
+  anker.festhalten();
+  gleich(history.length, tiefe, "Länge des Verlaufs");
+});
+
 pruefen("Ein Ansichtswechsel legt keinen Verlaufseintrag an", () => {
   const anfangsanker = location.hash;
   const tiefe = history.length;

@@ -222,14 +222,36 @@ Die Wurzel liegt deshalb nicht in der Geste, sondern im Verlauf:
 - **Ein Bereichswechsel legt keinen Verlaufseintrag an.** Die Adresse wandert
   mit (`history.replaceState`), der Verlauf bleibt stehen. Wo es nichts zu
   blättern gibt, verstellt auch kein Wisch etwas — gleich, woher er kommt.
+- **Auch der Start legt keinen an.** Ein Eintrag auf Vorrat, der die
+  Zurück-Taste abfängt, war der erste Versuch — und war zugleich das Einzige,
+  was ein Wisch überhaupt erreichen konnte. Solange er dastand, führte jeder
+  Wisch irgendwohin: trug er noch den Anker vom letzten Neuladen, öffnete er
+  die Konfiguration. Öffnet der Kiosk das Panel als erste Seite, hat der
+  Verlauf jetzt einen einzigen Eintrag, und Wisch wie Zurück-Taste laufen ins
+  Leere. Das ist der Zweck.
+- **Was vorher im Verlauf stand, gehört nicht der Anwendung.** Führt ein Schritt
+  dorthin und bleibt im selben Dokument, zieht `anker.festhalten` die Adresse
+  still zurück — wieder mit `replaceState`. Einen Schritt auf eine **andere**
+  Seite fängt es nicht ab; dort ist das Dokument schon fort.
 - **`overscroll-behavior: none` auf `html` und `body`.** Hält die Geste
   zusätzlich schon ab, damit die Seite unter dem Finger nicht federt. Auf
   beiden Elementen, weil je nach Browser mal das eine und mal das andere rollt
   und die Angabe sich nicht vererbt.
-- **Die Zurück-Taste bleibt in der Anwendung.** Mit nur einem Eintrag führte
-  sie am Panel auf eine leere Seite, aus der kein Weg zurückführt. Ein Eintrag
-  auf Vorrat fängt sie ab und wird sofort ersetzt. Damit ist sie wirkungslos,
-  und das ist der Zweck.
+- **Am Panel nimmt der Browser die Geste gar nicht erst an.** Das ist die
+  einzige Stelle, die auch den letzten Fall abdeckt, denn die Geste gehört ihm.
+  Firefox kennt dafür drei Einstellungen:
+
+  ```
+  browser.gesture.swipe.left       ""      (statt Browser:BackOrBackDuplicate)
+  browser.gesture.swipe.right      ""      (statt Browser:ForwardOrForwardDuplicate)
+  widget.disable-swipe-tracker     true
+  ```
+
+  Gesetzt werden sie am Kiosk — über `about:config`, eine `user.js` im Profil
+  oder `programs.firefox.preferences` in der NixOS-Konfiguration. Sie gehören
+  ans Panel und nicht in die Anwendung: an einem Arbeitsplatz-Browser ist das
+  Blättern per Wisch richtig, und eine Webseite, die es abschaltet, wäre
+  übergriffig.
 
 Nach einem **Neuladen** steht der Nutzer weiterhin da, wo er war — die Adresse
 trägt den Bereich ja nach wie vor.

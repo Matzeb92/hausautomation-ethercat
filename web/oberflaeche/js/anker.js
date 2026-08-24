@@ -68,25 +68,30 @@ export function wechseln(neu) {
 }
 
 /**
- * Fängt die Zurück-Taste ab.
+ * Hält die Ansicht fest, falls doch jemand im Verlauf blättert.
  *
- * Ohne Verlaufseinträge hat die Anwendung genau einen, und „Zurück" führt aus
- * ihr heraus — am Panel im Kiosk-Modus auf eine leere Seite, aus der kein Weg
- * zurückführt. Ein Eintrag auf Vorrat verhindert das: die Taste verbraucht
- * ihn, und er wird im selben Atemzug ersetzt. Mehr als einen Schritt kann
- * niemand tun, also ist der Vorrat nie leer.
+ * Die Anwendung legt selbst keinen Eintrag an — **auch nicht beim Start**. Ein
+ * Eintrag auf Vorrat, der die Zurück-Taste abfängt, ist ja genau das, was ein
+ * Wisch erreichen kann: solange er dasteht, führt jeder Wisch irgendwohin.
+ * Öffnet der Kiosk das Panel als erste Seite, hat der Verlauf einen einzigen
+ * Eintrag, und Wisch wie Zurück-Taste laufen ins Leere. Das ist der Zweck.
  *
- * Der neue Eintrag trägt `aktuell` und nicht den Anker, auf dem die Taste
- * gelandet ist. Sonst zeigte die Zurück-Taste doch wieder eine andere Ansicht
- * — auf dem Umweg über einen Verlaufseintrag, der von vor dem letzten Wechsel
- * stammt.
+ * Was der Verlauf **vor** dem Start enthielt, gehört nicht der Anwendung.
+ * Führt ein Schritt dorthin und bleibt dabei im selben Dokument, zieht dieser
+ * Zuhörer die Adresse still auf `aktuell` zurück — mit `replaceState`, also
+ * wieder ohne neuen Eintrag — und schickt das `hashchange` hinterher. Erst
+ * damit folgt die Anzeige dem Anker, gleich in welcher Reihenfolge der Browser
+ * seine beiden Meldungen abgibt: kommt seine zuerst, zeichnet sie kurz die
+ * falsche Ansicht, und unsere zieht sie zurück.
  *
- * Damit ist die Zurück-Taste am Panel wirkungslos, und das ist der Zweck: die
- * Ansicht wechselt über die Knöpfe, sonst nirgends.
+ * Einen Schritt auf eine **andere** Seite fängt er nicht ab — dort ist das
+ * Dokument schon fort. Dagegen hilft nur, dem Browser die Geste selbst
+ * abzugewöhnen; wie, steht in `docs/gestaltung.md`.
  */
 export function festhalten() {
-  history.pushState(null, "", aktuell);
   window.addEventListener("popstate", () => {
-    history.pushState(null, "", aktuell);
+    if (location.hash === aktuell) return;
+    history.replaceState(null, "", aktuell);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
 }

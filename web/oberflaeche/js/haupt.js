@@ -323,8 +323,9 @@ async function aufsetzen() {
 
   await ansichtZeigen(anker.lesen());
 
-  // Erst jetzt, wo die Adresse gerade steht: der Eintrag auf Vorrat traegt den
-  // Anker, den die Anwendung wirklich zeigt.
+  // Erst jetzt, wo die Adresse gerade steht: der Zuhoerer haelt spaeter genau
+  // diesen Anker fest. Einen Verlaufseintrag legt er nicht an — der waere das
+  // Einzige, was ein Wisch erreichen koennte.
   anker.festhalten();
 
   verbindungAnzeigen();
