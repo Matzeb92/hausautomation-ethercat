@@ -194,10 +194,13 @@ für den, der eine bestimmte Klemme sucht — die, an der er gerade im
 Schaltschrank steht —, kein Dauerinhalt. Eine Anlage kann zwanzig davon haben.
 
 Welcher Bereich offen ist, steht in der Adresse: `#konfiguration/raeume`. Nach
-einem Neuladen oder einem Druck auf „Zurück" liegt der Nutzer damit wieder da,
-wo er stand. Beim ersten Start ist **Klemmen und Kanäle** offen — der Anfang
-jeder Einrichtung. Eine unbekannte oder veraltete Adresse fällt still darauf
-zurück.
+einem Neuladen liegt der Nutzer damit wieder da, wo er stand. Beim ersten Start
+ist **Klemmen und Kanäle** offen — der Anfang jeder Einrichtung. Eine
+unbekannte oder veraltete Adresse fällt still darauf zurück.
+
+Die Adresse ist dabei ein **Merkzettel, kein Weg**: ein Bereichswechsel legt
+keinen Verlaufseintrag an, und die Zurück-Taste wechselt nichts. Warum, steht
+in `docs/gestaltung.md` unter „Die Ansicht wechselt nur über die Knöpfe".
 
 Der **Bus-Zustand steht darüber und nicht darin**. Eine Störung im
 Schaltschrank, die man erst nach einem Klick sähe, wäre am Panel keine Meldung

@@ -5,8 +5,12 @@
  * Konfiguration traegt ihren Abschnitt dahinter: `#konfiguration/raeume`.
  * Kein Router, keine Bibliothek — fuer drei Ansichten und eine Gliederung
  * waere beides mehr Aufwand als Nutzen.
+ *
+ * Geschrieben wird der Anker ausschliesslich ueber `anker.js`, das ihn ohne
+ * Verlaufseintrag fuehrt. Warum, steht dort.
  */
 
+import * as anker from "./anker.js";
 import * as bedienung from "./bedienung.js";
 import * as befehle from "./befehle.js";
 import * as diagnose from "./diagnose.js";
@@ -46,18 +50,6 @@ let diagnoseGeladen = false;
 let leerlauf = null;
 
 /**
- * Nimmt den Anker auseinander: `#konfiguration/raeume` sind zwei Angaben.
- *
- * Die Konfiguration hat mehr als eine Seite, und welche gerade offen ist,
- * gehoert in die Adresse — sonst laege der Nutzer nach einem Neuladen oder
- * einem Druck auf „Zurück" wieder woanders, als er stand.
- */
-function ankerLesen() {
-  const [ansicht, abschnitt] = location.hash.slice(1).split("/");
-  return { ansicht, abschnitt };
-}
-
-/**
  * Sperrt die Konfiguration nach einer Weile ohne Bedienung.
  *
  * Die Frist kommt vom Backend, das dieselbe mitzaehlt — hier laeuft sie
@@ -70,7 +62,7 @@ function leerlaufErneuern() {
 
   leerlauf = setTimeout(async () => {
     await zugang.sperren();
-    location.hash = "#bedienung";
+    anker.wechseln("#bedienung");
     melden("Die geschützten Ansichten wurden nach einer Weile ohne Bedienung gesperrt.");
   }, zugang.frist());
 }
@@ -82,7 +74,7 @@ async function ansichtZeigen({ ansicht, abschnitt }) {
   // dann umschalten — eine Ansicht, die kurz aufblitzt und dann wieder
   // verschwindet, hat ihren Inhalt bereits gezeigt.
   if (GESCHUETZT.has(ziel) && !(await zugang.sicherstellen())) {
-    location.hash = "#bedienung";
+    anker.wechseln("#bedienung");
     return;
   }
 
@@ -129,16 +121,13 @@ async function ansichtZeigen({ ansicht, abschnitt }) {
     // Der Abschnitt entscheidet sich hier und nicht in der Leiste: es gibt
     // einen Weg von der Adresse zur Anzeige, nicht zwei.
     const gewaehlt = konfiguration.abschnittZeigen(abschnitt);
-    // Eine unvollstaendige oder veraltete Adresse gerade ziehen — mit
-    // `replaceState`, damit die Zurück-Taste nicht auf einem Anker landet,
-    // den es so nie gab.
-    if (gewaehlt !== abschnitt) {
-      history.replaceState(null, "", `#konfiguration/${gewaehlt}`);
-    }
-  }
-
-  if (inKonfiguration) {
+    // Eine unvollstaendige oder veraltete Adresse still geradeziehen.
+    anker.berichtigen(`#konfiguration/${gewaehlt}`);
     konfiguration.zugangZeichnen();
+  } else {
+    // Dasselbe fuer die beiden anderen: eine leere oder unbekannte Adresse
+    // fuehrt auf die Bedienung, und dann soll auch `#bedienung` dastehen.
+    anker.berichtigen(`#${aktiv}`);
   }
   leerlaufErneuern();
 
@@ -236,11 +225,11 @@ function zeichnen() {
 
 async function aufsetzen() {
   document.getElementById("knopf-ansicht").addEventListener("click", () => {
-    location.hash = aktiv === "konfiguration" ? "#bedienung" : "#konfiguration";
+    anker.wechseln(aktiv === "konfiguration" ? "#bedienung" : "#konfiguration");
   });
 
   document.getElementById("knopf-diagnose").addEventListener("click", () => {
-    location.hash = aktiv === "diagnose" ? "#bedienung" : "#diagnose";
+    anker.wechseln(aktiv === "diagnose" ? "#bedienung" : "#diagnose");
   });
 
   document.getElementById("knopf-thema").addEventListener("click", () => {
@@ -250,11 +239,11 @@ async function aufsetzen() {
 
   for (const knopf of document.querySelectorAll("[data-ansicht]")) {
     knopf.addEventListener("click", () => {
-      location.hash = `#${knopf.dataset.ansicht}`;
+      anker.wechseln(`#${knopf.dataset.ansicht}`);
     });
   }
 
-  window.addEventListener("hashchange", () => ansichtZeigen(ankerLesen()));
+  window.addEventListener("hashchange", () => ansichtZeigen(anker.lesen()));
 
   // Jede Bedienung in einer geschuetzten Ansicht schiebt die Leerlauffrist nach
   // vorn. Am `pointerdown` und nicht am `click`: ein Wisch durch eine lange
@@ -275,7 +264,7 @@ async function aufsetzen() {
   window.addEventListener("zugang-abgelaufen", () => {
     zugang.verfallen();
     if (GESCHUETZT.has(aktiv)) {
-      location.hash = "#bedienung";
+      anker.wechseln("#bedienung");
       melden("Die Sitzung ist abgelaufen — der geschützte Bereich ist wieder gesperrt.", "fehler");
     }
   });
@@ -332,7 +321,12 @@ async function aufsetzen() {
     melden(`Zugriffsschutz nicht abfragbar: ${fehler.message}`, "fehler");
   }
 
-  await ansichtZeigen(ankerLesen());
+  await ansichtZeigen(anker.lesen());
+
+  // Erst jetzt, wo die Adresse gerade steht: der Eintrag auf Vorrat traegt den
+  // Anker, den die Anwendung wirklich zeigt.
+  anker.festhalten();
+
   verbindungAnzeigen();
 
   starten();

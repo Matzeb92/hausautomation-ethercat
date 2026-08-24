@@ -189,12 +189,19 @@ html {
    * Ein Wisch darf nie mehr sein als ein Rollen.
    *
    * Ohne diese Angabe deutet der Browser ein waagerechtes Ueberziehen als
-   * Blaettern in der Verlaufsgeschichte. Die drei Bereiche haengen aber am
-   * Anker (`#bedienung`, `#konfiguration`, `#diagnose`), also ist jeder
-   * Bereichswechsel ein Verlaufseintrag — und ein Daumen, der neben einem
-   * Griff landet, wechselt die Ansicht, statt zu bedienen.
+   * Blaettern im Verlauf. Die Geste kommt von ihm und nicht von der Seite —
+   * `touch-action` auf den Bedienelementen hat gegen sie nichts ausgerichtet.
    *
-   * Es unterdrueckt nur die Wirkungen des Ueberziehens, nicht das Rollen
+   * Sie steht auf `html` **und** auf `body`, weil je nach Browser mal das
+   * eine und mal das andere das rollende Element ist; sie vererbt sich nicht,
+   * und wo sie fehlt, faengt der Wisch wieder an zu blaettern.
+   *
+   * Der eigentliche Riegel liegt aber woanders: `anker.js` legt beim
+   * Ansichtswechsel keinen Verlaufseintrag mehr an. Wo es nichts zu blaettern
+   * gibt, verstellt auch kein Wisch etwas. Diese Angabe haelt nur die Geste
+   * selbst ab, damit die Seite unter dem Finger nicht federt.
+   *
+   * Sie unterdrueckt nur die Wirkungen des Ueberziehens, nicht das Rollen
    * selbst: die Seite laesst sich weiterhin ueberall bewegen.
    */
   overscroll-behavior: none;
@@ -210,6 +217,8 @@ html {
 body {
   margin: 0;
   min-height: 100dvh;
+  /* Siehe `html` darueber: die Angabe vererbt sich nicht. */
+  overscroll-behavior: none;
   background: var(--grund);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

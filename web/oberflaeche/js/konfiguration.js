@@ -7,6 +7,7 @@
  * Szenen, kein Layout — die kommen mit ihren Phasen.
  */
 
+import * as anker from "./anker.js";
 import * as api from "./api.js";
 import * as befehle from "./befehle.js";
 import { melden, rueckfragen } from "./meldung.js";
@@ -2383,7 +2384,7 @@ function gliederungPositionenZeichnen(klemmen) {
     taste.className = "gliederungsposition";
     taste.textContent = `Position ${klemme.position} — ${klemme.typ}`;
     taste.addEventListener("click", () => {
-      location.hash = "#konfiguration/klemmen";
+      anker.wechseln("#konfiguration/klemmen");
       // Erst nach dem Umschalten rollen: vorher ist der Abschnitt verborgen
       // und hat keine Hoehe, an der sich etwas ausrichten liesse.
       document
@@ -2405,7 +2406,7 @@ export function aufsetzen(beiAenderung) {
   // liefen Anzeige und Adresse irgendwann auseinander.
   for (const eintrag of document.querySelectorAll(".gliederungseintrag")) {
     eintrag.addEventListener("click", () => {
-      location.hash = `#konfiguration/${eintrag.dataset.abschnitt}`;
+      anker.wechseln(`#konfiguration/${eintrag.dataset.abschnitt}`);
     });
   }
 
@@ -2587,7 +2588,7 @@ export function aufsetzen(beiAenderung) {
   // antworten.
   document.getElementById("knopf-sperren").addEventListener("click", async () => {
     await zugang.sperren();
-    location.hash = "#bedienung";
+    anker.wechseln("#bedienung");
   });
 
   document.getElementById("knopf-sicherung-holen").addEventListener("click", sicherungHolen);

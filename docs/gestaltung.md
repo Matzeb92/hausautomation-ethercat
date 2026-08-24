@@ -200,19 +200,39 @@ Drei Ziehflächen gibt es: den **Positionsschieber** der Detailansicht, die
   Rest der Kachel und der Zeile bleibt frei. Nur so bleibt eine lange Seite
   bedienbar.
 
-Zwei Regeln für die ganze Seite tragen dasselbe:
-
-- **`overscroll-behavior: none`.** Ohne sie deutet der Browser ein waagerechtes
-  Überziehen als Blättern im Verlauf. Die drei Bereiche hängen am Anker
-  (`#bedienung`, `#konfiguration`, `#diagnose`), also ist jeder Verlaufsschritt
-  ein Bereichswechsel — ein Daumen, der neben dem Zentralgriff landet, wechselt
-  die Ansicht, statt alle Rollladen zu fahren.
-- **Ein offener Dialog friert die Seite dahinter ein.** Ein Dialog ist eine
-  Frage; was dahinter liegt, ist bis zur Antwort nicht bedienbar und darf sich
-  darum auch nicht bewegen.
+Dazu **friert ein offener Dialog die Seite dahinter ein**. Ein Dialog ist eine
+Frage; was dahinter liegt, ist bis zur Antwort nicht bedienbar und darf sich
+darum auch nicht bewegen.
 
 Geprüft wird das nicht durch Nachlesen, sondern am geladenen Stilblatt: die
 Ziehflächen haben ihre Behauptungen in `pruefung.html`.
+
+### Die Ansicht wechselt nur über die Knöpfe
+
+Ein waagerechter Wisch über den Rand hinaus ist für den Browser ein **Blättern
+im Verlauf**, und die Geste gehört ihm, nicht der Seite — `touch-action` auf
+den Bedienelementen richtet gegen sie nichts aus. Solange jeder
+Bereichswechsel einen Verlaufseintrag anlegte, sprang die Anwendung damit
+zwischen Bedienung, Konfiguration und Diagnose hin und her: ein Daumen, der
+neben dem Zentralgriff landete, öffnete die Konfiguration, statt alle Rollladen
+zu fahren.
+
+Die Wurzel liegt deshalb nicht in der Geste, sondern im Verlauf:
+
+- **Ein Bereichswechsel legt keinen Verlaufseintrag an.** Die Adresse wandert
+  mit (`history.replaceState`), der Verlauf bleibt stehen. Wo es nichts zu
+  blättern gibt, verstellt auch kein Wisch etwas — gleich, woher er kommt.
+- **`overscroll-behavior: none` auf `html` und `body`.** Hält die Geste
+  zusätzlich schon ab, damit die Seite unter dem Finger nicht federt. Auf
+  beiden Elementen, weil je nach Browser mal das eine und mal das andere rollt
+  und die Angabe sich nicht vererbt.
+- **Die Zurück-Taste bleibt in der Anwendung.** Mit nur einem Eintrag führte
+  sie am Panel auf eine leere Seite, aus der kein Weg zurückführt. Ein Eintrag
+  auf Vorrat fängt sie ab und wird sofort ersetzt. Damit ist sie wirkungslos,
+  und das ist der Zweck.
+
+Nach einem **Neuladen** steht der Nutzer weiterhin da, wo er war — die Adresse
+trägt den Bereich ja nach wie vor.
 
 ### Meldungen
 
@@ -435,7 +455,8 @@ den Zug an, wäre jeder Daumen daneben eine Geste, die ins Leere läuft. Und wei
 daneben die Seite rollt, wurde daraus am Panel ein Blättern im Verlauf und
 damit ein Bereichswechsel: eine Geste, die alle Rollladen fahren sollte, öffnete
 die Konfiguration. Der Griff ist die **Anzeige** der Geste, nicht ihre
-Bedingung.
+Bedingung. Dass der Wisch überhaupt nichts mehr wechseln kann, steht unter
+„Die Ansicht wechselt nur über die Knöpfe".
 
 Er läuft dabei nicht unter den Finger, sondern folgt dem Weg ab dem
 Ansatzpunkt: gemessen wird der Zug, nicht die Stelle. Sonst spränge er beim

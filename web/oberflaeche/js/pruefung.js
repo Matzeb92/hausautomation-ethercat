@@ -36,6 +36,7 @@ import {
   zustandstext,
   ZUSTAND,
 } from "./zustand.js";
+import * as anker from "./anker.js";
 import { befehlskette } from "./halten.js";
 import { wechsel } from "./kalibrierung.js";
 import { umschalten } from "./thema.js";
@@ -1152,13 +1153,64 @@ pruefen("Ohne Dialog rollt die Seite wieder", () => {
 
 /*
  * Und ein Wisch bleibt ein Wisch. Ohne diese Angabe deutet der Browser ein
- * waagerechtes Ueberziehen als Blaettern im Verlauf — und weil die drei
- * Bereiche am Anker haengen, ist jeder Verlaufsschritt ein Bereichswechsel.
+ * waagerechtes Ueberziehen als Blaettern im Verlauf.
+ *
+ * Gemessen an beiden Elementen: je nach Browser rollt mal `html` und mal
+ * `body`, und die Angabe vererbt sich nicht.
  */
-pruefen("Ein Wisch über den Rand hinaus blättert nicht im Verlauf", () => {
-  const stil = getComputedStyle(document.documentElement);
-  gleich(stil.overscrollBehaviorX, "none", "waagerecht");
-  gleich(stil.overscrollBehaviorY, "none", "senkrecht");
+for (const [name, element] of [
+  ["am Dokument", document.documentElement],
+  ["am Rumpf", document.body],
+]) {
+  pruefen(`Ein Wisch über den Rand hinaus blättert nicht im Verlauf (${name})`, () => {
+    const stil = getComputedStyle(element);
+    gleich(stil.overscrollBehaviorX, "none", "waagerecht");
+    gleich(stil.overscrollBehaviorY, "none", "senkrecht");
+  });
+}
+
+/*
+ * Der eigentliche Riegel: ohne Verlaufseintraege kann kein Blaettern — weder
+ * per Wisch noch per Taste — eine andere Ansicht hervorholen. Das ist genau
+ * die Art Regel, die beim naechsten `location.hash = …` lautlos zurueckfaellt,
+ * also wird sie gemessen.
+ *
+ * Nicht gemessen wird hier `anker.festhalten`: es haengt einen bleibenden
+ * Zuhoerer an das Fenster und machte diese Seite selbst unverlassbar. Die
+ * Zurueck-Taste wird am Panel geprueft.
+ */
+pruefen("Ein Ansichtswechsel legt keinen Verlaufseintrag an", () => {
+  const anfangsanker = location.hash;
+  const tiefe = history.length;
+  try {
+    anker.wechseln("#probe-eins");
+    anker.wechseln("#probe-zwei");
+    anker.berichtigen("#probe-drei");
+    gleich(location.hash, "#probe-drei", "Adresse");
+    gleich(history.length, tiefe, "Länge des Verlaufs");
+  } finally {
+    history.replaceState(null, "", anfangsanker || location.pathname);
+  }
+});
+
+pruefen("Der Wechsel meldet sich, das Geradeziehen nicht", () => {
+  const anfangsanker = location.hash;
+  let meldungen = 0;
+  const zaehlen = () => (meldungen += 1);
+  window.addEventListener("hashchange", zaehlen);
+  try {
+    anker.wechseln("#probe-vier");
+    gleich(meldungen, 1, "Meldungen nach dem Wechsel");
+    anker.berichtigen("#probe-fuenf");
+    gleich(meldungen, 1, "Meldungen nach dem Geradeziehen");
+    // Derselbe Anker noch einmal ist kein Wechsel — sonst liefe jeder
+    // Knopfdruck auf die schon offene Ansicht durch das ganze Zeichnen.
+    anker.wechseln("#probe-fuenf");
+    gleich(meldungen, 1, "Meldungen nach dem doppelten Anker");
+  } finally {
+    window.removeEventListener("hashchange", zaehlen);
+    history.replaceState(null, "", anfangsanker || location.pathname);
+  }
 });
 
 // ----- Ergebnis zeigen -------------------------------------------------------
