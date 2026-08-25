@@ -8,6 +8,9 @@ pub mod ek1100;
 pub mod el1008;
 pub mod el1809;
 pub mod el2008;
+pub mod el2622;
+pub mod el2809;
+pub mod el9110;
 
 pub const HERSTELLER: &str = "Beckhoff";
 
@@ -34,6 +37,9 @@ mod tests {
         assert_eq!(el_produkt_id(2008), 0x07d8_3052);
         assert_eq!(el_produkt_id(1809), 0x0711_3052);
         assert_eq!(el_produkt_id(1008), 0x03f0_3052);
+        assert_eq!(el_produkt_id(2809), 0x0af9_3052);
+        assert_eq!(el_produkt_id(2622), 0x0a3e_3052);
+        assert_eq!(el_produkt_id(9110), 0x2396_3052);
         assert_eq!(ek_produkt_id(1100), 0x044c_2c52);
     }
 }

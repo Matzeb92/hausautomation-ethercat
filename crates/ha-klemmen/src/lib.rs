@@ -94,6 +94,9 @@ pub static TREIBER: &[&dyn Klemmentreiber] = &[
     &beckhoff::el1008::EL1008,
     &beckhoff::el1809::EL1809,
     &beckhoff::el2008::EL2008,
+    &beckhoff::el2622::EL2622,
+    &beckhoff::el2809::EL2809,
+    &beckhoff::el9110::EL9110,
 ];
 
 /// Sucht den Treiber zu einer gemeldeten Geraetekennung.
@@ -205,6 +208,9 @@ mod tests {
                 "EL1008" => beckhoff::el_produkt_id(1008),
                 "EL1809" => beckhoff::el_produkt_id(1809),
                 "EL2008" => beckhoff::el_produkt_id(2008),
+                "EL2622" => beckhoff::el_produkt_id(2622),
+                "EL2809" => beckhoff::el_produkt_id(2809),
+                "EL9110" => beckhoff::el_produkt_id(9110),
                 sonst => panic!("Treiber {sonst} im Test nicht eingetragen"),
             }
         }

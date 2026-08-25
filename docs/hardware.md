@@ -99,10 +99,56 @@ Digitale Klemmen belegen Bytes, 1 Bit = 1 Kanal:
 - EL2008 (8 Ausgänge) = 1 Byte
 - EL1008 (8 Eingänge) = 1 Byte
 - EL1809 (16 Eingänge) = 2 Byte
+- EL2809 (16 Ausgänge) = 2 Byte
+- EL2622 (2 Relaisausgänge) = 1 Byte, davon 2 Bit genutzt
+- EL9110 (Einspeisung mit Diagnose) = 1 Byte Eingang, davon 1 Bit (`PowerOK`)
 - Koppler (EK1100) = 0 Byte
+
+Ein Teilnehmer belegt immer **ganze Bytes**: der Master richtet das
+Prozessabbild jedes Teilnehmers an einer Bytegrenze aus (`ethercrab`:
+`PdiOffset::increment_byte_aligned`). Zwei Kanäle wie bei der EL2622 kosten
+deshalb genauso ein Byte wie acht.
 
 Beckhoff kodiert die Typbezeichnung in die Product-ID:
 `0x07d83052` → `0x07D8` = 2008 dezimal → EL2008.
+
+Die **Revision** bleibt bei der Erkennung außen vor, und das ist keine
+Nachlässigkeit: Beckhoff führt Produktvarianten dort, nicht in der Product-ID.
+EL2622 und EL2622-0010 melden beide `0x0a3e3052` und unterscheiden sich nur in
+der Revision (`0x00100000` gegenüber `0x0010000a`). Ihr Prozessabbild ist
+identisch — ein Treiber deckt beide ab, und ein Ersatzteil aus einer jüngeren
+Serie macht die Konfiguration nicht ungültig.
+
+## Klemmen, die am Bus nicht erscheinen
+
+**Passive Klemmen** nehmen nicht am Datenaustausch teil. Beckhoffs eigenes
+Erkennungsmerkmal dafür ist die fehlende Stromaufnahme aus dem E-Bus; in der
+Gerätebeschreibung (ESI) haben sie **keine Product-ID und keine Revision**. Sie
+antworten also nicht auf den Scan, tauchen im Strang nicht auf und zählen bei
+der Position **nicht** mit — anders als der EK1100, der zwar null Byte belegt,
+aber sehr wohl ein Teilnehmer ist.
+
+Passiv sind unter anderem:
+
+| Klemme | Zweck |
+|---|---|
+| EL9011 | Endkappe |
+| EL9100 | Einspeisung 24 V, **ohne** Diagnose |
+| EL9190 | Einspeisung 0–230 V |
+| EL9184 … EL9189 | Potenzialverteilung (darunter EL9186, 8 × 24 V) |
+
+Für sie gibt es **keinen Treiber**, und das wäre auch keiner: ein leerer
+Treiber für ein Gerät, das der Scan nie meldet, würde nur vortäuschen, das
+System kenne die Klemme.
+
+Die Ausnahme ist die **EL9110** — dieselbe Einspeisung *mit* Diagnose. Sie
+nimmt typ. 90 mA aus dem E-Bus, hat die Product-ID `0x23963052` und liefert ein
+Bit `PowerOK`. Sie ist ein vollwertiger Teilnehmer, zählt bei der Position mit
+und hat einen Treiber.
+
+Wer beim Aufbau eine passive Klemme in den Strang setzt, verschiebt die
+Positionen dahinter also **nicht**. Wer eine EL9100 gegen eine EL9110 tauscht,
+verschiebt sie um eins.
 
 ## Rollladenposition
 
