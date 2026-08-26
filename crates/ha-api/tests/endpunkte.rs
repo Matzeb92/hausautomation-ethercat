@@ -3481,3 +3481,95 @@ mod grenzwerte {
         assert_eq!(relais["grenzen"], Value::Null);
     }
 }
+
+/// **Eine Rolle sitzt auf einem Kanal ihrer Wertart.** Ein dimmbares Licht an
+/// einem Bit bekäme jeden Befehl von der Sicherheitsschicht abgewiesen, ein
+/// Fühler an einem Bit meldete ewig „unbekannt" — beides lautlos.
+mod wertarten {
+    use super::*;
+
+    use gemeinsam::{bestueckung_mit_analog, ANALOGAUSGANG};
+
+    async fn benennen(aufbau: &Aufbau, adresse: &str, name: &str) {
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{adresse}/zuordnung"),
+            Some(json!({ "datenpunkt": name })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+    }
+
+    async fn dimmer_anlegen(aufbau: &Aufbau, punkt: &str) -> (StatusCode, Value) {
+        anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Deckenlicht Wohnen",
+                "art": "dimmbares_licht",
+                "datenpunkte": { "stellwert": punkt },
+            })),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn ein_dimmbares_licht_auf_einem_analogausgang_geht() {
+        let aufbau = aufbauen_mit(bestueckung_mit_analog());
+        benennen(&aufbau, ANALOGAUSGANG, "dimmer.wohnen").await;
+
+        let (kode, _) = dimmer_anlegen(&aufbau, "dimmer.wohnen").await;
+
+        assert_eq!(kode, StatusCode::CREATED);
+        let (_, inhalt) = anfragen(
+            &aufbau.router(),
+            "GET",
+            "/api/konfiguration/stimmigkeit",
+            None,
+        )
+        .await;
+        assert_eq!(inhalt["stimmig"], json!(true));
+    }
+
+    /// Derselbe Antrag auf einem Schaltausgang. Die Richtung stimmt, die Art
+    /// nicht — und ohne diese Regel entstünde ein Gerät, das nie reagiert.
+    #[tokio::test]
+    async fn ein_dimmbares_licht_auf_einem_schaltausgang_wird_abgewiesen() {
+        let aufbau = aufbauen_mit(bestueckung_mit_analog());
+        benennen(&aufbau, AUSGANG, "licht.kueche").await;
+
+        let (kode, inhalt) = dimmer_anlegen(&aufbau, "licht.kueche").await;
+
+        assert_eq!(kode, StatusCode::CONFLICT);
+        let fehler = inhalt["fehler"].as_str().unwrap_or_default();
+        assert!(fehler.contains("digital"), "unerwartet: {fehler}");
+        assert!(fehler.contains("analog"), "unerwartet: {fehler}");
+    }
+
+    /// Und umgekehrt: ein gewöhnliches Licht auf einem Analogausgang.
+    #[tokio::test]
+    async fn ein_schaltbares_licht_auf_einem_analogausgang_wird_abgewiesen() {
+        let aufbau = aufbauen_mit(bestueckung_mit_analog());
+        benennen(&aufbau, ANALOGAUSGANG, "dimmer.wohnen").await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Deckenlicht",
+                "art": "licht",
+                "datenpunkte": { "schalten": "dimmer.wohnen" },
+            })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::CONFLICT);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("nicht zu bedienen"));
+    }
+}

@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 
 use ha_geraete::zeitplan::Handlung;
-use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle, Ziel};
+use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Rolle, Wertart, Ziel};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_konfiguration::{Stand, StandGeraet, Verstoss};
 
@@ -43,6 +43,7 @@ pub fn stand_pruefen(stand: &Stand) -> Vec<Verstoss> {
     let antriebe = antriebe_sammeln(stand, &mut verstoesse);
 
     rollen_pruefen(stand, &mut verstoesse);
+    wertarten_pruefen(stand, &mut verstoesse);
     geraete_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     verknuepfungen_gegen_antriebe(stand, &antriebe, &mut verstoesse);
     wandtaster_pruefen(stand, &mut verstoesse);
@@ -486,6 +487,48 @@ fn rollen_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
             ),
         };
         verstoesse.push(Verstoss { kennung, meldung });
+    }
+}
+
+/// Eine Rolle sitzt auf einem Kanal ihrer **Wertart**.
+///
+/// Ein Temperaturgeraet an einem Bit meldete ewig „unbekannt"; ein dimmbares
+/// Licht an einem Schaltausgang bekaeme jeden Befehl von der
+/// Sicherheitsschicht abgewiesen. Beides lautlos — genau die Sorte Zustand,
+/// gegen die es diesen Trichter gibt.
+///
+/// # Warum die Richtung hier nicht noch einmal geprueft wird
+///
+/// Sie wird beim Eintragen geprueft und haengt am Kanal, nicht am Geraet:
+/// `zuordnung_setzen` behaelt die Zeile, und ein Kanal wechselt seine Richtung
+/// nur, wenn im Schaltschrank eine andere Klemme steckt. Genau dann wechselt
+/// er auch seine **Art**, und das faengt diese Regel.
+fn wertarten_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
+    for geraet in &stand.geraete {
+        for (rolle, punkt) in &geraet.rollen {
+            // Eine Rolle, die dieser Programmstand nicht kennt, wird
+            // uebersprungen statt geraten — sie kann nur aus einer neueren
+            // Konfiguration stammen.
+            let Ok(rolle) = Rolle::aus_text(rolle) else {
+                continue;
+            };
+            let erwartet = match rolle.wertart() {
+                Wertart::Digital => "digital",
+                Wertart::Analog => "analog",
+            };
+            if punkt.art == erwartet {
+                continue;
+            }
+
+            verstoesse.push(Verstoss {
+                kennung: format!("wertart-unpassend:{}:{rolle}", geraet.id),
+                meldung: format!(
+                    "„{}“ führt {rolle} auf {}, und der Kanal ist {} statt {erwartet} — \
+                     an ihm ist die Rolle nicht zu bedienen",
+                    geraet.name, punkt.name, punkt.art
+                ),
+            });
+        }
     }
 }
 
