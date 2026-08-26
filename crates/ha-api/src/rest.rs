@@ -1015,6 +1015,7 @@ fn geraet_pruefen(
             .into_iter()
             .map(|rolle| (rolle, DatenpunktId::neu("")))
             .collect(),
+        anwert: None,
     };
     probe.rollen_pruefen()?;
     Ok(())
@@ -1169,6 +1170,8 @@ fn geraet_deuten(zeile: ha_konfiguration::GeraetZeile) -> Result<Geraet, Fehler>
         raum: zeile.raum,
         reihenfolge: zeile.reihenfolge,
         datenpunkte,
+        // Wird in einem eigenen Schritt gefuellt; siehe `Geraet::anwert`.
+        anwert: None,
     })
 }
 
@@ -2581,6 +2584,7 @@ async fn konfiguration_einspielen(
             raum: None,
             reihenfolge: 0,
             datenpunkte: rollen,
+            anwert: None,
         }
         .rollen_pruefen()?;
     }
@@ -2740,6 +2744,7 @@ fn geraete_kode(fehler: &Geraetefehler) -> StatusCode {
         | Geraetefehler::ZielwertUngueltig { .. } => StatusCode::BAD_REQUEST,
         Geraetefehler::NichtSchaltbar(_)
         | Geraetefehler::NichtFahrbar(_)
+        | Geraetefehler::NichtStellbar(_)
         | Geraetefehler::GruppeLeer
         | Geraetefehler::GruppeGemischt(_)
         // Am Antrag stimmt alles; entgegen steht der Zustand der Anlage —

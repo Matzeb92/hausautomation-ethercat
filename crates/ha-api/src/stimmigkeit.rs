@@ -96,6 +96,7 @@ fn szenenschritte_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
         let (moeglich, verlangt) = match Ziel::aus_teilen(&schritt.art, schritt.wert) {
             Ok(Ziel::Schalten(_)) => (art.schaltbar(), "geschaltet"),
             Ok(Ziel::Position(_)) => (art.fahrbar(), "auf eine Position gefahren"),
+            Ok(Ziel::Stellwert(_)) => (art.stellbar(), "auf einen Wert gestellt"),
             // Eine Zielart, die dieser Programmstand nicht kennt, oder ein Wert
             // ausserhalb seiner Bahn. Beides kann nur von Hand oder aus einem
             // neueren Stand hereingekommen sein, und beides bleibt liegen, bis
@@ -467,6 +468,7 @@ fn rollen_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
             raum: None,
             reihenfolge: 0,
             datenpunkte,
+            anwert: None,
         };
         let (kennung, meldung) = match pruefling.rollen_pruefen() {
             Ok(()) => continue,

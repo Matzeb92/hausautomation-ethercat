@@ -25,7 +25,16 @@ use std::error::Error;
 use std::fmt;
 
 use ha_kern::befehl::{Befehl, Fahrt, Hoechstdauer};
-use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
+use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Tausendstel, Wert};
+
+/// Der Wert, den ein stellbares Geraet ohne erinnerten Stand annimmt.
+///
+/// Volle hundert Einheiten — die Kanaleinheit eines Dimmers ist das Prozent.
+/// Dass „voll" nicht heisst „ganz aufgedreht", besorgt die Sicherheitsschicht:
+/// sie kappt auf die Grenzen, die am Kanal stehen. Wer 20–80 % eingetragen hat,
+/// bekommt hier also 80 %, und das ist die richtige Lesart von „an": so hell
+/// wie erlaubt, bis jemand dimmt.
+const VOLLER_ANWERT: Tausendstel = Tausendstel::aus_ganzen(100);
 
 /// Was fuer ein Geraet das ist.
 ///
@@ -50,6 +59,36 @@ pub enum Geraeteart {
     /// entsteht. Hier steht davon nichts: die Fachlogik erzeugt Befehle, sie
     /// begrenzt nicht.
     Rollladen,
+    /// Eine Leuchte an einem **Analogausgang**.
+    ///
+    /// Sie ist [`schaltbar`](Geraeteart::schaltbar) wie jedes Licht — sonst
+    /// fiele sie aus „Alle Lichter", aus jeder Gruppe und aus jeder Szene
+    /// heraus, und dafuer gaebe es keinen fachlichen Grund. „Aus" ist der
+    /// Analogwert null; „an" ist der Wert, der zuletzt eingestellt war und den
+    /// [`Geraet::anwert`] mitbringt.
+    ///
+    /// Zusaetzlich ist sie [`stellbar`](Geraeteart::stellbar): sie nimmt einen
+    /// Wert zwischen den Grenzen an, die am Kanal stehen. Gekappt wird er in
+    /// der Sicherheitsschicht (Regel 5), nicht hier — dieses Crate erzeugt
+    /// Befehle, es begrenzt nicht.
+    DimmbaresLicht,
+    /// Ein Temperaturfuehler an einem **Analogeingang**, PT100 oder PT1000.
+    ///
+    /// Nur Anzeige. Eine Umrechnung braucht er nicht: die Klemme liefert
+    /// bereits Grad, und die Einheit steht seit dem Scan am Kanal. Genau darin
+    /// unterscheidet er sich von [`Geraeteart::Messwert`] — eine zweite Zahl
+    /// fuer dieselbe Sache waere eine Fehlerquelle ohne Nutzen.
+    Temperatur,
+    /// Ein beliebiger Fuehler an einem **Analogeingang**, 0–10 V oder 4–20 mA.
+    ///
+    /// Nur Anzeige, mit einer Umrechnung, die der Nutzer eintraegt: welcher
+    /// Rohbereich welchem Anzeigebereich entspricht, und wie die Groesse
+    /// heisst. Damit sind Wind, Helligkeit und Regen abgedeckt, ohne dass eine
+    /// von ihnen je eine eigene Geraeteart braeuchte.
+    ///
+    /// Die Umrechnung wohnt in [`Messumrechnung`] und wird **oberhalb** des
+    /// Kerns angewandt. Warum, steht dort.
+    Messwert,
 }
 
 impl Geraeteart {
@@ -62,6 +101,9 @@ impl Geraeteart {
             Self::Licht => "licht",
             Self::Sensor => "sensor",
             Self::Rollladen => "rollladen",
+            Self::DimmbaresLicht => "dimmbares_licht",
+            Self::Temperatur => "temperatur",
+            Self::Messwert => "messwert",
         }
     }
 
@@ -70,6 +112,9 @@ impl Geraeteart {
             "licht" => Ok(Self::Licht),
             "sensor" => Ok(Self::Sensor),
             "rollladen" => Ok(Self::Rollladen),
+            "dimmbares_licht" => Ok(Self::DimmbaresLicht),
+            "temperatur" => Ok(Self::Temperatur),
+            "messwert" => Ok(Self::Messwert),
             sonst => Err(Geraetefehler::UnbekannteArt(sonst.to_owned())),
         }
     }
@@ -80,14 +125,19 @@ impl Geraeteart {
             Self::Licht => &[Rolle::Schalten],
             Self::Sensor => &[Rolle::Messwert],
             Self::Rollladen => &[Rolle::Auf, Rolle::Ab],
+            Self::DimmbaresLicht => &[Rolle::Stellwert],
+            Self::Temperatur | Self::Messwert => &[Rolle::Messgroesse],
         }
     }
 
     /// Ob ein Geraet dieser Art sich schalten laesst.
     pub fn schaltbar(self) -> bool {
         match self {
-            Self::Licht => true,
-            Self::Sensor => false,
+            // Ein dimmbares Licht ist ein Licht: „Alle Lichter aus" muss es
+            // mitnehmen. Was dabei hinuntergeht, ist ein Analogwert — siehe
+            // [`Geraet::schaltbefehl`].
+            Self::Licht | Self::DimmbaresLicht => true,
+            Self::Sensor | Self::Temperatur | Self::Messwert => false,
             // Ein Antrieb kennt kein „an": er faehrt, und irgendwann steht er
             // wieder. Siehe [`Geraeteart::fahrbar`].
             Self::Rollladen => false,
@@ -98,7 +148,26 @@ impl Geraeteart {
     pub fn fahrbar(self) -> bool {
         match self {
             Self::Licht | Self::Sensor => false,
+            Self::DimmbaresLicht | Self::Temperatur | Self::Messwert => false,
             Self::Rollladen => true,
+        }
+    }
+
+    /// Ob ein Geraet dieser Art einen **Wert** annimmt statt nur an und aus.
+    ///
+    /// Die dritte Eigenschaft neben [`schaltbar`](Geraeteart::schaltbar) und
+    /// [`fahrbar`](Geraeteart::fahrbar), und sie steht aus demselben Grund
+    /// hier: die Oberflaeche soll den Schieber an einer **Eigenschaft**
+    /// festmachen und nicht an `art === "dimmbares_licht"`. Sonst kostet jede
+    /// spaetere stellbare Art — ein Stellantrieb, ein Luefter — eine Aenderung
+    /// an der Oberflaeche, obwohl sich dort nichts geaendert hat.
+    ///
+    /// Ein Fuehler ist **nicht** stellbar: er meldet, er wird nicht gestellt.
+    pub fn stellbar(self) -> bool {
+        match self {
+            Self::DimmbaresLicht => true,
+            Self::Licht | Self::Sensor | Self::Rollladen => false,
+            Self::Temperatur | Self::Messwert => false,
         }
     }
 }
@@ -124,6 +193,38 @@ pub enum Rolle {
     /// ueber Datenpunkte statt ueber Rollen: die Sicherheitsschicht kennt keine
     /// Geraete.
     Ab,
+    /// Der **Analogausgang**, an dem das Geraet seinen Pegel fuehrt.
+    ///
+    /// Das Gegenstueck zu [`Rolle::Schalten`], eine Schicht feiner: dort ein
+    /// Bit, hier ein Wert. Getrennt und nicht dieselbe Rolle mit zwei
+    /// Bedeutungen, weil das Formular verschiedene Kanaele zur Wahl stellen
+    /// muss — und weil die Sicherheitsschicht einen Schaltbefehl auf einem
+    /// Analogausgang abweist.
+    Stellwert,
+    /// Der **Analogeingang**, den das Geraet meldet.
+    ///
+    /// Das Gegenstueck zu [`Rolle::Messwert`], und aus demselben Grund
+    /// getrennt. Der Name ist nicht `Analogwert`, damit er nicht wie eine
+    /// Aussage ueber die Klemme klingt: was hier haengt, ist eine gemessene
+    /// **Groesse** — Temperatur, Wind, Helligkeit.
+    Messgroesse,
+}
+
+/// Welche Art Wert an einer Rolle haengt.
+///
+/// Der Kern kennt dieselbe Unterscheidung als
+/// [`Kanalart`](ha_kern::quelle::Kanalart), aber ueber Kanaele; hier geht es um
+/// Rollen. Beide muessen zusammenpassen, und geprueft wird das oben, wo Rolle
+/// und Kanal zusammenkommen: ein Temperaturgeraet auf einem Bit meldete sonst
+/// ewig „unbekannt", ein dimmbares Licht auf einem Schaltausgang bekaeme jeden
+/// Befehl abgewiesen — beides lautlos.
+///
+/// Kein `#[non_exhaustive]`: eine dritte Art muss ueberall dort einen
+/// Uebersetzungsfehler ausloesen, wo ueber Werte entschieden wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wertart {
+    Digital,
+    Analog,
 }
 
 impl Rolle {
@@ -133,6 +234,8 @@ impl Rolle {
             Self::Messwert => "messwert",
             Self::Auf => "auf",
             Self::Ab => "ab",
+            Self::Stellwert => "stellwert",
+            Self::Messgroesse => "messgroesse",
         }
     }
 
@@ -142,7 +245,21 @@ impl Rolle {
             "messwert" => Ok(Self::Messwert),
             "auf" => Ok(Self::Auf),
             "ab" => Ok(Self::Ab),
+            "stellwert" => Ok(Self::Stellwert),
+            "messgroesse" => Ok(Self::Messgroesse),
             sonst => Err(Geraetefehler::UnbekannteRolle(sonst.to_owned())),
+        }
+    }
+
+    /// Ob an dieser Rolle ein Bit haengt oder ein stufenloser Wert.
+    ///
+    /// Geprueft wird das beim Anlegen und im Stimmigkeitstrichter, aus
+    /// demselben Grund wie [`Rolle::richtung`]: ein Fuehler an einem Bitkanal
+    /// ist kein Betriebsfehler, sondern ein Konfigurationsfehler.
+    pub fn wertart(self) -> Wertart {
+        match self {
+            Self::Schalten | Self::Messwert | Self::Auf | Self::Ab => Wertart::Digital,
+            Self::Stellwert | Self::Messgroesse => Wertart::Analog,
         }
     }
 
@@ -153,8 +270,8 @@ impl Rolle {
     /// Nutzer sofort sehen — nicht erst, wenn beim Druecken nichts passiert.
     pub fn richtung(self) -> Leserichtung {
         match self {
-            Self::Schalten | Self::Auf | Self::Ab => Leserichtung::Ausgang,
-            Self::Messwert => Leserichtung::Eingang,
+            Self::Schalten | Self::Auf | Self::Ab | Self::Stellwert => Leserichtung::Ausgang,
+            Self::Messwert | Self::Messgroesse => Leserichtung::Eingang,
         }
     }
 }
@@ -174,6 +291,28 @@ pub struct Geraet {
     pub raum: Option<i64>,
     pub reihenfolge: i64,
     pub datenpunkte: BTreeMap<Rolle, DatenpunktId>,
+    /// Der Wert, den ein [stellbares](Geraeteart::stellbar) Geraet beim
+    /// Einschalten annimmt — was zuletzt eingestellt war.
+    ///
+    /// # Warum das am Geraet steht und nicht am Befehl
+    ///
+    /// Weil sonst jeder Aufrufer von [`Geraet::schaltbefehl`] ihn mitbringen
+    /// muesste, auch die, die nie dimmen: die Gruppe, die Szene, der
+    /// Zentralbefehl, der Zeitplan. So bleibt die ganze befehlserzeugende
+    /// Schnittstelle unveraendert, und wer ein Geraet laedt, fuellt nebenbei
+    /// eine Spalte mehr.
+    ///
+    /// # Warum er nicht hier entsteht
+    ///
+    /// Er ist eine **Beobachtung** und keine Konfiguration — was heute abend
+    /// eingestellt war, nicht was der Nutzer ueber seine Anlage weiss. Wo er
+    /// herkommt, entscheidet die Bedien-Welt; dieses Crate bekommt ihn
+    /// gereicht.
+    ///
+    /// `None` heisst „noch nie eingestellt". Dann gilt beim Einschalten der
+    /// **volle** Wert: an heisst so hell wie erlaubt, bis jemand dimmt. Gekappt
+    /// wird er ohnehin in der Sicherheitsschicht.
+    pub anwert: Option<Tausendstel>,
 }
 
 impl Geraet {
@@ -184,7 +323,18 @@ impl Geraet {
     /// Bedienung aus der Diagnose oder vom Panel. Dieses Crate besitzt kein
     /// `Schreibrecht` und kann keines herstellen; ein Weg an der
     /// Sicherheitsschicht vorbei liesse sich hier gar nicht hinschreiben.
+    /// Fuer ein **stellbares** Geraet ist „an" der Wert aus
+    /// [`Geraet::anwert`] und „aus" die Null. Nicht der volle Ausschlag: wer
+    /// gestern auf 30 % gedimmt hat, will beim Einschalten nicht geblendet
+    /// werden. Ohne erinnerten Wert gilt voll — siehe dort.
     pub fn schaltbefehl(&self, an: bool) -> Result<Befehl, Geraetefehler> {
+        if self.art.stellbar() {
+            return self.stellbefehl(if an {
+                self.anwert.unwrap_or(VOLLER_ANWERT)
+            } else {
+                Tausendstel::NULL
+            });
+        }
         if !self.art.schaltbar() {
             return Err(Geraetefehler::NichtSchaltbar(self.art));
         }
@@ -197,6 +347,35 @@ impl Geraet {
         Ok(Befehl::Schalten {
             datenpunkt: datenpunkt.clone(),
             wert: Wert::Digital(an),
+        })
+    }
+
+    /// Der Befehl, mit dem dieses Geraet einen **Pegel** annimmt.
+    ///
+    /// Erzeugt nur den Befehl, wie [`Geraet::schaltbefehl`]. Ob der Wert
+    /// zulaessig ist, entscheidet die Sicherheitsschicht: sie kappt ihn auf die
+    /// Grenzen, die am Kanal stehen, und weist ihn ganz ab, wenn dort keine
+    /// stehen (Sicherheitsregel 5). Hier steht keine dieser Regeln, und sie
+    /// liesse sich hier auch nicht umgehen — dieses Crate besitzt kein
+    /// `Schreibrecht`.
+    ///
+    /// Es ist dieselbe [`Befehl::Schalten`]-Variante wie beim Licht, nur mit
+    /// einem anderen [`Wert`]. Ein eigener Befehl waere eine zweite Einmuendung
+    /// in die Sicherheitsschicht fuer dieselbe Sache: einen Ausgang auf einen
+    /// Wert bringen.
+    pub fn stellbefehl(&self, wert: Tausendstel) -> Result<Befehl, Geraetefehler> {
+        if !self.art.stellbar() {
+            return Err(Geraetefehler::NichtStellbar(self.art));
+        }
+
+        let datenpunkt = self
+            .datenpunkte
+            .get(&Rolle::Stellwert)
+            .ok_or(Geraetefehler::RolleFehlt(Rolle::Stellwert))?;
+
+        Ok(Befehl::Schalten {
+            datenpunkt: datenpunkt.clone(),
+            wert: Wert::Analog(wert),
         })
     }
 
@@ -399,6 +578,13 @@ pub enum Ziel {
     /// Dieselbe Einheit wie `antriebsposition` und aus demselben Grund: sie
     /// bleibt richtig, wenn jemand die Fahrdauer nachmisst.
     Position(u16),
+    /// Ein Pegel in **Tausendsteln der Kanaleinheit**.
+    ///
+    /// Nicht `Schalten(true)` mit einer Helligkeit daneben: eine Szene
+    /// „Fernsehen" will 20 % und nicht „an, und zwar so hell wie zuletzt".
+    /// Der erinnerte Wert ist eine Beobachtung von heute abend, ein Szenenziel
+    /// eine Festlegung — sie duerfen nicht dieselbe Angabe sein.
+    Stellwert(Tausendstel),
 }
 
 impl Ziel {
@@ -407,6 +593,7 @@ impl Ziel {
         match self {
             Self::Schalten(_) => "schalten",
             Self::Position(_) => "position",
+            Self::Stellwert(_) => "stellwert",
         }
     }
 
@@ -415,6 +602,7 @@ impl Ziel {
         match self {
             Self::Schalten(an) => i64::from(an),
             Self::Position(promille) => i64::from(promille),
+            Self::Stellwert(tausendstel) => i64::from(tausendstel.tausendstel()),
         }
     }
 
@@ -429,7 +617,22 @@ impl Ziel {
             "schalten" => Ok(Self::Schalten(wert != 0)),
             "position" => match u16::try_from(wert) {
                 Ok(promille) if promille <= 1000 => Ok(Self::Position(promille)),
-                _ => Err(Geraetefehler::ZielwertUngueltig { art: "position", wert }),
+                _ => Err(Geraetefehler::ZielwertUngueltig {
+                    art: "position",
+                    wert,
+                }),
+            },
+            // Anders als bei der Position gibt es hier keine Bahn, gegen die
+            // sich pruefen liesse: welcher Bereich gilt, steht am Kanal, und
+            // den kennt dieses Crate nicht. Gekappt wird ohnehin in der
+            // Sicherheitsschicht. Abgewiesen wird nur, was nicht einmal in die
+            // Zahl passt.
+            "stellwert" => match i32::try_from(wert) {
+                Ok(tausendstel) => Ok(Self::Stellwert(Tausendstel::neu(tausendstel))),
+                Err(_) => Err(Geraetefehler::ZielwertUngueltig {
+                    art: "stellwert",
+                    wert,
+                }),
             },
             sonst => Err(Geraetefehler::UnbekanntesZiel(sonst.to_owned())),
         }
@@ -470,10 +673,110 @@ impl Szene {
                 let befehl = match ziel {
                     Ziel::Schalten(an) => geraet.schaltbefehl(*an),
                     Ziel::Position(promille) => geraet.fahrzielbefehl(*promille),
+                    Ziel::Stellwert(wert) => geraet.stellbefehl(*wert),
                 };
                 (geraet.id, befehl)
             })
             .collect()
+    }
+}
+
+/// Wie aus dem Wert am Draht die Zahl auf der Kachel wird.
+///
+/// Ein Windgeber liefert 0–10 V und meint 0–30 m/s. Beides sind Tausendstel:
+/// links die der **Kanaleinheit** (bei 0–10 V also Prozent), rechts die der
+/// **Anzeigeeinheit**, deren Namen der Nutzer eintraegt.
+///
+/// # Warum das hier liegt und nicht im Treiber
+///
+/// Weil es zwei Umrechnungen sind und nur eine davon Hardware ist.
+///
+/// - **Rohwert → Kanaleinheit** macht der Klemmentreiber: ein Digit der EL3204
+///   ist 0,1 °C, 32767 der EL4004 sind 10 V. Das steht in der Klemme, niemand
+///   kann es verstellen, und es aendert sich nur, wenn eine andere Klemme im
+///   Strang steckt.
+/// - **Kanaleinheit → Anzeige** traegt der Nutzer ein. Es ist eine Aussage
+///   ueber den Fuehler am Draht und damit Konfiguration.
+///
+/// Die Trennlinie ist, **wer die Zahl aendern darf**, und daran haengt eine
+/// Sicherheitszusage: die Grenzwerte aus Regel 5 stehen in der Kanaleinheit und
+/// werden in der Sicherheitsschicht erzwungen. Laege die Umrechnung darunter,
+/// verschoebe ein Tippfehler im Feld „Anzeigebereich" eine Grenze, die einen
+/// echten Ausgang begrenzt. Und der Kern deutet keine Einheiten — so wenig wie
+/// eine Kanaladresse oder einen Klemmentyp.
+///
+/// # Warum eine Temperatur keine braucht
+///
+/// Die Klemme liefert schon Grad, und die Einheit steht seit dem Scan am Kanal.
+/// Eine Umrechnung waere eine zweite Zahl fuer dieselbe Sache — genau der
+/// Unterschied zwischen [`Geraeteart::Temperatur`] und
+/// [`Geraeteart::Messwert`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Messumrechnung {
+    roh_min: Tausendstel,
+    roh_max: Tausendstel,
+    anzeige_min: Tausendstel,
+    anzeige_max: Tausendstel,
+}
+
+impl Messumrechnung {
+    /// `None`, wenn der Rohbereich keine Breite hat.
+    ///
+    /// Ein Bereich `4 V bis 4 V` waere keine Abbildung, sondern eine Division
+    /// durch null: jeder Messwert bekaeme dieselbe Anzeige, und welche, waere
+    /// Zufall. Abgewiesen statt zurechtgebogen — dieselbe Haltung wie bei
+    /// [`Analoggrenze`](ha_kern::analog::Analoggrenze).
+    ///
+    /// Der **Anzeigebereich** darf dagegen fallend sein: 4–20 mA auf 100–0 %
+    /// ist ein gewoehnlicher Fuehler und keine Falscheingabe.
+    pub fn neu(
+        roh_min: Tausendstel,
+        roh_max: Tausendstel,
+        anzeige_min: Tausendstel,
+        anzeige_max: Tausendstel,
+    ) -> Option<Self> {
+        (roh_min != roh_max).then_some(Self {
+            roh_min,
+            roh_max,
+            anzeige_min,
+            anzeige_max,
+        })
+    }
+
+    pub fn roh_min(&self) -> Tausendstel {
+        self.roh_min
+    }
+
+    pub fn roh_max(&self) -> Tausendstel {
+        self.roh_max
+    }
+
+    pub fn anzeige_min(&self) -> Tausendstel {
+        self.anzeige_min
+    }
+
+    pub fn anzeige_max(&self) -> Tausendstel {
+        self.anzeige_max
+    }
+
+    /// Rechnet einen gemessenen Wert in die Anzeigeeinheit um.
+    ///
+    /// **Nicht gekappt.** Ein Fuehler, der ueber seinen Bereich hinausgeht,
+    /// sagt damit etwas — bei 10,2 V ist entweder mehr Wind, als der Geber
+    /// abbilden kann, oder etwas stimmt mit der Verdrahtung nicht. Eine
+    /// stillschweigend auf 30 m/s gekappte Zahl saehe aus wie eine Messung.
+    ///
+    /// Gerechnet wird in `i64` und ganzzahlig, wie ueberall bei
+    /// [`Tausendstel`]: gesaettigt statt umlaufend, damit aus „viel zu viel"
+    /// nie ein kleiner Wert wird.
+    pub fn rechnen(&self, gemessen: Tausendstel) -> Tausendstel {
+        let strecke = i64::from(gemessen.tausendstel()) - i64::from(self.roh_min.tausendstel());
+        let breite = i64::from(self.roh_max.tausendstel()) - i64::from(self.roh_min.tausendstel());
+        let spanne =
+            i64::from(self.anzeige_max.tausendstel()) - i64::from(self.anzeige_min.tausendstel());
+
+        let anzeige = i64::from(self.anzeige_min.tausendstel()) + strecke * spanne / breite;
+        Tausendstel::neu(anzeige.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 }
 
@@ -486,6 +789,9 @@ pub enum Geraetefehler {
     NichtSchaltbar(Geraeteart),
     /// Diese Geraeteart laesst sich nicht fahren — alles ohne Antrieb.
     NichtFahrbar(Geraeteart),
+    /// Diese Geraeteart nimmt keinen Wert an — ein gewoehnliches Licht, ein
+    /// Fuehler.
+    NichtStellbar(Geraeteart),
     /// Dem Geraet fehlt ein Datenpunkt, den seine Art braucht.
     RolleFehlt(Rolle),
     /// Diese Rolle gehoert nicht zu dieser Geraeteart.
@@ -509,7 +815,10 @@ pub enum Geraetefehler {
     /// Ein Szenenschritt nennt eine Zielart, die es (noch) nicht gibt.
     UnbekanntesZiel(String),
     /// Der Zielwert liegt ausserhalb dessen, was seine Art zulaesst.
-    ZielwertUngueltig { art: &'static str, wert: i64 },
+    ZielwertUngueltig {
+        art: &'static str,
+        wert: i64,
+    },
     /// Ein Ziel verlangt eine Position, und die des Antriebs ist unbekannt.
     ///
     /// Sie wird nach einer Referenzfahrt wieder bekannt; bis dahin gibt es
@@ -530,6 +839,11 @@ impl fmt::Display for Geraetefehler {
             Self::NichtFahrbar(art) => write!(
                 f,
                 "ein Gerät der Art {} lässt sich nicht fahren",
+                art.als_text()
+            ),
+            Self::NichtStellbar(art) => write!(
+                f,
+                "ein Gerät der Art {} nimmt keinen Wert an",
                 art.als_text()
             ),
             Self::RolleFehlt(rolle) => write!(f, "dem Gerät fehlt der Datenpunkt für {rolle}"),
@@ -581,6 +895,7 @@ mod tests {
             raum: Some(1),
             reihenfolge: 0,
             datenpunkte: BTreeMap::from([(Rolle::Schalten, DatenpunktId::neu("licht.kueche"))]),
+            anwert: None,
         }
     }
 
@@ -667,6 +982,7 @@ mod tests {
                 (Rolle::Auf, DatenpunktId::neu("rollladen.sued.auf")),
                 (Rolle::Ab, DatenpunktId::neu("rollladen.sued.ab")),
             ]),
+            anwert: None,
         }
     }
 
@@ -894,10 +1210,7 @@ mod tests {
             Ziel::Position(0),
             Ziel::Position(1000),
         ] {
-            assert_eq!(
-                Ziel::aus_teilen(ziel.art_als_text(), ziel.wert()),
-                Ok(ziel)
-            );
+            assert_eq!(Ziel::aus_teilen(ziel.art_als_text(), ziel.wert()), Ok(ziel));
         }
     }
 
@@ -918,5 +1231,263 @@ mod tests {
             Ziel::aus_teilen("dimmen", 50),
             Err(Geraetefehler::UnbekanntesZiel(_))
         ));
+    }
+
+    /// Die drei Gerätearten aus Phase 5.
+    mod analog {
+        use super::*;
+
+        fn dimmer(anwert: Option<i32>) -> Geraet {
+            Geraet {
+                id: 3,
+                name: String::from("Deckenlicht Wohnen"),
+                art: Geraeteart::DimmbaresLicht,
+                raum: Some(1),
+                reihenfolge: 0,
+                datenpunkte: BTreeMap::from([(
+                    Rolle::Stellwert,
+                    DatenpunktId::neu("dimmer.wohnen"),
+                )]),
+                anwert: anwert.map(Tausendstel::neu),
+            }
+        }
+
+        fn fuehler(art: Geraeteart) -> Geraet {
+            Geraet {
+                id: 4,
+                name: String::from("Aussentemperatur"),
+                art,
+                raum: None,
+                reihenfolge: 0,
+                datenpunkte: BTreeMap::from([(
+                    Rolle::Messgroesse,
+                    DatenpunktId::neu("temperatur.aussen"),
+                )]),
+                anwert: None,
+            }
+        }
+
+        /// **Der Fall aus dem Auftrag:** nach dem Anschalten wird nicht auf
+        /// hundert Prozent gesprungen.
+        #[test]
+        fn an_heisst_der_zuletzt_eingestellte_wert() {
+            let befehl = dimmer(Some(30_000))
+                .schaltbefehl(true)
+                .expect("ein Dimmer ist schaltbar");
+
+            assert_eq!(
+                befehl,
+                Befehl::Schalten {
+                    datenpunkt: DatenpunktId::neu("dimmer.wohnen"),
+                    wert: Wert::Analog(Tausendstel::neu(30_000)),
+                }
+            );
+        }
+
+        /// Ohne erinnerten Wert der volle — gekappt wird er in der
+        /// Sicherheitsschicht, und „an" heisst dann so hell wie erlaubt.
+        #[test]
+        fn ohne_erinnerten_wert_gilt_voll() {
+            let Befehl::Schalten { wert, .. } = dimmer(None).schaltbefehl(true).expect("schaltbar")
+            else {
+                panic!("ein Dimmer erzeugt einen Schaltbefehl");
+            };
+            assert_eq!(wert, Wert::Analog(Tausendstel::aus_ganzen(100)));
+        }
+
+        /// Aus ist der Analogwert null und **kein** `Digital(false)`: die
+        /// Quelle kann an einem Wortkanal kein Bit schreiben.
+        #[test]
+        fn aus_ist_die_analoge_null() {
+            let Befehl::Schalten { wert, .. } =
+                dimmer(Some(30_000)).schaltbefehl(false).expect("schaltbar")
+            else {
+                panic!("ein Dimmer erzeugt einen Schaltbefehl");
+            };
+            assert_eq!(wert, Wert::Analog(Tausendstel::NULL));
+        }
+
+        /// Ein Dimmer ist ein Licht: „Alle Lichter aus" nimmt ihn mit.
+        #[test]
+        fn ein_dimmbares_licht_ist_schaltbar_und_stellbar() {
+            assert!(Geraeteart::DimmbaresLicht.schaltbar());
+            assert!(Geraeteart::DimmbaresLicht.stellbar());
+            assert!(!Geraeteart::DimmbaresLicht.fahrbar());
+
+            // Und ein gewoehnliches Licht bleibt, was es war.
+            assert!(Geraeteart::Licht.schaltbar());
+            assert!(!Geraeteart::Licht.stellbar());
+        }
+
+        /// Ein Fuehler meldet, er wird nicht gestellt.
+        #[test]
+        fn ein_fuehler_nimmt_nichts_an() {
+            for art in [Geraeteart::Temperatur, Geraeteart::Messwert] {
+                assert!(!art.schaltbar(), "{art:?} ist schaltbar");
+                assert!(!art.stellbar(), "{art:?} ist stellbar");
+                assert!(!art.fahrbar(), "{art:?} ist fahrbar");
+            }
+
+            assert_eq!(
+                fuehler(Geraeteart::Temperatur).stellbefehl(Tausendstel::neu(1)),
+                Err(Geraetefehler::NichtStellbar(Geraeteart::Temperatur))
+            );
+        }
+
+        /// Ein gewoehnliches Licht nimmt keinen Wert an — es hat nichts
+        /// dazwischen.
+        #[test]
+        fn ein_schaltausgang_nimmt_keinen_stellbefehl() {
+            assert_eq!(
+                licht().stellbefehl(Tausendstel::aus_ganzen(50)),
+                Err(Geraetefehler::NichtStellbar(Geraeteart::Licht))
+            );
+        }
+
+        /// Die Rollen der neuen Arten: Richtung **und** Wertart.
+        #[test]
+        fn die_neuen_rollen_kennen_ihre_wertart() {
+            assert_eq!(Rolle::Stellwert.richtung(), Leserichtung::Ausgang);
+            assert_eq!(Rolle::Messgroesse.richtung(), Leserichtung::Eingang);
+            assert_eq!(Rolle::Stellwert.wertart(), Wertart::Analog);
+            assert_eq!(Rolle::Messgroesse.wertart(), Wertart::Analog);
+
+            // Die alten bleiben digital — ein Sensor haengt weiter an einem Bit.
+            assert_eq!(Rolle::Schalten.wertart(), Wertart::Digital);
+            assert_eq!(Rolle::Messwert.wertart(), Wertart::Digital);
+        }
+
+        #[test]
+        fn jede_neue_art_verlangt_genau_ihre_rolle() {
+            dimmer(None).rollen_pruefen().expect("Stellwert steht");
+            fuehler(Geraeteart::Temperatur)
+                .rollen_pruefen()
+                .expect("Messgroesse steht");
+            fuehler(Geraeteart::Messwert)
+                .rollen_pruefen()
+                .expect("Messgroesse steht");
+
+            // Und keine fremde dazu.
+            let mut falsch = dimmer(None);
+            falsch
+                .datenpunkte
+                .insert(Rolle::Schalten, DatenpunktId::neu("licht.kueche"));
+            assert_eq!(
+                falsch.rollen_pruefen(),
+                Err(Geraetefehler::RolleUnpassend {
+                    art: Geraeteart::DimmbaresLicht,
+                    rolle: Rolle::Schalten,
+                })
+            );
+        }
+
+        #[test]
+        fn jede_art_geht_als_text_hin_und_zurueck() {
+            for art in [
+                Geraeteart::DimmbaresLicht,
+                Geraeteart::Temperatur,
+                Geraeteart::Messwert,
+            ] {
+                assert_eq!(Geraeteart::aus_text(art.als_text()), Ok(art));
+            }
+            for rolle in [Rolle::Stellwert, Rolle::Messgroesse] {
+                assert_eq!(Rolle::aus_text(rolle.als_text()), Ok(rolle));
+            }
+        }
+
+        #[test]
+        fn ein_stellwert_als_szenenziel_geht_hin_und_zurueck() {
+            let ziel = Ziel::Stellwert(Tausendstel::neu(20_000));
+            assert_eq!(ziel.art_als_text(), "stellwert");
+            assert_eq!(ziel.wert(), 20_000);
+            assert_eq!(Ziel::aus_teilen("stellwert", 20_000), Ok(ziel));
+
+            // Und er erzeugt den Befehl, den er verspricht.
+            let befehl = Szene {
+                id: 1,
+                name: String::from("Fernsehen"),
+                schritte: vec![(dimmer(Some(80_000)), ziel)],
+            }
+            .befehle();
+            assert_eq!(
+                befehl[0].1,
+                Ok(Befehl::Schalten {
+                    datenpunkt: DatenpunktId::neu("dimmer.wohnen"),
+                    wert: Wert::Analog(Tausendstel::neu(20_000)),
+                })
+            );
+        }
+
+        // ----- Die Umrechnung -------------------------------------------
+
+        /// Der Windgeber aus dem Auftrag: 0–10 V auf 0–30 m/s. Die
+        /// Kanaleinheit von 0–10 V ist das Prozent.
+        fn windgeber() -> Messumrechnung {
+            Messumrechnung::neu(
+                Tausendstel::NULL,
+                Tausendstel::aus_ganzen(100),
+                Tausendstel::NULL,
+                Tausendstel::aus_ganzen(30),
+            )
+            .expect("der Rohbereich hat Breite")
+        }
+
+        #[test]
+        fn die_umrechnung_bildet_den_bereich_ab() {
+            let geber = windgeber();
+            assert_eq!(geber.rechnen(Tausendstel::NULL), Tausendstel::NULL);
+            assert_eq!(
+                geber.rechnen(Tausendstel::aus_ganzen(50)),
+                Tausendstel::aus_ganzen(15)
+            );
+            assert_eq!(
+                geber.rechnen(Tausendstel::aus_ganzen(100)),
+                Tausendstel::aus_ganzen(30)
+            );
+        }
+
+        /// Ein Fuehler, der ueber seinen Bereich hinausgeht, sagt damit etwas.
+        /// Eine still gekappte Zahl saehe aus wie eine Messung.
+        #[test]
+        fn ueber_den_bereich_hinaus_wird_nicht_gekappt() {
+            assert_eq!(
+                windgeber().rechnen(Tausendstel::aus_ganzen(110)),
+                Tausendstel::aus_ganzen(33)
+            );
+        }
+
+        /// 4–20 mA auf 100–0 % ist ein gewoehnlicher Fuehler.
+        #[test]
+        fn ein_fallender_anzeigebereich_ist_erlaubt() {
+            let geber = Messumrechnung::neu(
+                Tausendstel::aus_ganzen(20),
+                Tausendstel::aus_ganzen(100),
+                Tausendstel::aus_ganzen(100),
+                Tausendstel::NULL,
+            )
+            .expect("der Rohbereich hat Breite");
+
+            assert_eq!(
+                geber.rechnen(Tausendstel::aus_ganzen(20)),
+                Tausendstel::aus_ganzen(100)
+            );
+            assert_eq!(
+                geber.rechnen(Tausendstel::aus_ganzen(60)),
+                Tausendstel::aus_ganzen(50)
+            );
+        }
+
+        /// Ein Rohbereich ohne Breite waere keine Abbildung, sondern eine
+        /// Division durch null.
+        #[test]
+        fn ein_rohbereich_ohne_breite_ist_keine_umrechnung() {
+            assert!(Messumrechnung::neu(
+                Tausendstel::aus_ganzen(4),
+                Tausendstel::aus_ganzen(4),
+                Tausendstel::NULL,
+                Tausendstel::aus_ganzen(30),
+            )
+            .is_none());
+        }
     }
 }
