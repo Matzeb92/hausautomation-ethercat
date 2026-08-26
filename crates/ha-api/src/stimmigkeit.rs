@@ -210,6 +210,7 @@ fn zeitplaene_pruefen(stand: &Stand, verstoesse: &mut Vec<Verstoss>) {
             Ok(Handlung::Schalten(_)) => (art.schaltbar(), "geschaltet"),
             Ok(Handlung::Position(_)) => (art.fahrbar(), "auf eine Position gefahren"),
             Ok(Handlung::Fahren(_)) => (art.fahrbar(), "gefahren"),
+            Ok(Handlung::Stellwert(_)) => (art.stellbar(), "auf einen Wert gestellt"),
             Err(fehler) => {
                 verstoesse.push(Verstoss {
                     kennung: format!("zeitplan-handlung-unlesbar:{}", zeitplan.id),

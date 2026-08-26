@@ -3573,3 +3573,173 @@ mod wertarten {
             .contains("nicht zu bedienen"));
     }
 }
+
+/// Die Umrechnung eines Meßwertgeräts, und was `/api/geraete` darüber sagt.
+mod umrechnung {
+    use super::*;
+
+    use gemeinsam::bestueckung_mit_analog;
+
+    const FUEHLER: &str = "mock.p4.k1";
+
+    /// Eine Anlage mit einem Meßwertgerät am analogen Eingang.
+    async fn mit_fuehler() -> (Aufbau, i64) {
+        let aufbau = aufbauen_mit(bestueckung_mit_analog());
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{FUEHLER}/zuordnung"),
+            Some(json!({ "datenpunkt": "wind.dach" })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+
+        let (kode, geraet) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Wind",
+                "art": "messwert",
+                "datenpunkte": { "messgroesse": "wind.dach" },
+            })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CREATED, "{geraet}");
+        let id = geraet["id"].as_i64().expect("Nummer");
+        (aufbau, id)
+    }
+
+    async fn analogblock(aufbau: &Aufbau) -> Value {
+        let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        assert_eq!(kode, StatusCode::OK);
+        inhalt["geraete"][0]["analog"].clone()
+    }
+
+    /// Ohne Umrechnung zeigt das Gerät den Wert seines Kanals — und sagt, in
+    /// welcher Einheit der steht.
+    #[tokio::test]
+    async fn ohne_umrechnung_steht_die_kanaleinheit_da() {
+        let (aufbau, _) = mit_fuehler().await;
+
+        let analog = analogblock(&aufbau).await;
+
+        assert_eq!(analog["einheit"], json!("°C"));
+        assert_eq!(analog["richtung"], json!("eingang"));
+        assert_eq!(analog["umrechnung"], Value::Null);
+        assert_eq!(analog["anzeige_einheit"], Value::Null);
+        // Ein Eingang hat keine Grenzwerte — an ihm ist nichts zu begrenzen.
+        assert_eq!(analog["grenzen"], Value::Null);
+    }
+
+    /// Eingetragen, nachgelesen, zurückgenommen — samt Herkunft und Tag.
+    #[tokio::test]
+    async fn eine_umrechnung_laesst_sich_setzen_und_zuruecknehmen() {
+        let (aufbau, id) = mit_fuehler().await;
+        let vorher = aufbau.bedienwelt.konfigurationszaehler_fuer_test();
+
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/geraete/{id}/umrechnung"),
+            Some(json!({
+                "einheit": "m/s",
+                "roh_min": 0,
+                "roh_max": 100_000,
+                "anzeige_min": 0,
+                "anzeige_max": 30_000,
+                "herkunft": "gemessen",
+            })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+        // Die Kachel muß neu beschriftet werden, also erfährt die Bedienseite
+        // davon — auch wenn den Zyklus nichts davon angeht.
+        assert_ne!(
+            aufbau.bedienwelt.konfigurationszaehler_fuer_test(),
+            vorher,
+            "die Änderung ist an keiner Stelle sichtbar geworden"
+        );
+
+        let analog = analogblock(&aufbau).await;
+        assert_eq!(analog["anzeige_einheit"], json!("m/s"));
+        assert_eq!(analog["umrechnung"]["anzeige_max"], json!(30_000));
+        assert_eq!(analog["umrechnung"]["herkunft"], json!("gemessen"));
+        assert!(
+            analog["umrechnung"]["seit"].is_string(),
+            "die Umrechnung trägt kein Datum"
+        );
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "DELETE",
+            &format!("/api/geraete/{id}/umrechnung"),
+            None,
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+        assert!(inhalt["hinweis"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Kanal"));
+        assert_eq!(analogblock(&aufbau).await["umrechnung"], Value::Null);
+    }
+
+    /// Ein Rohbereich ohne Breite wäre eine Division durch null — 400, denn am
+    /// Antrag stimmt etwas nicht.
+    #[tokio::test]
+    async fn ein_rohbereich_ohne_breite_wird_abgewiesen() {
+        let (aufbau, id) = mit_fuehler().await;
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/geraete/{id}/umrechnung"),
+            Some(json!({
+                "einheit": "m/s",
+                "roh_min": 4_000,
+                "roh_max": 4_000,
+                "anzeige_min": 0,
+                "anzeige_max": 30_000,
+            })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Rohbereich"));
+    }
+
+    /// Ein Gerät, das an keinem Analogkanal hängt, hat keinen Block — und die
+    /// Oberfläche muß nicht raten, ob sie eine Zahl anzeigen soll.
+    #[tokio::test]
+    async fn ein_gewoehnliches_licht_hat_keinen_analogblock() {
+        let aufbau = aufbauen_mit(bestueckung_mit_analog());
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{AUSGANG}/zuordnung"),
+            Some(json!({ "datenpunkt": "licht.kueche" })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "POST",
+            "/api/geraete",
+            Some(json!({
+                "name": "Deckenlicht",
+                "art": "licht",
+                "datenpunkte": { "schalten": "licht.kueche" },
+            })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::CREATED);
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/geraete", None).await;
+        assert_eq!(inhalt["geraete"][0]["analog"], Value::Null);
+        assert_eq!(inhalt["geraete"][0]["stellbar"], json!(false));
+    }
+}

@@ -400,6 +400,7 @@ fn befehle_bauen(welt: &Bedienwelt, zeitplan: &Zeitplan) -> Result<Vec<Posten>, 
                 Handlung::Fahren(richtung) => {
                     geraet.fahrbefehl(Fahrt::from(richtung), Hoechstdauer::Voll)
                 }
+                Handlung::Stellwert(wert) => geraet.stellbefehl(wert),
             };
             Ok(vec![(geraet.name, befehl)])
         }
@@ -418,6 +419,7 @@ fn befehle_bauen(welt: &Bedienwelt, zeitplan: &Zeitplan) -> Result<Vec<Posten>, 
                 Handlung::Fahren(richtung) => {
                     gruppe.fahrbefehle(Fahrt::from(richtung), Hoechstdauer::Voll)
                 }
+                Handlung::Stellwert(wert) => gruppe.stellbefehle(wert),
             }?;
             Ok(befehle
                 .into_iter()

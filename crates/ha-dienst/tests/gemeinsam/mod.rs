@@ -35,6 +35,9 @@ pub const AUSGANG: &str = "mock.p2.k1";
 /// Kanal 1 der analogen Ausgangsklemme aus
 /// [`aufbauen_mit_analogausgang`].
 pub const ANALOGAUSGANG: &str = "mock.p3.k1";
+/// Der Name, unter dem dieser Kanal benannt wird, und zugleich der Datenpunkt
+/// des dimmbaren Lichts, das darauf steht.
+pub const DIMMER: &str = "dimmer.wohnen";
 pub const ANDERER_AUSGANG: &str = "mock.p2.k2";
 
 /// Taktzeit, mit der die Laufzeit faehrt. Hier steht sie, damit Mock und Test
@@ -429,8 +432,9 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
 /// Sicherheitsschicht stellte, prueft die Regel, aber nicht den Weg dorthin.
 ///
 /// `bereich` ist `None` fuer einen Ausgang, fuer den nie jemand Grenzen
-/// eingetragen hat.
-pub fn aufbauen_mit_analogausgang(bereich: Option<(i32, i32)>) -> Anlage {
+/// eingetragen hat; `anwert` ist die erinnerte Helligkeit aus einem frueheren
+/// Abend, `None` fuer ein Licht, das noch nie gedimmt wurde.
+pub fn aufbauen_mit_analogausgang(bereich: Option<(i32, i32)>, anwert: Option<i32>) -> Anlage {
     let bestueckung = Bestueckung::beispiel().mit(Klemmenbestueckung::analog(
         "EL4004",
         Leserichtung::Ausgang,
@@ -454,12 +458,30 @@ pub fn aufbauen_mit_analogausgang(bereich: Option<(i32, i32)>) -> Anlage {
         .scan_sichern(bus_id, &funde, 0)
         .expect("Scan sichern");
     konfiguration
-        .zuordnung_setzen(ANALOGAUSGANG, "dimmer.wohnen", None)
+        .zuordnung_setzen(ANALOGAUSGANG, DIMMER, None)
         .expect("Analogausgang benennen");
     if let Some((min, max)) = bereich {
         konfiguration
             .kanal_grenzen_setzen(ANALOGAUSGANG, Some((min, max)))
             .expect("Grenzen eintragen");
+    }
+    // Wie der Nutzer es in der Oberflaeche taete: benennen, dann daraus ein
+    // dimmbares Licht machen. Es steht auch fuer die Tests da, die den Kanal
+    // unmittelbar bedienen — ein Geraet mehr aendert an dessen Weg nichts.
+    let geraet = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht Wohnen",
+            "dimmbares_licht",
+            None,
+            &std::collections::BTreeMap::from([(String::from("stellwert"), String::from(DIMMER))]),
+        )
+        .expect("dimmbares Licht anlegen");
+    // Was ein frueherer Abend hinterlassen hat. Ohne ihn faellt „an" auf den
+    // vollen Wert zurueck — auch das ist ein Fall, den ein Test braucht.
+    if let Some(tausendstel) = anwert {
+        konfiguration
+            .dimmwert_sichern(geraet, tausendstel, 1_000)
+            .expect("erinnerte Helligkeit");
     }
 
     let zuordnung = konfiguration

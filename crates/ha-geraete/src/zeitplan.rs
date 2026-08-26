@@ -25,6 +25,7 @@ use crate::astro::{self, Ort, Sonnenereignis};
 use crate::ortszeit::{Kalendertag, Ortszeit, Wochentag};
 use crate::Geraetefehler;
 use ha_kern::befehl::Fahrtrichtung;
+use ha_kern::datenpunkt::Tausendstel;
 
 /// Wie lange eine verpasste Ausloesung noch nachgeholt wird.
 ///
@@ -152,6 +153,12 @@ pub enum Handlung {
     /// braucht keine Referenz, sie stellt sie her. Eine Zielposition dagegen
     /// braucht sie und wird abgewiesen, wenn sie fehlt.
     Fahren(Fahrtrichtung),
+    /// Auf einen **Wert** stellen, in Tausendsteln der Kanaleinheit.
+    ///
+    /// Fuer ein dimmbares Licht. Anders als `Schalten(true)`, das den zuletzt
+    /// eingestellten Wert wiederherstellt: hier steht die Helligkeit im
+    /// Zeitplan und nicht in der Erinnerung von heute abend.
+    Stellwert(Tausendstel),
 }
 
 impl Handlung {
@@ -161,6 +168,7 @@ impl Handlung {
             Self::Schalten(_) => "schalten",
             Self::Position(_) => "position",
             Self::Fahren(_) => "fahren",
+            Self::Stellwert(_) => "stellwert",
         }
     }
 
@@ -171,6 +179,7 @@ impl Handlung {
             Self::Position(promille) => i64::from(promille),
             Self::Fahren(Fahrtrichtung::Auf) => 0,
             Self::Fahren(Fahrtrichtung::Ab) => 1,
+            Self::Stellwert(wert) => i64::from(wert.tausendstel()),
         }
     }
 
@@ -195,6 +204,16 @@ impl Handlung {
                 1 => Ok(Self::Fahren(Fahrtrichtung::Ab)),
                 _ => Err(Geraetefehler::ZielwertUngueltig {
                     art: "fahren",
+                    wert,
+                }),
+            },
+            // Wie bei [`crate::Ziel::Stellwert`]: eine Bahn, gegen die sich
+            // pruefen liesse, gibt es hier nicht — welcher Bereich gilt, steht
+            // am Kanal. Gekappt wird in der Sicherheitsschicht.
+            "stellwert" => match i32::try_from(wert) {
+                Ok(tausendstel) => Ok(Self::Stellwert(Tausendstel::neu(tausendstel))),
+                Err(_) => Err(Geraetefehler::ZielwertUngueltig {
+                    art: "stellwert",
                     wert,
                 }),
             },

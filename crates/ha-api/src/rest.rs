@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use ha_geraete::{Geraet, Geraeteart, Geraetefehler, Gruppe, Rolle, Szene, Ziel};
-use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Wert};
+use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Tausendstel, Wert};
 use ha_kern::fahrstrecke::Positionsgrund;
 use ha_kern::quelle::{Erkennung, Scanergebnis};
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
@@ -68,6 +68,7 @@ fn frei(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/geraete/{id}/schalten", post(geraet_schalten))
         .route("/api/geraete/{id}/fahren", post(geraet_fahren))
         .route("/api/geraete/{id}/fahrziel", post(geraet_fahrziel))
+        .route("/api/geraete/{id}/stellen", post(geraet_stellen))
         .route("/api/gruppen", get(gruppen))
         .route("/api/gruppen/{id}/schalten", post(gruppe_schalten))
         .route("/api/gruppen/{id}/fahren", post(gruppe_fahren))
@@ -125,6 +126,10 @@ fn geschuetzt(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route(
             "/api/geraete/{id}",
             patch(geraet_aendern).delete(geraet_loeschen),
+        )
+        .route(
+            "/api/geraete/{id}/umrechnung",
+            put(umrechnung_setzen).delete(umrechnung_loeschen),
         )
         .route("/api/gruppen", post(gruppe_anlegen))
         .route("/api/gruppen/reihenfolge", put(gruppen_sortieren))
@@ -789,7 +794,7 @@ async fn raeume_sortieren(
 // ----- Geraete -------------------------------------------------------------
 
 async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
-    let (zeilen, gespeichert) = {
+    let (zeilen, gespeichert, kanaele) = {
         let konfiguration = sperren(&welt.konfiguration);
         let zeilen = konfiguration.geraete()?;
         // Der zuletzt gespeicherte Stand je Geraet. Er geht **immer** mit
@@ -802,7 +807,14 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
             .into_iter()
             .map(|zeile| (zeile.geraet_id, zeile))
             .collect();
-        (zeilen, gespeichert)
+        // Einheit und Grenzen je Datenpunkt. Einmal geholt und nicht je
+        // Geraet: die Liste steht auf jeder Bedienseite.
+        let kanaele: BTreeMap<String, ha_konfiguration::AnalogkanalZeile> = konfiguration
+            .analogkanaele()?
+            .into_iter()
+            .map(|zeile| (zeile.datenpunkt.clone(), zeile))
+            .collect();
+        (zeilen, gespeichert, kanaele)
     };
     let stand = welt.verteiler.lesen();
     let zuordnung = welt.zuordnung();
@@ -898,6 +910,11 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                 // Neustart. Die Konfigurationsansicht zeigt den geltenden Wert
                 // an, statt die Vorgabe zu raten.
                 "von_hand_verstellbar": zeile.von_hand_verstellbar,
+                // Die dritte Eigenschaft neben `schaltbar` und `fahrbar`, und
+                // sie steht aus demselben Grund hier: die Oberflaeche macht
+                // den Schieber daran fest und nicht an der Art.
+                "stellbar": art.as_ref().map(|art| art.stellbar()).unwrap_or(false),
+                "analog": analogsicht(&kanaele, &zeile),
                 "verfuegbar": verfuegbar,
                 "werte": werte,
             })
@@ -912,6 +929,77 @@ async fn geraete(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
         "gestartet_am": gestartet_am(),
         "geraete": geraete,
     })))
+}
+
+/// Was ein Geraet ueber seinen Analogkanal zu sagen hat.
+///
+/// `null` an allem, was an keinem haengt — ein Licht, ein Rollladen, ein
+/// Taster. Sonst ein Block mit allem, was die Kachel braucht, und mit einem
+/// Grund, wo etwas fehlt.
+///
+/// # Warum die Einheit hier steht und nicht am Wert
+///
+/// Weil sie zum **Kanal** gehoert und nicht zum Augenblick. Der WebSocket
+/// schickt jede Sekunde Zahlen; die Einheit aendert sich, wenn jemand den
+/// Schaltschrank umbaut. Sie mitzuschicken hiesse, dieselbe Zeichenkette
+/// fuenfzigmal je Sekunde ueber die Leitung zu geben.
+///
+/// # Die zwei Einheiten
+///
+/// `einheit` ist die des Kanals — `"%"`, `"°C"` —, und in ihr steht alles, was
+/// die Sicherheitsschicht sieht: der Wert, die Grenzen, ein Stellbefehl.
+/// `anzeige` traegt daneben die **umgerechnete** Groesse eines
+/// Messwertgeraets, mit ihrer eigenen Einheit. Die Oberflaeche zeigt `anzeige`,
+/// wo es sie gibt, und sonst den Wert der Kanaleinheit.
+fn analogsicht(
+    kanaele: &BTreeMap<String, ha_konfiguration::AnalogkanalZeile>,
+    zeile: &ha_konfiguration::GeraetZeile,
+) -> Value {
+    let Some(kanal) = zeile
+        .rollen
+        .values()
+        .find_map(|name| kanaele.get(name.as_str()))
+    else {
+        return Value::Null;
+    };
+
+    let grenzen = match (kanal.grenze_min, kanal.grenze_max) {
+        (Some(min), Some(max)) => json!({ "min": min, "max": max }),
+        _ => Value::Null,
+    };
+    // Die Umrechnung entsteht aus denselben vier Zahlen wie in der Fachlogik
+    // und ueber dieselbe Pruefung: ein Rohbereich ohne Breite ergibt keine.
+    let umrechnung = match (
+        zeile.roh_min,
+        zeile.roh_max,
+        zeile.anzeige_min,
+        zeile.anzeige_max,
+    ) {
+        (Some(roh_min), Some(roh_max), Some(anzeige_min), Some(anzeige_max)) => json!({
+            "roh_min": roh_min,
+            "roh_max": roh_max,
+            "anzeige_min": anzeige_min,
+            "anzeige_max": anzeige_max,
+            // Woher die Zahlen stammen und seit wann — dieselbe Auskunft wie
+            // bei der Fahrdauer und aus demselben Grund.
+            "herkunft": zeile.umrechnung_herkunft,
+            "seit": zeile.umrechnung_seit,
+        }),
+        _ => Value::Null,
+    };
+
+    json!({
+        "adresse": kanal.adresse,
+        "einheit": kanal.einheit,
+        "richtung": richtung_als_text(kanal.richtung),
+        // `null` heisst: keine Grenzen eingetragen, und dann nimmt der Ausgang
+        // **keinen Wert an** (Sicherheitsregel 5). Genau dafuer steht die
+        // Angabe hier — ein Dimmer, der nicht reagiert, ist sonst von einem
+        // defekten nicht zu unterscheiden.
+        "grenzen": grenzen,
+        "anzeige_einheit": zeile.anzeige_einheit,
+        "umrechnung": umrechnung,
+    })
 }
 
 /// Der zuletzt gespeicherte Stand eines Antriebs, wie die Oberflaeche ihn
@@ -1170,8 +1258,9 @@ fn geraet_deuten(zeile: ha_konfiguration::GeraetZeile) -> Result<Geraet, Fehler>
         raum: zeile.raum,
         reihenfolge: zeile.reihenfolge,
         datenpunkte,
-        // Wird in einem eigenen Schritt gefuellt; siehe `Geraet::anwert`.
-        anwert: None,
+        // Kommt mit der Zeile aus der Datenbank, damit ihn kein Befehlsweg
+        // vergessen kann — siehe `GeraetZeile::dimmwert`.
+        anwert: zeile.dimmwert.map(Tausendstel::neu),
     })
 }
 
@@ -1182,6 +1271,109 @@ async fn geraet_schalten(
 ) -> Result<StatusCode, Fehler> {
     let geraet = geraet_laden(&welt, id)?;
     befehl_senden(&welt, geraet.schaltbefehl(wunsch.an)?)
+}
+
+/// Der Wert, den ein stellbares Geraet annehmen soll.
+///
+/// **Tausendstel der Kanaleinheit**, wie ueberall unterhalb der Anzeige: 47,3 %
+/// sind `47300`. Nicht in der Anzeigeeinheit eines Messwertgeraets — die gibt
+/// es an einem Ausgang nicht, und eine Zahl, deren Einheit von der
+/// Konfiguration abhinge, waere an einem Bedienweg die falsche Art von Angabe.
+#[derive(Debug, Deserialize)]
+struct StellWunsch {
+    tausendstel: i32,
+}
+
+/// Stellt ein dimmbares Licht auf einen Wert.
+///
+/// **Begrenzt wird hier nichts.** Der Befehl geht durch dieselbe Queue wie ein
+/// Fingerdruck auf eine Lichtkachel, und die Sicherheitsschicht kappt ihn auf
+/// die Grenzen, die am Kanal stehen — oder weist ihn ab, wenn dort keine
+/// stehen (Sicherheitsregel 5). Wer diesen Weg umgeht und den Wert von Hand in
+/// die Befehlsqueue legte, bekaeme genau dieselbe Begrenzung.
+async fn geraet_stellen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<StellWunsch>,
+) -> Result<StatusCode, Fehler> {
+    let geraet = geraet_laden(&welt, id)?;
+    befehl_senden(
+        &welt,
+        geraet.stellbefehl(Tausendstel::neu(wunsch.tausendstel))?,
+    )
+}
+
+/// Die Umrechnung eines Messwertgeraets, wie die Oberflaeche sie schickt.
+#[derive(Debug, Deserialize)]
+struct UmrechnungWunsch {
+    einheit: String,
+    roh_min: i32,
+    roh_max: i32,
+    anzeige_min: i32,
+    anzeige_max: i32,
+    /// `"gemessen"` oder `"hand"`. Fehlt sie, gilt `"hand"` — wer nichts sagt,
+    /// hat getippt, und eine getippte Zahl ist oft geschaetzt. Dieselbe
+    /// Vorgabe wie bei der Fahrdauer.
+    #[serde(default)]
+    herkunft: Option<String>,
+}
+
+/// Traegt die Umrechnung eines Messwertgeraets ein.
+///
+/// **Sie beruehrt keinen Ausgang.** Was hier eingestellt wird, ist die
+/// Beschriftung einer Anzeige: welche Groesse der Fuehler meint. Die Grenzen,
+/// die etwas erzwingen, stehen am Kanal und heissen anders.
+///
+/// Deshalb geht danach auch **kein** neuer Stand hinunter: der Zyklus erfaehrt
+/// von dieser Aenderung nichts, weil ihn nichts davon angeht. Der
+/// Konfigurationszaehler steigt trotzdem — die Bedienseite muss die Kachel neu
+/// beschriften.
+async fn umrechnung_setzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+    Json(wunsch): Json<UmrechnungWunsch>,
+) -> Result<Json<Value>, Fehler> {
+    let herkunft = match wunsch.herkunft.as_deref() {
+        Some(text) => ha_konfiguration::Herkunft::aus_text(text)?,
+        None => ha_konfiguration::Herkunft::Hand,
+    };
+    let eingabe = ha_konfiguration::UmrechnungEingabe {
+        einheit: wunsch.einheit,
+        roh_min: wunsch.roh_min,
+        roh_max: wunsch.roh_max,
+        anzeige_min: wunsch.anzeige_min,
+        anzeige_max: wunsch.anzeige_max,
+    };
+    sperren(&welt.konfiguration).geraet_umrechnung_setzen(id, Some(&eingabe), herkunft)?;
+    welt.konfiguration_geaendert();
+
+    Ok(Json(json!({
+        "id": id,
+        "einheit": eingabe.einheit,
+        "hinweis": "Die Anzeige rechnet ab sofort in dieser Einheit.",
+    })))
+}
+
+/// Nimmt die Umrechnung zurueck.
+///
+/// Danach zeigt das Geraet den Wert der **Kanaleinheit** — also das, was am
+/// Draht anliegt. Das ist keine Fehlanzeige, sondern die ehrlichere: ohne
+/// Umrechnung weiss niemand, welche Groesse gemeint ist.
+async fn umrechnung_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fehler> {
+    sperren(&welt.konfiguration).geraet_umrechnung_setzen(
+        id,
+        None,
+        ha_konfiguration::Herkunft::Hand,
+    )?;
+    welt.konfiguration_geaendert();
+
+    Ok(Json(json!({
+        "id": id,
+        "hinweis": "Ohne Umrechnung zeigt das Gerät den Wert seines Kanals.",
+    })))
 }
 
 #[derive(Debug, Deserialize)]

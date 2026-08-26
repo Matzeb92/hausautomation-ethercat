@@ -301,6 +301,22 @@ pub struct AnalogausgangZeile {
     pub grenze_max: Option<i32>,
 }
 
+/// Ein analoger Kanal, benannt wie in der Zuordnung — Ein- wie Ausgang.
+///
+/// Die weitere Fassung von [`AnalogausgangZeile`]: dieselben Angaben, dazu die
+/// Richtung, und ohne den Filter darauf. Ein **Eingang** hat keine Grenzwerte
+/// — es gibt an ihm nichts zu begrenzen —, aber sehr wohl eine Einheit, und
+/// ohne sie stuende an einer Temperaturkachel eine Zahl ohne Grad.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalogkanalZeile {
+    pub datenpunkt: String,
+    pub adresse: String,
+    pub richtung: Leserichtung,
+    pub einheit: Option<String>,
+    pub grenze_min: Option<i32>,
+    pub grenze_max: Option<i32>,
+}
+
 /// Ein einzelner Ein- oder Ausgang, wie er gespeichert ist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KanalZeile {
@@ -582,6 +598,21 @@ pub struct GeraetZeile {
     /// Vorgabe `true` — die sichere Seite. Nur bei `false` ueberlebt die
     /// Position einen Neustart; siehe [`Konfiguration::antriebspositionen`].
     pub von_hand_verstellbar: bool,
+    /// Was dieses Geraet zuletzt geleuchtet hat, in Tausendsteln der
+    /// Kanaleinheit. `None` heisst „noch nie eingestellt".
+    ///
+    /// # Warum eine Beobachtung in dieser Zeile steht
+    ///
+    /// Weil sie an **jedem** Befehlsweg gebraucht wird: „an" heisst der
+    /// zuletzt eingestellte Wert, und das gilt am Panel, in der Gruppe, in der
+    /// Szene, im Zeitplan und im Zentralbefehl. Als getrennte Auskunft musste
+    /// jeder dieser Wege sie einzeln dazuholen, und der vergessene waere ein
+    /// Licht, das beim Einschalten blendet.
+    ///
+    /// Die Antriebsposition steht deshalb nicht hier: die braucht nur die
+    /// **Anzeige**, und dort holt eine Stelle sie sich. In der Sicherung steht
+    /// beides nicht — sie sind Beobachtungen, keine Konfiguration.
+    pub dimmwert: Option<i32>,
     /// Rolle auf Datenpunktnamen.
     pub rollen: BTreeMap<String, String>,
 }
@@ -1285,22 +1316,47 @@ impl Konfiguration {
     /// sie von „gar kein Analogausgang" unterscheiden koennen, sonst liefe ein
     /// Schaltbefehl auf einen Dimmer.
     pub fn analogausgaenge(&self) -> Result<Vec<AnalogausgangZeile>, KonfigFehler> {
+        Ok(self
+            .analogkanaele()?
+            .into_iter()
+            .filter(|zeile| zeile.richtung == Leserichtung::Ausgang)
+            .map(|zeile| AnalogausgangZeile {
+                datenpunkt: zeile.datenpunkt,
+                adresse: zeile.adresse,
+                einheit: zeile.einheit,
+                grenze_min: zeile.grenze_min,
+                grenze_max: zeile.grenze_max,
+            })
+            .collect())
+    }
+
+    /// Alle analogen Kanaele, Ein- wie Ausgaenge.
+    ///
+    /// Die weitere Fassung von [`Konfiguration::analogausgaenge`], und beide
+    /// lesen dieselbe Abfrage: zwei getrennte liefen auseinander, sobald jemand
+    /// eine davon anfasst.
+    ///
+    /// Gebraucht wird sie fuer die **Anzeige**: ein Temperaturgeraet haengt an
+    /// einem Eingang, und ohne seine Einheit stuende an der Kachel eine Zahl
+    /// ohne Grad.
+    pub fn analogkanaele(&self) -> Result<Vec<AnalogkanalZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
-            "SELECT COALESCE(z.datenpunkt, k.adresse), k.adresse,
+            "SELECT COALESCE(z.datenpunkt, k.adresse), k.adresse, k.richtung,
                     k.einheit, k.grenze_min, k.grenze_max
              FROM kanal k
              LEFT JOIN zuordnung z ON z.kanal_id = k.id
-             WHERE k.art = 'analog' AND k.richtung = 'ausgang'
+             WHERE k.art = 'analog'
              ORDER BY 1",
         )?;
         let zeilen = abfrage
             .query_map([], |zeile| {
-                Ok(AnalogausgangZeile {
+                Ok(AnalogkanalZeile {
                     datenpunkt: zeile.get(0)?,
                     adresse: zeile.get(1)?,
-                    einheit: zeile.get(2)?,
-                    grenze_min: zeile.get(3)?,
-                    grenze_max: zeile.get(4)?,
+                    richtung: richtung_aus_text(&zeile.get::<_, String>(2)?),
+                    einheit: zeile.get(3)?,
+                    grenze_min: zeile.get(4)?,
+                    grenze_max: zeile.get(5)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -2347,9 +2403,10 @@ impl Konfiguration {
             "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.abschaltgrenze_ms, g.fahrdauer_ms,
                     g.von_hand_verstellbar, g.fahrdauer_herkunft, g.fahrdauer_seit,
                     g.anzeige_einheit, g.roh_min, g.roh_max, g.anzeige_min, g.anzeige_max,
-                    g.umrechnung_herkunft, g.umrechnung_seit
+                    g.umrechnung_herkunft, g.umrechnung_seit, d.tausendstel
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
+             LEFT JOIN dimmwert d ON d.geraet_id = g.id
              ORDER BY r.reihenfolge, g.reihenfolge, g.id",
         )?;
         let mut geraete: Vec<GeraetZeile> = abfrage
@@ -2372,6 +2429,7 @@ impl Konfiguration {
                     anzeige_max: zeile.get(14)?,
                     umrechnung_herkunft: zeile.get(15)?,
                     umrechnung_seit: zeile.get(16)?,
+                    dimmwert: zeile.get(17)?,
                     rollen: BTreeMap::new(),
                 })
             })?

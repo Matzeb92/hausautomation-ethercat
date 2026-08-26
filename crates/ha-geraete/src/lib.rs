@@ -526,6 +526,17 @@ impl Gruppe {
         self.befehle(Gruppe::fahrbar, |geraet| geraet.fahrzielbefehl(ziel))
     }
 
+    /// Ob sich diese Gruppe als Ganzes stellen laesst. Dieselbe Regel wie bei
+    /// [`Gruppe::schaltbar`].
+    pub fn stellbar(&self) -> bool {
+        !self.mitglieder.is_empty() && self.mitglieder.iter().all(|geraet| geraet.art.stellbar())
+    }
+
+    /// Ein Stellbefehl je Mitglied.
+    pub fn stellbefehle(&self, wert: Tausendstel) -> Result<Vec<(i64, Befehl)>, Geraetefehler> {
+        self.befehle(Gruppe::stellbar, |geraet| geraet.stellbefehl(wert))
+    }
+
     /// Der gemeinsame Teil: erst die Gruppe als Ganzes, dann Mitglied fuer
     /// Mitglied.
     ///

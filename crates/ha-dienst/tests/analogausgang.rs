@@ -20,12 +20,15 @@
 //! Deshalb ruft kein Test hier `stand_senden`. Zwischen dem Eintrag und dem
 //! Takt liegt nichts als der Handler, den auch der Browser trifft.
 //!
-//! # Warum der Befehl trotzdem durch die Befehlsqueue kommt
+//! # Warum der Befehl hier durch die Befehlsqueue kommt und nicht ueber das
+//! Geraet
 //!
-//! Einen Analogwert zu **stellen** bietet die API noch nicht an — das ist
-//! Bedienung und gehoert zu ihrer Phase. Die Queue ist derselbe Weg, den ein
-//! solcher Endpunkt nehmen wuerde: `ha-api` kann kein Schreibrecht herstellen
-//! und erreicht die Sicherheitsschicht ausschliesslich hierueber.
+//! Weil hier der **Kanal** die Sache ist. Ein Bedienweg ueber das Geraet gibt
+//! es (`POST /api/geraete/{id}/stellen`, geprueft in `dimmbares_licht.rs`);
+//! beide muenden in dieselbe Queue, denn `ha-api` kann kein Schreibrecht
+//! herstellen und erreicht die Sicherheitsschicht ausschliesslich hierueber.
+//! Fuer die Grenzen ist der kuerzere Weg der schaerfere Test: er laesst
+//! zwischen Eintrag und Klemme nichts stehen als das, worum es geht.
 
 mod gemeinsam;
 
@@ -96,7 +99,7 @@ fn befehlen(anlage: &gemeinsam::Anlage, wert: Wert) {
 /// `bereich` ist der Stand der Datenbank **vor** dem ersten Takt: `None` fuer
 /// einen Ausgang, fuer den nie jemand Grenzen eingetragen hat.
 fn dimmeranlage(bereich: Option<(i32, i32)>) -> (gemeinsam::Anlage, Arc<Bedienwelt>) {
-    let mut anlage = gemeinsam::aufbauen_mit_analogausgang(bereich);
+    let mut anlage = gemeinsam::aufbauen_mit_analogausgang(bereich, None);
     let welt = gemeinsam::bedienwelt_bauen(&mut anlage);
     (anlage, welt)
 }

@@ -20,6 +20,7 @@
 //! Liefert zusaetzlich die Weboberflaeche aus `web/oberflaeche/` aus. Sie ist
 //! ins Binary eingebettet; die Gruende stehen in [`oberflaeche`].
 
+mod dimmwert;
 mod oberflaeche;
 mod position;
 mod rest;
@@ -303,6 +304,20 @@ impl Bedienwelt {
         // `konfigurationszaehler`.
         self.konfigurationszaehler.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Vermerkt eine Aenderung, die den **Zyklus nichts angeht**.
+    ///
+    /// Die Umrechnung eines Messwertgeraets etwa: sie beschriftet eine Anzeige
+    /// und beruehrt keinen Ausgang. Einen Konfigurationsstand dafuer
+    /// hinunterzuschicken waere ein Stand, in dem sich nichts geaendert hat —
+    /// und ein Anstoss, den der Zyklus verarbeiten muesste, ohne dass er etwas
+    /// davon hat.
+    ///
+    /// Der Zaehler steigt trotzdem: die Bedienseite muss die Kachel neu
+    /// beschriften, und sie erfaehrt davon nur hierueber.
+    pub(crate) fn konfiguration_geaendert(&self) {
+        self.konfigurationszaehler.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Steht auf einer anderen Zahl, sobald sich an der Konfiguration etwas
@@ -715,6 +730,7 @@ pub fn bedienen(
         // Neustart rettet. Er schreibt an den Flanken einer Fahrt, nicht im
         // Takt; die Gruende stehen in `position`.
         tokio::spawn(position::sichern(Arc::clone(&bedienwelt)));
+        tokio::spawn(dimmwert::merken(Arc::clone(&bedienwelt)));
         // Und der Taktgeber der Zeitplaene. Er sieht jede Sekunde nach, was
         // faellig ist, und legt daneben hin, was die Oberflaeche zeigen soll.
         tokio::spawn(zeitplan::takten(Arc::clone(&bedienwelt)));
