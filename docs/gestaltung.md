@@ -63,6 +63,13 @@ und die Wahl bleibt erhalten.
   --kipp-aus:         oklch(35% 0.02 250);
   --kipp-an:          oklch(62% 0.08 250);
   --kipp-griff:       oklch(96% 0.006 90);
+
+  /* Dimmbares Licht — derselbe Bernstein, denn es ist ein Licht */
+  --fuellstand-grund:  oklch(28% 0.02 68);
+  --fuellstand-balken: oklch(66% 0.13 68);
+
+  /* Messwert — kein eigener Farbton, nur die Textfarbe der Zahl */
+  --messung-text:      oklch(92% 0.008 90);
 }
 
 [data-thema="hell"] {
@@ -315,10 +322,60 @@ Vergangenheit.
 
 Antippen schaltet um. Mehr nicht.
 
-### Dimmbares Licht (Phase 5)
+### Dimmbares Licht
+
+> **Stand heute: gebaut.** Was hier steht, beschreibt den Zustand und nicht
+> mehr das Ziel.
 
 Antippen schaltet an/aus. Auf der Kachel ein Füllstand mit Prozentwert.
 Der Schieber zum Dimmen sitzt in der Detailansicht.
+
+**Es sind zwei Tasten und nicht eine.** Die große Fläche schaltet, eine kleine
+daneben öffnet den Schieber — sonst müßte die Kachel raten, ob ein Tipper
+„umschalten" oder „aufmachen" heißt. Beide sind eine Trefferfläche groß.
+
+**Der Füllstand wächst von unten nach oben**, anders als beim Rollladen. Dort
+stellt die Füllung den Behang dar und fällt deshalb von oben; hier stellt sie
+das Licht dar, und mehr Licht ist mehr Balken. Bernstein wie jedes Licht — ein
+dimmbares ist eines.
+
+`null` bleibt `null`: ohne Meldung **verschwindet der Balken**, statt auf null
+zu stehen. Ein leerer Füllstand hieße null Prozent, und das ist eine Aussage
+über die Lampe, die niemand belegen kann. Die Schraffur der Kachel trägt sie.
+
+**Es gibt hier keinen Wartezustand.** Die Seite kennt den Zielwert nicht — bei
+„an" entscheidet die Anlage aus der erinnerten Helligkeit, und ein gestellter
+Wert wird auf die Grenzwerte des Kanals gekappt. Ein Wartezustand, der auf den
+falschen Zielwert wartet, ginge nie wieder weg; wer 80 % schickt und 60 %
+zurückbekommt, hat keine fehlende Rückmeldung, sondern genau die Antwort, die
+Sicherheitsregel 5 verspricht. Der Ist-Wert steht ohnehin nach einem Abholtakt
+da.
+
+**Ohne eingetragene Grenzwerte ist der Schieber gesperrt**, mit sichtbarem
+Grund — dieselbe Regel wie bei einer unbekannten Position und aus demselben
+Grund: ein Bedienelement, das sich ziehen läßt und erst beim Loslassen absagt,
+hat den Bediener schon zielen lassen.
+
+### Temperatur und Meßwert
+
+Eine Zahl, keine Taste. Ein Fühler meldet, er wird nicht gestellt — eine
+Fläche, die aussieht wie eine Taste und keine ist, wäre schlechter als keine.
+Er trägt deshalb auch keinen der fünf Zustände: er ist weder an noch aus.
+
+**Eine Nachkommastelle und nicht mehr.** Eine EL3204 löst 0,1 °C auf, und das
+Totband im Kern läßt nichts Feineres durch; weitere Stellen wären erfundene
+Genauigkeit.
+
+Ohne Meldung ein **Strich** und die Schraffur, nie eine Null: eine Temperatur
+von 0,0 °C sieht aus wie eine Messung.
+
+**Kein eigener Farbton.** Ein Fühler hat keinen Zustand, den eine Farbe trüge;
+er hat eine Zahl. Die steht in der Textfarbe, die Kachel bleibt die neutrale
+Fläche.
+
+Das Sinnbild des Meßwerts ist ein **Zeigerinstrument** und bewußt kein Windrad
+und keine Sonne: dieselbe Geräteart trägt Wind, Helligkeit und Regen, und ein
+Bild, das eine davon meint, wäre bei den anderen falsch.
 
 ### Gruppen
 

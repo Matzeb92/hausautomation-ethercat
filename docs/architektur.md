@@ -944,6 +944,78 @@ fortschreiben müsste. Die Gegenwart kommt dabei als **Argument** herein: der
 Zyklus misst einmal je Takt und reicht denselben Augenblick weiter. Sonst
 ließe sich keine der beiden Fristen prüfen, ohne sie abzuwarten.
 
+## Analogwerte: wo umgerechnet wird und was eine Änderung ist
+
+Ein stufenloser Wert reist als **Tausendstel seiner Kanaleinheit** durch das
+System — 21,5 °C sind `21500`. Ganzzahlig, weil `Wert` `Eq` ableitet und weil
+`NaN.clamp(a, b)` NaN ist: eine Grenze, die genau dann aufhört zu greifen, wenn
+schon etwas schiefgegangen ist, wäre keine.
+
+### Zwei Umrechnungen, zwei Orte
+
+Die Trennlinie ist, **wer die Zahl ändern darf**.
+
+| Umrechnung | Wo | Warum dort |
+|---|---|---|
+| Rohwert → Kanaleinheit | Klemmentreiber, angewandt im Quellen-Adapter | Ein Digit der EL3204 ist 0,1 °C, 32767 der EL4004 sind 10 V. Das steckt in der Klemme; niemand kann es verstellen. Grundprinzip 3 |
+| Kanaleinheit → Anzeige | `ha-geraete` (`Messumrechnung`), angewandt in `ha-api`, gespeichert am Gerät | Ein Windgeber liefert 0–10 V und meint 0–30 m/s. Das trägt der Nutzer ein — Grundprinzip 5 |
+
+Daran hängt eine Sicherheitszusage: die Grenzwerte aus Regel 5 stehen **in der
+Kanaleinheit** und werden in `ha-sicherheit` erzwungen. Läge die zweite
+Umrechnung darunter, verschöbe ein Tippfehler im Feld „Anzeigebereich" eine
+Grenze, die einen echten Ausgang begrenzt. Und der Kern deutet keine Einheiten
+— so wenig wie eine `Kanaladresse` oder einen Klemmentyp.
+
+Eine **Temperatur** braucht die zweite nicht: die Klemme liefert schon Grad,
+und die Einheit steht seit dem Scan am Kanal. Genau darin unterscheidet sie
+sich vom Meßwert; eine zweite Zahl für dieselbe Sache wäre eine Fehlerquelle
+ohne Nutzen.
+
+### Das Totband
+
+Ein Analogeingang zappelt im letzten Bit. Ohne Gegenmaßnahme wäre jeder Takt
+eine Änderung, und der Zyklus veröffentlichte 200-mal je Sekunde — jedes Mal
+ein Zeigertausch und das Umkopieren des ganzen Abbilds.
+
+Die Bedien-Welt fängt davon schon einiges ab: sie holt im Abholtakt (20 ms) ab
+und schickt **eine** Nachricht mit allen geänderten Werten. Nach oben sind das
+50 Nachrichten je Sekunde *insgesamt* und nicht je Kanal — genau die Rate, mit
+der eine Rollladenfahrt ohnehin läuft. Die Arbeit **im Takt** fängt sie nicht
+ab, und der Takt ist die Stelle mit den harten Zusagen.
+
+Deshalb steht in `Zustandsabbild::schreiben` ein Totband von **0,1 Einheit**:
+eine analoge Änderung darunter wird gar nicht erst übernommen. Dort, weil dort
+ohnehin schon entschieden wird, was als Änderung zählt — im Adapter bräuchte
+jede Quelle ihre eigene Fassung, und zwei Fassungen derselben Regel laufen
+auseinander.
+
+**Nicht übernommen und nicht bloß nicht gemeldet.** Daran hängt die Regel: so
+bleibt die Vergleichsbasis der zuletzt angenommene Wert, und eine langsame
+Drift in lauter kleinen Schritten summiert sich gegen ihn und kommt durch.
+Würde still übernommen, verschöbe sich die Basis mit jedem Takt und die Anzeige
+dürfte beliebig weit hinterherhängen.
+
+Verglichen wird **echt größer**: ein Digit der EL3204 ist genau 0,1 °C, und ein
+Digit auf und ein Digit ab sind nicht auseinanderzuhalten. Digitale Werte sind
+unberührt.
+
+### Was ein dimmbares Licht beim Einschalten annimmt
+
+„An" heißt der zuletzt eingestellte Wert. Der ist eine **Beobachtung** und
+keine Konfiguration — ein Beobachter in der Bedien-Welt hält im Abholtakt fest,
+was die Klemme zurückmeldet, und schreibt es in eine eigene Tabelle. Dieselbe
+Bauart und derselbe Grund wie bei der Antriebsposition: der Zyklus faßt die
+Datenbank nicht an, und in der Sicherungsdatei steht beides nicht.
+
+Beobachtet wird das **Ergebnis** und nicht der Befehl. Damit merkt sich die
+Anlage auch, was eine Szene oder ein Zeitplan eingestellt hat, ohne daß es
+dafür einen zweiten Schreibweg gäbe. Die Null wird nicht gemerkt: sie ist kein
+erinnerter Stand, sondern das Gegenteil davon.
+
+Anders als bei der Position reist dieser Wert in `GeraetZeile` mit — er wird an
+**jedem** Befehlsweg gebraucht (Panel, Gruppe, Szene, Zeitplan, Zentralbefehl),
+und der vergessene wäre ein Licht, das beim Einschalten blendet.
+
 ## Abhängigkeitsregeln
 
 Das Schichtenmodell oben beschreibt den Datenfluss. Der Abhängigkeitsgraph der
@@ -1034,7 +1106,10 @@ müsste.
   beim Start aus ihr gebaut; siehe "Wie die Zuordnung entsteht".
 - **Gerät** — fachliche Einheit aus einem oder mehreren Datenpunkten:
   Lampe (1 Ausgang), Rollladen (2 Ausgänge + Abschaltgrenzen), Markise,
-  Tor (1 Impulsausgang), Sensor (1 Eingang).
+  Tor (1 Impulsausgang), Sensor (1 Eingang), dimmbares Licht (1 Analogausgang),
+  Temperatur und Meßwert (je 1 Analogeingang, der Meßwert mit Umrechnung).
+  Welche Rolle welche **Wertart** verlangt, sagt `Rolle::wertart`; daß Rolle
+  und Kanal zusammenpassen, prüft der Stimmigkeitstrichter.
 - **Raum** — Gruppierung für die Anzeige, frei benennbar und sortierbar.
 - **Gruppe** — geräteübergreifend, z. B. "alle Rollladen Südseite". n:m; der
   Name ist global eindeutig, denn eine Gruppe steht in keinem Raum. Siehe

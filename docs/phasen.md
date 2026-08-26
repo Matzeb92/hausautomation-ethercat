@@ -15,6 +15,19 @@ und der Nutzer sie eine Woche im Alltag benutzt hat.
 | **5** | Analoge Ein- und Ausgänge, Dimmen, Temperaturen, Schieberegler | Ein Wert lässt sich stufenlos stellen |
 | **6** | Weitere Quellen-Adapter (Photovoltaik per Modbus TCP), Historie, Diagramme | Erzeugung und Verbrauch sind im Panel sichtbar |
 
+**Stand von Phase 5:** Analoge Ein- und Ausgänge sind gebaut — `Wert::Analog`
+in Tausendsteln der Kanaleinheit, Treiber für EL3204 und EL4004, Grenzwerte am
+Kanal als Sicherheitsregel 5, und darauf drei Gerätearten: **dimmbares Licht**
+(Antippen schaltet, Schieber in der Detailansicht), **Temperatur** und
+**Meßwert** mit konfigurierbarer Umrechnung. Ein Wert läßt sich stufenlos
+stellen; das Abnahmekriterium ist erfüllt. Der Mock bringt beide Klemmenarten
+mit, also geht das auch ohne Schaltschrank.
+
+Offen bleibt aus dieser Phase nichts, was beauftragt war. **Windautomatik,
+DALI, Historie und Diagramme** waren ausdrücklich nicht Teil davon — die
+Windautomatik braucht weiterhin eine Datenquelle, die es noch nicht gibt, und
+ist damit ein eigener Auftrag.
+
 **Stand von Phase 4:** Zeitpläne und Astro sind gebaut — feste Uhrzeit oder
 Sonnenauf-/untergang mit Versatz, Wochentage einzeln wählbar, Ziel ist ein
 Gerät, eine Gruppe oder eine Szene, dazu „heute aussetzen" auf der Bedienseite.
@@ -101,9 +114,9 @@ unbekannten Klemmentyp bekannt machen — steckt eine Klemme im Schaltschrank,
 für die es keinen Treiber gibt, hat sie keine Kanäle und damit nichts, was
 sich benennen ließe.
 
-Treiber gibt es bisher für **EK1100, EL2008, EL1809 und EL1008**. Alle
-weiteren geplanten Klemmen fehlen noch: EL2622, EL2798, EL2722, EL2624, EL1704,
-EL3204, EL3004.
+Treiber gibt es bisher für **EK1100, EL1008, EL1809, EL2008, EL2622, EL2809,
+EL3204, EL4004 und EL9110**. Weitere geplante Klemmen fehlen noch: EL2798,
+EL2722, EL2624, EL1704, EL3004.
 
 Zu prüfen ist ein **automatischer Ersatztreiber für unbekannte, rein digitale
 Klemmen**: Er leitet die Kanäle aus der gemeldeten Größe des Prozessabbilds

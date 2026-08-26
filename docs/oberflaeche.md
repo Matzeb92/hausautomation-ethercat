@@ -366,7 +366,7 @@ Zeile und im Stimmigkeitsbericht. Der Taster täte sonst lautlos nichts.
 ## 3. Diagnose
 
 > **Stand heute: gebaut.** Was hier steht, beschreibt den Zustand und nicht mehr
-> das Ziel. Analogwerte fehlen noch — es gibt sie im ganzen System nicht.
+> das Ziel — Analogwerte eingeschlossen.
 
 Der Ort für zwei Lagen: beim **Einmessen** des Schaltschranks sehen, welcher
 Kanal welche Lampe schaltet, und bei der **Fehlersuche** sehen, was die Anlage
@@ -435,6 +435,13 @@ blendet nur **aus** und baut nichts neu; darunter steht, wie viele Kanäle zu
 sehen sind („18 von 214"), damit eine gefilterte Liste nicht wie eine kaputte
 aussieht.
 
+Ein **Analogkanal** trägt statt dessen seinen Wert mit Einheit und **keine
+Schalttaste**: er führt keinen Schaltzustand, sondern einen Pegel. Ein Ausgang
+wird über sein Gerät gestellt, ein Eingang mißt — die Sicherheitsschicht weist
+einen Schaltbefehl auf beiden ab, und eine Taste, die lautlos nichts tut, ist
+schlechter als keine. Seine Lampe ist weder grün noch rot: die beiden Farben
+gehören dem nackten Bit, und eine Temperatur ist keines.
+
 Die Farben: **grün = an, rot = aus, schraffiert = unbekannt.** Das ist die eine
 Ansicht, für die Grün und Rot laut `docs/gestaltung.md` reserviert sind. Die
 Farbe trägt die Aussage nie allein — daneben steht der Zustandstext, und die
@@ -461,10 +468,52 @@ Backend; die Oberfläche fragt nur.
 
 ## Analogwerte bedienen
 
+> **Stand heute: gebaut.** Was hier steht, beschreibt den Zustand und nicht
+> mehr das Ziel.
+
 **Schieberegler 0–100 %**, nicht Drehregler — Drehregler sind auf Touch
 schlechter bedienbar (Kreisbewegung mit dem Finger). Dazu:
 - Zahlenanzeige des aktuellen Werts
 - Feintasten −1 / +1 für genaue Anpassung
+
+Der Schieber sitzt in der **Detailansicht** und nicht in der Raumzeile —
+derselbe Streifschutz wie beim Rollladen und aus demselben Grund. Er wächst von
+unten nach oben: die Füllung stellt hier das Licht dar und nicht den Behang,
+und mehr Licht ist mehr Balken.
+
+**Ohne eingetragene Grenzwerte am Kanal ist er gesperrt**, mit dem Grund
+daneben. Der Ausgang nimmt dann keinen Wert an (Sicherheitsregel 5), und ein
+Schieber, der sich trotzdem ziehen ließe, hätte den Bediener schon zielen
+lassen.
+
+### Die drei analogen Gerätearten
+
+| Art | Kanal | Bedienung |
+|---|---|---|
+| **Dimmbares Licht** | ein Analogausgang | Antippen schaltet an/aus, der Schieber dimmt |
+| **Temperatur** | ein Analogeingang, PT100/PT1000 | nur Anzeige, Grad mit einer Nachkommastelle |
+| **Meßwert** | ein Analogeingang, 0–10 V oder 4–20 mA | nur Anzeige, mit konfigurierbarer Einheit und Umrechnung |
+
+„An" heißt beim dimmbaren Licht **der zuletzt eingestellte Wert**, „aus" heißt
+null. Nach dem Anschalten springt nichts auf hundert Prozent — wer gestern auf
+30 % gedimmt hat, will beim Einschalten nicht geblendet werden. Was zuletzt
+galt, merkt sich die Anlage als Beobachtung; es steht in keiner Sicherungsdatei,
+so wie die Rollladenstellung dort nicht steht.
+
+Der **Meßwert** deckt Wind, Helligkeit und Regen ab, ohne daß eine davon je
+eine eigene Geräteart bräuchte: eingetragen wird, welcher Rohbereich welchem
+Anzeigebereich entspricht und wie die Größe heißt. Die **Temperatur** braucht
+davon nichts — die Klemme liefert schon Grad.
+
+**Die Herkunft der Umrechnung steht dabei**, wie bei der Fahrdauer eines
+Antriebs: „gemessen am 12.03." oder „eingetragen am 12.03.". Wer 0–10 V auf
+0–30 m/s abbildet, hat die Zahlen entweder im Datenblatt gelesen oder
+geschätzt, und in zwei Jahren steht die Frage im Raum.
+
+Ein Fühler steht **nicht** in Szenen und Gruppen zur Wahl: er meldet, er wird
+nicht gestellt. Ein dimmbares Licht dagegen ist überall dabei, wo ein Licht
+dabei ist — in „Alle Lichter", in Gruppen, in Szenen und in Zeitplänen. Eine
+Szene kann ihm dabei einen **Wert** geben und nicht nur an oder aus.
 
 ## Zugriffsschutz
 
