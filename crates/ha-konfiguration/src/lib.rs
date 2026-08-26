@@ -197,12 +197,38 @@ pub struct StandSzenenschritt {
     pub wert: i64,
 }
 
+/// Die Umrechnung eines Messwertgeraets, wie sie von aussen hereinkommt.
+///
+/// Alle Zahlen sind **Tausendstel**: `roh_min`/`roh_max` die der Kanaleinheit,
+/// `anzeige_min`/`anzeige_max` die der Anzeigeeinheit. Fuenf Angaben in einem
+/// Typ, weil sie eine sind — vier einzelne Argumente liessen sich halb
+/// uebergeben, und eine halbe Umrechnung waere nach einer Seite offen.
+///
+/// Dieses Crate deutet sie nicht; es haelt sie. Gerechnet wird mit
+/// `ha_geraete::Messumrechnung`, und warum dort, steht ebenfalls dort.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UmrechnungEingabe {
+    pub einheit: String,
+    pub roh_min: i32,
+    pub roh_max: i32,
+    pub anzeige_min: i32,
+    pub anzeige_max: i32,
+}
+
 /// Ein Datenpunkt im [`Stand`]: Nummer zum Vergleichen, Name zum Melden.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StandPunkt {
     /// Die Zeile in `zuordnung`. Sie ueberlebt eine Umbenennung.
     pub zuordnung_id: i64,
     pub name: String,
+    /// `"digital"` oder `"analog"` — die Art des Kanals, an dem er haengt.
+    ///
+    /// Sie steht hier, weil eine Rolle eine Wertart verlangt: ein
+    /// Temperaturgeraet auf einem Bit meldete ewig „unbekannt", ein dimmbares
+    /// Licht auf einem Schaltausgang bekaeme jeden Befehl abgewiesen — beides
+    /// lautlos. Gedeutet wird der Text hier nicht; das tut
+    /// `ha_geraete::Rolle::wertart` eine Schicht hoeher.
+    pub art: String,
 }
 
 /// Ein Geraet im [`Stand`]. `art` und die Rollen wieder als Text.
@@ -529,6 +555,28 @@ pub struct GeraetZeile {
     /// ohne Datum sagte nur halb so viel, denn „gemessen" von vor fuenf Jahren
     /// ist eine andere Auskunft als „gemessen" von gestern.
     pub fahrdauer_seit: Option<String>,
+    /// Die Einheit, in der dieses Geraet seinen Wert anzeigt (`"m/s"`, `"lx"`).
+    ///
+    /// Nur an einem Messwertgeraet belegt. Sie ist **nicht** die Einheit des
+    /// Kanals: die steht am Kanal und kommt aus dem Klemmentreiber.
+    pub anzeige_einheit: Option<String>,
+    /// Der Rohbereich der Umrechnung, in Tausendsteln der **Kanaleinheit**.
+    ///
+    /// Alle vier zusammen oder keiner. Was sie bedeuten, steht bei
+    /// `ha_geraete::Messumrechnung`.
+    pub roh_min: Option<i32>,
+    pub roh_max: Option<i32>,
+    /// Der Anzeigebereich, in Tausendsteln der Anzeigeeinheit. Er darf fallend
+    /// sein.
+    pub anzeige_min: Option<i32>,
+    pub anzeige_max: Option<i32>,
+    /// Woher die Umrechnung stammt: `"gemessen"` oder `"hand"`, samt Tag.
+    ///
+    /// Dieselbe Auskunft und derselbe Grund wie bei der Fahrdauer: wer 0–10 V
+    /// auf 0–30 m/s abbildet, hat die Zahlen entweder im Datenblatt gelesen
+    /// oder geschaetzt, und in zwei Jahren steht die Frage im Raum.
+    pub umrechnung_herkunft: Option<String>,
+    pub umrechnung_seit: Option<String>,
     /// Ob sich dieses Geraet auch ohne die Steuerung bewegen laesst.
     ///
     /// Vorgabe `true` — die sichere Seite. Nur bei `false` ueberlebt die
@@ -635,9 +683,10 @@ impl Konfiguration {
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut rollen = self.verbindung.prepare(
-            "SELECT gd.rolle, z.id, z.datenpunkt
+            "SELECT gd.rolle, z.id, z.datenpunkt, k.art
              FROM geraet_datenpunkt gd
              JOIN zuordnung z ON z.id = gd.zuordnung_id
+             JOIN kanal k ON k.id = z.kanal_id
              WHERE gd.geraet_id = ?1",
         )?;
         for geraet in &mut geraete {
@@ -648,6 +697,7 @@ impl Konfiguration {
                         StandPunkt {
                             zuordnung_id: zeile.get(1)?,
                             name: zeile.get(2)?,
+                            art: zeile.get(3)?,
                         },
                     ))
                 })?
@@ -657,10 +707,12 @@ impl Konfiguration {
         let verknuepfungen = self
             .verbindung
             .prepare(
-                "SELECT v.id, ein.id, ein.datenpunkt, aus.id, aus.datenpunkt
+                "SELECT v.id, ein.id, ein.datenpunkt, aus.id, aus.datenpunkt, eink.art, ausk.art
                  FROM verknuepfung v
                  JOIN zuordnung ein ON ein.id = v.eingang_id
                  JOIN zuordnung aus ON aus.id = v.ausgang_id
+                 JOIN kanal eink ON eink.id = ein.kanal_id
+                 JOIN kanal ausk ON ausk.id = aus.kanal_id
                  ORDER BY v.id",
             )?
             .query_map([], |zeile| {
@@ -669,10 +721,12 @@ impl Konfiguration {
                     eingang: StandPunkt {
                         zuordnung_id: zeile.get(1)?,
                         name: zeile.get(2)?,
+                        art: zeile.get(5)?,
                     },
                     ausgang: StandPunkt {
                         zuordnung_id: zeile.get(3)?,
                         name: zeile.get(4)?,
+                        art: zeile.get(6)?,
                     },
                 })
             })?
@@ -681,9 +735,10 @@ impl Konfiguration {
         let antriebsverknuepfungen = self
             .verbindung
             .prepare(
-                "SELECT a.id, ein.id, ein.datenpunkt, a.geraet_id, a.richtung
+                "SELECT a.id, ein.id, ein.datenpunkt, a.geraet_id, a.richtung, k.art
                  FROM antriebsverknuepfung a
                  JOIN zuordnung ein ON ein.id = a.eingang_id
+                 JOIN kanal k ON k.id = ein.kanal_id
                  ORDER BY a.id",
             )?
             .query_map([], |zeile| {
@@ -692,6 +747,7 @@ impl Konfiguration {
                     eingang: StandPunkt {
                         zuordnung_id: zeile.get(1)?,
                         name: zeile.get(2)?,
+                        art: zeile.get(5)?,
                     },
                     geraet_id: zeile.get(3)?,
                     richtung: zeile.get(4)?,
@@ -2289,7 +2345,9 @@ impl Konfiguration {
     pub fn geraete(&self) -> Result<Vec<GeraetZeile>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
             "SELECT g.id, g.name, g.art, g.raum_id, g.reihenfolge, g.abschaltgrenze_ms, g.fahrdauer_ms,
-                    g.von_hand_verstellbar, g.fahrdauer_herkunft, g.fahrdauer_seit
+                    g.von_hand_verstellbar, g.fahrdauer_herkunft, g.fahrdauer_seit,
+                    g.anzeige_einheit, g.roh_min, g.roh_max, g.anzeige_min, g.anzeige_max,
+                    g.umrechnung_herkunft, g.umrechnung_seit
              FROM geraet g
              LEFT JOIN raum r ON r.id = g.raum_id
              ORDER BY r.reihenfolge, g.reihenfolge, g.id",
@@ -2307,6 +2365,13 @@ impl Konfiguration {
                     von_hand_verstellbar: zeile.get(7)?,
                     fahrdauer_herkunft: zeile.get(8)?,
                     fahrdauer_seit: zeile.get(9)?,
+                    anzeige_einheit: zeile.get(10)?,
+                    roh_min: zeile.get(11)?,
+                    roh_max: zeile.get(12)?,
+                    anzeige_min: zeile.get(13)?,
+                    anzeige_max: zeile.get(14)?,
+                    umrechnung_herkunft: zeile.get(15)?,
+                    umrechnung_seit: zeile.get(16)?,
                     rollen: BTreeMap::new(),
                 })
             })?
@@ -2667,6 +2732,120 @@ impl Konfiguration {
              ON CONFLICT (geraet_id) DO UPDATE SET
                  position = ?2, fuhr = ?3, richtung = ?4, gespeichert_am = ?5",
             params![geraet_id, position, fuhr, richtung, zeitpunkt],
+        )?;
+        Ok(())
+    }
+
+    // ----- Der erinnerte Dimmwert ------------------------------------------
+
+    /// Was jedes dimmbare Licht zuletzt geleuchtet hat, nach Geraetenummer.
+    ///
+    /// **Eine Beobachtung, keine Konfiguration** — wie die Antriebsposition und
+    /// aus demselben Grund: der Nutzer hat es nicht eingerichtet, es ist heute
+    /// abend so gekommen. Deshalb steht es in keiner Sicherungsdatei.
+    pub fn dimmwerte(&self) -> Result<BTreeMap<i64, i32>, KonfigFehler> {
+        let mut abfrage = self
+            .verbindung
+            .prepare("SELECT geraet_id, tausendstel FROM dimmwert")?;
+        let zeilen = abfrage
+            .query_map([], |zeile| Ok((zeile.get(0)?, zeile.get(1)?)))?
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        Ok(zeilen)
+    }
+
+    /// Haelt fest, wie hell ein dimmbares Licht zuletzt stand.
+    ///
+    /// `tausendstel` ist der Wert in der **Kanaleinheit** und muss ueber null
+    /// liegen: aus ist kein erinnerter Stand, sondern das Gegenteil davon. Wer
+    /// ausschaltet, laesst die alte Zeile stehen — genau sie ist es, die das
+    /// naechste „an" wiederfindet.
+    pub fn dimmwert_sichern(
+        &mut self,
+        geraet_id: i64,
+        tausendstel: i32,
+        zeitpunkt: i64,
+    ) -> Result<(), KonfigFehler> {
+        if tausendstel <= 0 {
+            return Err(KonfigFehler::DimmwertUngueltig(tausendstel));
+        }
+        self.verbindung.execute(
+            "INSERT INTO dimmwert (geraet_id, tausendstel, zeitpunkt)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (geraet_id) DO UPDATE SET tausendstel = ?2, zeitpunkt = ?3",
+            params![geraet_id, tausendstel, zeitpunkt],
+        )?;
+        Ok(())
+    }
+
+    // ----- Die Umrechnung eines Messwerts ----------------------------------
+
+    /// Traegt die Umrechnung eines Messwertgeraets ein — oder nimmt sie
+    /// zurueck.
+    ///
+    /// `eingabe` ist `None`, um sie zu loeschen; danach zeigt das Geraet den
+    /// Wert der Kanaleinheit, also das, was am Draht anliegt.
+    ///
+    /// # Warum das nicht in `geraet_aendern` steht
+    ///
+    /// Weil das dort das neunte Argument waere und die Zahlen zusammengehoeren:
+    /// vier Grenzen und eine Einheit sind **eine** Angabe. Dieselbe Aufteilung
+    /// wie bei `kanal_grenzen_setzen`, und aus demselben Grund — eine
+    /// abgewiesene Eingabe soll sagen, welche der Zahlen nicht stimmt.
+    ///
+    /// Herkunft und Tag werden dabei **immer** neu gestempelt, anders als bei
+    /// der Fahrdauer. Dort haengt die Herkunft an einer Zahl, die sich beim
+    /// Umbenennen nicht aendert; hier ist der Aufruf selbst schon die
+    /// Aenderung, und es gibt keinen Weg hierher, der nichts eintraegt.
+    pub fn geraet_umrechnung_setzen(
+        &mut self,
+        id: i64,
+        eingabe: Option<&UmrechnungEingabe>,
+        herkunft: Herkunft,
+    ) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| k.geraet_umrechnung_setzen_ungeprueft(id, eingabe, herkunft))
+    }
+
+    fn geraet_umrechnung_setzen_ungeprueft(
+        &mut self,
+        id: i64,
+        eingabe: Option<&UmrechnungEingabe>,
+        herkunft: Herkunft,
+    ) -> Result<(), KonfigFehler> {
+        if self.geraet(id)?.is_none() {
+            return Err(KonfigFehler::GeraetUnbekannt(id));
+        }
+
+        let felder = match eingabe {
+            Some(eingabe) => {
+                if eingabe.roh_min == eingabe.roh_max {
+                    return Err(KonfigFehler::RohbereichOhneBreite(eingabe.roh_min));
+                }
+                // Das Datum aus der Datenbank und nicht aus dem Browser — die
+                // Uhr des Servers ist die eine, auf die sich alle Bedienwege
+                // verlassen koennen. Dieselbe Stelle wie bei der Fahrdauer.
+                let heute: String =
+                    self.verbindung
+                        .query_row("SELECT date('now', 'localtime')", [], |zeile| zeile.get(0))?;
+                Some((eingabe, heute))
+            }
+            None => None,
+        };
+
+        self.verbindung.execute(
+            "UPDATE geraet SET anzeige_einheit = ?2, roh_min = ?3, roh_max = ?4,
+                               anzeige_min = ?5, anzeige_max = ?6,
+                               umrechnung_herkunft = ?7, umrechnung_seit = ?8
+             WHERE id = ?1",
+            params![
+                id,
+                felder.as_ref().map(|(e, _)| e.einheit.as_str()),
+                felder.as_ref().map(|(e, _)| e.roh_min),
+                felder.as_ref().map(|(e, _)| e.roh_max),
+                felder.as_ref().map(|(e, _)| e.anzeige_min),
+                felder.as_ref().map(|(e, _)| e.anzeige_max),
+                felder.as_ref().map(|_| herkunft.text()),
+                felder.as_ref().map(|(_, heute)| heute.as_str()),
+            ],
         )?;
         Ok(())
     }
@@ -3101,6 +3280,13 @@ impl Konfiguration {
                 fahrdauer_herkunft: geraet.fahrdauer_herkunft,
                 fahrdauer_seit: geraet.fahrdauer_seit,
                 von_hand_verstellbar: geraet.von_hand_verstellbar,
+                anzeige_einheit: geraet.anzeige_einheit,
+                roh_min: geraet.roh_min,
+                roh_max: geraet.roh_max,
+                anzeige_min: geraet.anzeige_min,
+                anzeige_max: geraet.anzeige_max,
+                umrechnung_herkunft: geraet.umrechnung_herkunft,
+                umrechnung_seit: geraet.umrechnung_seit,
                 rollen: geraet.rollen,
             })
             .collect();
@@ -3427,10 +3613,44 @@ impl Konfiguration {
             // was an ihm geschah, ist keine Auskunft.
             let seit = herkunft.and(geraet.fahrdauer_seit.clone());
 
+            // Dieselbe Ueberlegung fuer die Umrechnung, und dieselbe Reihenfolge:
+            // die vier Zahlen gelten nur zusammen, die Herkunft nur mit ihnen,
+            // das Datum nur mit der Herkunft. Eine Sicherung aus fremder Hand
+            // kann jede dieser Ketten unterbrochen haben; was dann bleibt, ist
+            // **keine** Umrechnung — die CHECK-Regel der Tabelle wiese die
+            // halbe ohnehin ab, nur eben als „constraint failed".
+            let bereich = match (
+                geraet.roh_min,
+                geraet.roh_max,
+                geraet.anzeige_min,
+                geraet.anzeige_max,
+            ) {
+                (Some(roh_min), Some(roh_max), Some(anzeige_min), Some(anzeige_max))
+                    if roh_min != roh_max =>
+                {
+                    Some((roh_min, roh_max, anzeige_min, anzeige_max))
+                }
+                (None, None, None, None) => None,
+                _ => {
+                    return Err(KonfigFehler::SicherungUnschluessig(format!(
+                        "das Gerät {:?} hat eine halbe Umrechnung — Rohbereich und \
+                         Anzeigebereich gelten nur zusammen",
+                        geraet.name
+                    )))
+                }
+            };
+            let umrechnung_herkunft = match (&bereich, &geraet.umrechnung_herkunft) {
+                (Some(_), Some(text)) => Some(Herkunft::aus_text(text)?),
+                _ => None,
+            };
+            let umrechnung_seit = umrechnung_herkunft.and(geraet.umrechnung_seit.clone());
+
             transaktion.execute(
                 "INSERT INTO geraet (name, art, raum_id, reihenfolge, abschaltgrenze_ms, fahrdauer_ms,
-                                     von_hand_verstellbar, fahrdauer_herkunft, fahrdauer_seit)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                     von_hand_verstellbar, fahrdauer_herkunft, fahrdauer_seit,
+                                     anzeige_einheit, roh_min, roh_max, anzeige_min, anzeige_max,
+                                     umrechnung_herkunft, umrechnung_seit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     geraet.name,
                     geraet.art,
@@ -3440,7 +3660,14 @@ impl Konfiguration {
                     geraet.fahrdauer_ms,
                     geraet.von_hand_verstellbar,
                     herkunft.map(|wert| wert.text()),
-                    seit
+                    seit,
+                    bereich.as_ref().and(geraet.anzeige_einheit.clone()),
+                    bereich.map(|(roh_min, _, _, _)| roh_min),
+                    bereich.map(|(_, roh_max, _, _)| roh_max),
+                    bereich.map(|(_, _, anzeige_min, _)| anzeige_min),
+                    bereich.map(|(_, _, _, anzeige_max)| anzeige_max),
+                    umrechnung_herkunft.map(|wert| wert.text()),
+                    umrechnung_seit
                 ],
             )?;
             let geraet_id = transaktion.last_insert_rowid();
@@ -3795,6 +4022,11 @@ pub enum KonfigFehler {
     KanalUnbekannt(String),
     /// Grenzwerte an einem Kanal, der kein Analogausgang ist.
     GrenzenNurAnAnalogkanal(String),
+    /// Ein erinnerter Dimmwert von null oder darunter. Aus ist kein erinnerter
+    /// Stand.
+    DimmwertUngueltig(i32),
+    /// Der Rohbereich einer Umrechnung hat keine Breite.
+    RohbereichOhneBreite(i32),
     /// Das Minimum liegt ueber dem Maximum.
     GrenzenVerdreht {
         min: i32,
@@ -3914,6 +4146,16 @@ impl fmt::Display for KonfigFehler {
             ),
             Self::BusUnbekannt(quelle) => write!(f, "kein Bus mit der Quelle {quelle}"),
             Self::KanalUnbekannt(adresse) => write!(f, "kein Kanal mit der Adresse {adresse}"),
+            Self::DimmwertUngueltig(wert) => write!(
+                f,
+                "{wert} ist kein erinnerter Dimmwert — ausgeschaltet ist das Gegenteil \
+                 davon und wird nicht gemerkt"
+            ),
+            Self::RohbereichOhneBreite(wert) => write!(
+                f,
+                "der Rohbereich fängt und endet bei {wert} — daraus läßt sich kein \
+                 Anzeigewert rechnen"
+            ),
             Self::GrenzenNurAnAnalogkanal(adresse) => write!(
                 f,
                 "der Kanal {adresse} ist kein Analogausgang — Grenzwerte gibt es nur dort, \

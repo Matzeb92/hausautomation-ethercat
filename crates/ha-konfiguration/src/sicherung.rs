@@ -241,6 +241,31 @@ pub struct GeraetSicherung {
     /// jeden Antrieb seine Position laden, ohne dass jemand das zugesagt hat.
     #[serde(default = "von_hand_verstellbar_vorgabe")]
     pub von_hand_verstellbar: bool,
+    /// Die Umrechnung eines Messwertgeraets: Einheit, Rohbereich,
+    /// Anzeigebereich, Herkunft und Tag.
+    ///
+    /// Sie gehoert in die Sicherung, weil sie **Konfiguration** ist: der
+    /// Nutzer hat sie eingetragen, und wer seine Anlage auf neue Hardware
+    /// umzieht, will nicht jeden Fuehler noch einmal ausmessen. Das
+    /// unterscheidet sie vom erinnerten Dimmwert, der eine Beobachtung ist und
+    /// deshalb hier fehlt — so wie die Antriebsposition fehlt.
+    ///
+    /// Der Tag wird wie bei der Fahrdauer mitgenommen und nicht neu
+    /// gestempelt: eine Sicherung zurueckzuspielen misst nichts nach.
+    #[serde(default)]
+    pub anzeige_einheit: Option<String>,
+    #[serde(default)]
+    pub roh_min: Option<i32>,
+    #[serde(default)]
+    pub roh_max: Option<i32>,
+    #[serde(default)]
+    pub anzeige_min: Option<i32>,
+    #[serde(default)]
+    pub anzeige_max: Option<i32>,
+    #[serde(default)]
+    pub umrechnung_herkunft: Option<String>,
+    #[serde(default)]
+    pub umrechnung_seit: Option<String>,
     /// Rolle auf Datenpunktnamen, etwa `{"schalten": "licht.kueche"}`.
     pub rollen: BTreeMap<String, String>,
 }

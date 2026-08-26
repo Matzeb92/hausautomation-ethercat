@@ -2783,6 +2783,11 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::VerknuepfungAufSichSelbst(_)
         | KonfigFehler::GrenzenNurAnAnalogkanal(_)
         | KonfigFehler::GrenzenVerdreht { .. }
+        | KonfigFehler::RohbereichOhneBreite(_)
+        // Am Antrag: eine Helligkeit, die keine ist. Kommt aus dem Beobachter
+        // und nicht aus dem Browser, aber der Kode haengt am Typ und nicht an
+        // der Aufmerksamkeit des naechsten Aufrufers.
+        | KonfigFehler::DimmwertUngueltig(_)
         // Am Antrag: die Ziffernfolge taugt nicht als PIN.
         | KonfigFehler::PinUnzulaessig => StatusCode::BAD_REQUEST,
         // Kein Fehler im Antrag selbst, sondern im Stand, den er hergestellt

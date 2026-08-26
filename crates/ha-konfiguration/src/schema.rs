@@ -51,6 +51,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_13,
     MIGRATION_14,
     MIGRATION_15,
+    MIGRATION_16,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -778,6 +779,85 @@ ALTER TABLE kanal ADD COLUMN grenze_max INTEGER
     CHECK ((grenze_min IS NULL AND grenze_max IS NULL)
         OR (art = 'analog' AND grenze_min IS NOT NULL AND grenze_max IS NOT NULL
             AND grenze_min <= grenze_max));
+"#;
+
+/// Analoge Geraete: die Umrechnung eines Messwerts und der erinnerte Dimmwert.
+const MIGRATION_16: &str = r#"
+-- # Die Umrechnung eines Messwertgeraets
+--
+-- Ein Windgeber liefert 0–10 V und meint 0–30 m/s. Die vier Zahlen bilden den
+-- **Rohbereich** auf den **Anzeigebereich** ab, beide in Tausendsteln ihrer
+-- Einheit: links die der Kanaleinheit (bei 0–10 V also Prozent), rechts die
+-- der Anzeigeeinheit, deren Namen `anzeige_einheit` traegt.
+--
+-- ## Warum am Geraet und nicht am Kanal
+--
+-- Anders als die Grenzwerte, die seit Schemaversion 15 an der Kanalzeile
+-- stehen. Die beschreiben, was der Draht **aushaelt**, und werden in der
+-- Sicherheitsschicht erzwungen; sie muessen deshalb in der Kanaleinheit
+-- bleiben und duerfen von keiner Anzeigeangabe abhaengen. Die Umrechnung
+-- beschreibt, was am Draht **haengt** — den Fuehler —, und der ist das Geraet.
+-- Wer den Fuehler tauscht, aendert das Geraet, nicht die Verdrahtung.
+--
+-- ## Warum Herkunft und Datum dabeistehen
+--
+-- Aus demselben Grund wie bei der Fahrdauer (MIGRATION_8): wer 0–10 V auf
+-- 0–30 m/s abbildet, hat die Zahlen entweder im Datenblatt gelesen oder
+-- geschaetzt. In zwei Jahren steht die Frage im Raum, und ohne diese beiden
+-- Spalten ist sie nicht zu beantworten.
+ALTER TABLE geraet ADD COLUMN anzeige_einheit TEXT;
+ALTER TABLE geraet ADD COLUMN roh_min INTEGER;
+ALTER TABLE geraet ADD COLUMN roh_max INTEGER;
+ALTER TABLE geraet ADD COLUMN anzeige_min INTEGER;
+
+-- Vier Regeln an der letzten Spalte, weil sie erst hier alle notierbar sind.
+-- SQLite wertet einen CHECK ueber die ganze Zeile aus, gleich an welcher
+-- Spalte er notiert ist — dieselbe Ueberlegung wie bei den Grenzwerten.
+--
+-- 1. Ganz oder gar nicht. Eine halbe Umrechnung waere nach einer Seite offen,
+--    ohne dass es jemand hingeschrieben haette.
+-- 2. Der Rohbereich braucht Breite. `roh_min = roh_max` waere keine Abbildung,
+--    sondern eine Division durch null; `ha_geraete::Messumrechnung` verwirft
+--    das ohnehin, hier entsteht es gar nicht erst.
+-- 3. Der **Anzeigebereich** darf fallend sein: 4–20 mA auf 100–0 % ist ein
+--    gewoehnlicher Fuehler und keine Falscheingabe.
+-- 4. Eine Einheit hat nur, wer eine Umrechnung hat. Sonst stuende sie da und
+--    bedeutete nichts.
+ALTER TABLE geraet ADD COLUMN anzeige_max INTEGER
+    CHECK ((roh_min IS NULL AND roh_max IS NULL
+            AND anzeige_min IS NULL AND anzeige_max IS NULL
+            AND anzeige_einheit IS NULL)
+        OR (roh_min IS NOT NULL AND roh_max IS NOT NULL
+            AND anzeige_min IS NOT NULL AND anzeige_max IS NOT NULL
+            AND roh_min <> roh_max));
+
+ALTER TABLE geraet ADD COLUMN umrechnung_herkunft TEXT
+    CHECK (umrechnung_herkunft IS NULL OR umrechnung_herkunft IN ('gemessen', 'hand'));
+ALTER TABLE geraet ADD COLUMN umrechnung_seit TEXT;
+
+-- # Der erinnerte Dimmwert
+--
+-- Was ein dimmbares Licht zuletzt geleuchtet hat, damit „an" nicht auf volle
+-- Helligkeit springt.
+--
+-- ## Warum eine eigene Tabelle und keine Spalte in `geraet`
+--
+-- Genau wie bei `antriebsposition`, und aus demselben Grund: das hier ist
+-- **keine Konfiguration**, sondern eine Beobachtung. Der Nutzer hat es nicht
+-- eingerichtet, es ist heute abend so gekommen. Deshalb steht es in keiner
+-- Sicherungsdatei — ein Import von gestern braechte sonst die Helligkeit von
+-- gestern zurueck, so wie er die Rollladenstellung von gestern braechte.
+--
+-- Der Wert ist ein **Tausendstel der Kanaleinheit**, wie alles Analoge
+-- unterhalb der Anzeige. Er ist **nie null**: aus ist kein erinnerter Stand,
+-- sondern das Gegenteil davon.
+CREATE TABLE dimmwert (
+    geraet_id   INTEGER PRIMARY KEY REFERENCES geraet(id) ON DELETE CASCADE,
+    tausendstel INTEGER NOT NULL CHECK (tausendstel > 0),
+    -- Unixzeit in Sekunden, wie bei `antriebsposition`. Sie beantwortet die
+    -- Frage, die als naechste kommt: wie alt ist diese Erinnerung.
+    zeitpunkt   INTEGER NOT NULL
+);
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

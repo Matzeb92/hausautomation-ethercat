@@ -847,7 +847,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 15);
+    assert_eq!(SCHEMA_VERSION, 16);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -927,6 +927,30 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
             .any(|kanal| kanal.datenpunkt.as_deref() == Some("licht.flur")),
         "die Migration hat die Zuordnung verloren"
     );
+
+    // Dasselbe fuer Schemaversion 16: auch sie hat `geraet` angefasst statt
+    // neu gebaut. Die Umrechnungsspalten stehen leer da, und kein Geraet ist
+    // dabei verlorengegangen.
+    let geraete = konfiguration.geraete().expect("Geraete lesen");
+    assert!(
+        !geraete.is_empty(),
+        "die Migration hat die Geraete verloren"
+    );
+    for geraet in &geraete {
+        assert_eq!(
+            geraet.anzeige_einheit, None,
+            "{} hat eine Einheit",
+            geraet.name
+        );
+        assert_eq!(geraet.roh_min, None);
+        assert_eq!(geraet.anzeige_max, None);
+        assert_eq!(geraet.umrechnung_herkunft, None);
+    }
+    // Und die Beobachtung, die es noch nicht geben kann.
+    assert!(konfiguration
+        .dimmwerte()
+        .expect("Dimmwerte lesen")
+        .is_empty());
 }
 
 /// Die Angabe „von Hand verstellbar" ist Konfiguration: sie laesst sich
@@ -2458,4 +2482,254 @@ fn eine_sicherung_mit_unbekannter_kanalart_wird_abgewiesen() {
         fehler.to_string().contains("stufenlos"),
         "der Grund nennt nicht, was nicht stimmt: {fehler}"
     );
+}
+
+// ----- Analoge Geräte -------------------------------------------------------
+
+/// Eine Anlage mit einem Dimmer an `mock.p3.k1` und einem Fühler an
+/// `mock.p4.k1`, beide benannt und als Gerät angelegt.
+fn analoge_anlage() -> (Konfiguration, i64, i64) {
+    let (mut konfiguration, _bus_id) = analog_gescannt();
+    konfiguration
+        .zuordnung_setzen("mock.p3.k1", "dimmer.wohnen", None)
+        .expect("Dimmer benennen");
+    konfiguration
+        .zuordnung_setzen("mock.p4.k1", "wind.dach", None)
+        .expect("Fühler benennen");
+    let dimmer = konfiguration
+        .geraet_anlegen(
+            "Deckenlicht Wohnen",
+            "dimmbares_licht",
+            None,
+            &BTreeMap::from([(String::from("stellwert"), String::from("dimmer.wohnen"))]),
+        )
+        .expect("Dimmer anlegen");
+    let geber = konfiguration
+        .geraet_anlegen(
+            "Wind",
+            "messwert",
+            None,
+            &BTreeMap::from([(String::from("messgroesse"), String::from("wind.dach"))]),
+        )
+        .expect("Meßwertgerät anlegen");
+    (konfiguration, dimmer, geber)
+}
+
+fn windgeber() -> ha_konfiguration::UmrechnungEingabe {
+    ha_konfiguration::UmrechnungEingabe {
+        einheit: String::from("m/s"),
+        roh_min: 0,
+        roh_max: 100_000,
+        anzeige_min: 0,
+        anzeige_max: 30_000,
+    }
+}
+
+fn geraet_von(konfiguration: &Konfiguration, id: i64) -> ha_konfiguration::GeraetZeile {
+    konfiguration
+        .geraet(id)
+        .expect("Gerät lesen")
+        .expect("das Gerät steht in der Datenbank")
+}
+
+/// Der Weg, den die Oberfläche geht: eintragen, nachlesen, zurücknehmen.
+#[test]
+fn eine_umrechnung_laesst_sich_setzen_und_zuruecknehmen() {
+    let (mut konfiguration, _, geber) = analoge_anlage();
+
+    assert_eq!(geraet_von(&konfiguration, geber).roh_min, None);
+
+    konfiguration
+        .geraet_umrechnung_setzen(geber, Some(&windgeber()), Herkunft::Hand)
+        .expect("Umrechnung eintragen");
+
+    let zeile = geraet_von(&konfiguration, geber);
+    assert_eq!(zeile.anzeige_einheit.as_deref(), Some("m/s"));
+    assert_eq!(zeile.roh_min, Some(0));
+    assert_eq!(zeile.roh_max, Some(100_000));
+    assert_eq!(zeile.anzeige_min, Some(0));
+    assert_eq!(zeile.anzeige_max, Some(30_000));
+    // Herkunft und Tag stehen dabei, wie bei der Fahrdauer: in zwei Jahren
+    // steht die Frage im Raum, woher die Zahlen kamen.
+    assert_eq!(zeile.umrechnung_herkunft.as_deref(), Some("hand"));
+    assert!(
+        zeile.umrechnung_seit.is_some(),
+        "die Umrechnung trägt kein Datum"
+    );
+
+    konfiguration
+        .geraet_umrechnung_setzen(geber, None, Herkunft::Hand)
+        .expect("Umrechnung zurücknehmen");
+
+    let zeile = geraet_von(&konfiguration, geber);
+    assert_eq!(zeile.roh_min, None);
+    assert_eq!(zeile.anzeige_einheit, None);
+    // Und die Herkunft geht mit: ein Tag ohne Aussage darüber, was an ihm
+    // geschah, ist keine Auskunft.
+    assert_eq!(zeile.umrechnung_herkunft, None);
+    assert_eq!(zeile.umrechnung_seit, None);
+}
+
+/// Ein Rohbereich ohne Breite wäre eine Division durch null.
+#[test]
+fn ein_rohbereich_ohne_breite_wird_abgewiesen() {
+    let (mut konfiguration, _, geber) = analoge_anlage();
+    let mut eingabe = windgeber();
+    eingabe.roh_min = 4_000;
+    eingabe.roh_max = 4_000;
+
+    assert!(matches!(
+        konfiguration.geraet_umrechnung_setzen(geber, Some(&eingabe), Herkunft::Hand),
+        Err(KonfigFehler::RohbereichOhneBreite(4_000))
+    ));
+    assert_eq!(geraet_von(&konfiguration, geber).roh_min, None);
+}
+
+/// 4–20 mA auf 100–0 % ist ein gewöhnlicher Fühler und keine Falscheingabe.
+#[test]
+fn ein_fallender_anzeigebereich_wird_angenommen() {
+    let (mut konfiguration, _, geber) = analoge_anlage();
+    let eingabe = ha_konfiguration::UmrechnungEingabe {
+        einheit: String::from("%"),
+        roh_min: 20_000,
+        roh_max: 100_000,
+        anzeige_min: 100_000,
+        anzeige_max: 0,
+    };
+
+    konfiguration
+        .geraet_umrechnung_setzen(geber, Some(&eingabe), Herkunft::Gemessen)
+        .expect("fallend ist erlaubt");
+
+    let zeile = geraet_von(&konfiguration, geber);
+    assert_eq!(zeile.anzeige_min, Some(100_000));
+    assert_eq!(zeile.anzeige_max, Some(0));
+    assert_eq!(zeile.umrechnung_herkunft.as_deref(), Some("gemessen"));
+}
+
+/// Wer seine Anlage umzieht, will nicht jeden Fühler noch einmal ausmessen.
+#[test]
+fn die_umrechnung_ueberlebt_die_sicherung() {
+    let (mut konfiguration, _, geber) = analoge_anlage();
+    konfiguration
+        .geraet_umrechnung_setzen(geber, Some(&windgeber()), Herkunft::Gemessen)
+        .expect("Umrechnung eintragen");
+    let seit = geraet_von(&konfiguration, geber).umrechnung_seit;
+
+    let sicherung = konfiguration.exportieren().expect("Export");
+    let (mut andere, _, _) = analoge_anlage();
+    andere.importieren(&sicherung).expect("Import");
+
+    let zeile = andere
+        .geraete()
+        .expect("Geräte lesen")
+        .into_iter()
+        .find(|zeile| zeile.name == "Wind")
+        .expect("das Meßwertgerät steht da");
+    assert_eq!(zeile.anzeige_einheit.as_deref(), Some("m/s"));
+    assert_eq!(zeile.anzeige_max, Some(30_000));
+    assert_eq!(zeile.umrechnung_herkunft.as_deref(), Some("gemessen"));
+    // Zurückgespielt wird nichts nachgemessen: stünde hier das Datum von
+    // heute, wäre aus einer alten Messung eine frische geworden.
+    assert_eq!(zeile.umrechnung_seit, seit);
+    assert_eq!(andere.exportieren().expect("Export"), sicherung);
+}
+
+/// Eine halbe Umrechnung aus fremder Hand wird abgewiesen — mit der Zeile im
+/// Wortlaut und nicht als „constraint failed".
+#[test]
+fn eine_halbe_umrechnung_in_der_sicherung_wird_abgewiesen() {
+    let (mut konfiguration, _, geber) = analoge_anlage();
+    konfiguration
+        .geraet_umrechnung_setzen(geber, Some(&windgeber()), Herkunft::Hand)
+        .expect("Umrechnung eintragen");
+    let mut sicherung = konfiguration.exportieren().expect("Export");
+    for geraet in &mut sicherung.geraete {
+        geraet.anzeige_max = None;
+    }
+
+    let fehler = konfiguration
+        .importieren(&sicherung)
+        .expect_err("die halbe Umrechnung gilt nicht");
+    assert!(matches!(fehler, KonfigFehler::SicherungUnschluessig(_)));
+    assert!(
+        fehler.to_string().contains("Umrechnung"),
+        "der Grund nennt nicht, was fehlt: {fehler}"
+    );
+}
+
+/// Der erinnerte Dimmwert: eine Beobachtung, keine Konfiguration.
+#[test]
+fn ein_dimmwert_laesst_sich_merken_und_wiederfinden() {
+    let (mut konfiguration, dimmer, _) = analoge_anlage();
+
+    assert!(konfiguration.dimmwerte().expect("lesen").is_empty());
+
+    konfiguration
+        .dimmwert_sichern(dimmer, 30_000, JETZT)
+        .expect("merken");
+    assert_eq!(
+        konfiguration.dimmwerte().expect("lesen").get(&dimmer),
+        Some(&30_000)
+    );
+
+    // Ein zweiter Satz ersetzt den ersten — es gibt je Gerät genau einen.
+    konfiguration
+        .dimmwert_sichern(dimmer, 55_000, JETZT + 60)
+        .expect("merken");
+    let werte = konfiguration.dimmwerte().expect("lesen");
+    assert_eq!(werte.len(), 1);
+    assert_eq!(werte.get(&dimmer), Some(&55_000));
+}
+
+/// Aus ist kein erinnerter Stand, sondern das Gegenteil davon. Wer ausschaltet,
+/// läßt die alte Zeile stehen — genau sie findet das nächste „an" wieder.
+#[test]
+fn null_ist_kein_erinnerter_dimmwert() {
+    let (mut konfiguration, dimmer, _) = analoge_anlage();
+
+    assert!(matches!(
+        konfiguration.dimmwert_sichern(dimmer, 0, JETZT),
+        Err(KonfigFehler::DimmwertUngueltig(0))
+    ));
+    assert!(matches!(
+        konfiguration.dimmwert_sichern(dimmer, -5, JETZT),
+        Err(KonfigFehler::DimmwertUngueltig(-5))
+    ));
+}
+
+/// **Er steht in keiner Sicherung.** Ein Import von gestern brächte sonst die
+/// Helligkeit von gestern zurück — so wie er die Rollladenstellung von gestern
+/// brächte.
+#[test]
+fn der_dimmwert_steht_in_keiner_sicherung() {
+    let (mut konfiguration, dimmer, _) = analoge_anlage();
+    konfiguration
+        .dimmwert_sichern(dimmer, 30_000, JETZT)
+        .expect("merken");
+
+    // Der Typ `Sicherung` hat gar kein Feld dafür — geprüft wird das hier am
+    // Ergebnis: was nicht mitfährt, kommt auch nicht an.
+    let sicherung = konfiguration.exportieren().expect("Export");
+    let (mut andere, _, _) = analoge_anlage();
+    andere.importieren(&sicherung).expect("Import");
+    assert!(andere.dimmwerte().expect("lesen").is_empty());
+}
+
+/// Der Stand trägt die Kanalart je Datenpunkt. Ohne sie könnte die
+/// Stimmigkeitsregel nicht sagen, ob ein Fühler an einem Bit hängt.
+#[test]
+fn der_stand_traegt_die_art_des_kanals() {
+    let (konfiguration, _, _) = analoge_anlage();
+    let stand = konfiguration.stand().expect("Stand");
+
+    let arten: BTreeMap<&str, &str> = stand
+        .geraete
+        .iter()
+        .flat_map(|geraet| geraet.rollen.values())
+        .map(|punkt| (punkt.name.as_str(), punkt.art.as_str()))
+        .collect();
+
+    assert_eq!(arten.get("dimmer.wohnen"), Some(&"analog"));
+    assert_eq!(arten.get("wind.dach"), Some(&"analog"));
 }
