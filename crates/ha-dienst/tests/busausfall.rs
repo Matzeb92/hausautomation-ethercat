@@ -178,8 +178,8 @@ fn eine_veraenderte_bestueckung_kommt_ueber_den_scan_zurueck() {
     assert_eq!(ergebnis.fehler, None);
     assert_eq!(
         ergebnis.fund.kanaele.len(),
-        32,
-        "16 Eingaenge und zweimal 8 Ausgaenge erwartet"
+        40,
+        "die Beispielbestueckung plus die dazugesteckte Ausgangsklemme erwartet"
     );
 
     // Und der Abgleich meldet die neue Klemme, statt sie stillschweigend zu
@@ -193,7 +193,7 @@ fn eine_veraenderte_bestueckung_kommt_ueber_den_scan_zurueck() {
         .filter(|befund| {
             matches!(
                 befund,
-                ha_konfiguration::Befund::KlemmeUnerwartet { position: 3, .. }
+                ha_konfiguration::Befund::KlemmeUnerwartet { position: 5, .. }
             )
         })
         .collect();

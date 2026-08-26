@@ -26,6 +26,13 @@ import {
   griffweg,
   positionstext,
   schaltziel,
+  stellprozent,
+  stellwerttext,
+  stellzustandAbleiten,
+  STELLSCHRITT,
+  TAUSENDSTEL,
+  anzeigewert,
+  messwerttext,
   zustandAbleiten,
   ziehbarkeit,
   ziehrichtung,
@@ -60,7 +67,30 @@ let zeitplanheute = null;
 /** Der Datenpunkt, der den Zustand des Geraets traegt. */
 function hauptdatenpunkt(geraet) {
   const punkte = geraet.datenpunkte || {};
-  return punkte.schalten || punkte.messwert || Object.values(punkte)[0] || null;
+  return (
+    punkte.schalten ||
+    punkte.stellwert ||
+    punkte.messwert ||
+    punkte.messgroesse ||
+    Object.values(punkte)[0] ||
+    null
+  );
+}
+
+/**
+ * Ob dieses Gerät nur anzeigt — ein Temperaturfühler, ein Meßwertgeber.
+ *
+ * Festgemacht an **Eigenschaften** und nicht an der Art: was weder schaltbar
+ * noch fahrbar noch stellbar ist und an einem Analogeingang hängt, meldet.
+ * Sonst kostet jeder neue Fühler eine Änderung an dieser Stelle.
+ */
+function nurAnzeige(geraet) {
+  return (
+    geraet.analog?.richtung === "eingang" &&
+    geraet.schaltbar !== true &&
+    geraet.fahrbar !== true &&
+    geraet.stellbar !== true
+  );
 }
 
 function lageVon(geraet) {
@@ -895,6 +925,8 @@ function vergleichen(a, b) {
 
 function kachel(geraet) {
   if (geraet.fahrbar === true) return fahrkachel(geraet);
+  if (geraet.stellbar === true) return stellkachel(geraet);
+  if (nurAnzeige(geraet)) return messkachel(geraet);
 
   const schaltbar = geraet.schaltbar === true;
   const element = document.createElement(schaltbar ? "button" : "div");
@@ -928,6 +960,127 @@ function kachel(geraet) {
   }
 
   kacheln.set(geraet.id, { element, zeichen, zustand, geraet });
+  return element;
+}
+
+/**
+ * Die Kachel eines dimmbaren Lichts.
+ *
+ * # Warum Antippen schaltet und nicht dimmt
+ *
+ * Weil ein Licht im Alltag an- und ausgemacht wird und nicht eingestellt.
+ * `docs/gestaltung.md` sagt es so: Antippen schaltet an/aus, der Schieber
+ * sitzt in der Detailansicht. Ein Schieber in der Raumzeile würde beim
+ * Vorbeigehen verstellt — dieselbe Überlegung wie beim Rollladen, und dort ist
+ * es dieselbe Lösung.
+ *
+ * # Warum es trotzdem zwei Tasten sind
+ *
+ * Weil die Kachel sonst raten müßte, ob ein Tipper „umschalten" oder
+ * „aufmachen" heißt. Die große Fläche schaltet, die kleine daneben öffnet den
+ * Schieber — beide sind eine Trefferfläche groß, und beide sagen in der
+ * Sprachausgabe, was sie tun.
+ */
+function stellkachel(geraet) {
+  const element = document.createElement("div");
+  element.className = "kachel kachel-dimmer";
+  element.dataset.schaltbar = "ja";
+
+  const schalter = document.createElement("button");
+  schalter.type = "button";
+  schalter.className = "kachel-oeffnen";
+
+  const sinnbild = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  sinnbild.setAttribute("class", "sinnbild");
+  sinnbild.setAttribute("viewBox", "0 0 24 24");
+  sinnbild.setAttribute("aria-hidden", "true");
+  const zeichen = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  sinnbild.append(zeichen);
+
+  const text = document.createElement("span");
+  text.className = "kachel-text";
+  const name = document.createElement("span");
+  name.className = "kachel-name";
+  name.textContent = geraet.name;
+  name.title = geraet.name;
+  const unterzeile = document.createElement("span");
+  unterzeile.className = "kachel-unterzeile";
+  const position = document.createElement("span");
+  position.className = "kachel-position";
+  const zustand = document.createElement("span");
+  zustand.className = "kachel-zustand";
+  unterzeile.append(position, zustand);
+  text.append(name, unterzeile);
+
+  // Der Füllstand: die Helligkeit als Balken, damit man sie aus zwei Metern
+  // sieht. Er wächst **von unten nach oben** — anders als beim Rollladen, wo
+  // die Füllung den Behang darstellt und deshalb von oben fällt. Hier stellt
+  // sie das Licht dar, und mehr Licht ist mehr Balken.
+  const fuellstand = document.createElement("span");
+  fuellstand.className = "fuellstand";
+  const fuellung = document.createElement("span");
+  fuellung.className = "fuellstand-balken";
+  fuellstand.append(fuellung);
+
+  schalter.append(sinnbild, text, fuellstand);
+  schalter.addEventListener("click", () => stellen(geraet));
+
+  const oeffner = document.createElement("button");
+  oeffner.type = "button";
+  oeffner.className = "fahrtaste kachel-dimmen";
+  oeffner.textContent = "▤";
+  oeffner.title = "Helligkeit einstellen";
+  oeffner.setAttribute("aria-label", `${geraet.name}: Helligkeit einstellen`);
+  oeffner.addEventListener("click", () => stelldetailOeffnen(geraet.id));
+
+  element.append(schalter, oeffner);
+  kacheln.set(geraet.id, {
+    element,
+    zeichen,
+    zustand,
+    position,
+    fuellung,
+    geraet,
+    stellbar: true,
+  });
+  return element;
+}
+
+/**
+ * Die Kachel eines Fühlers: eine Zahl, keine Taste.
+ *
+ * Sie meldet, sie wird nicht gestellt — also gibt es nichts zu drücken. Eine
+ * Fläche, die aussieht wie eine Taste und keine ist, wäre schlechter als
+ * keine.
+ */
+function messkachel(geraet) {
+  const element = document.createElement("div");
+  element.className = "kachel kachel-messwert";
+  element.dataset.schaltbar = "nein";
+
+  const sinnbild = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  sinnbild.setAttribute("class", "sinnbild");
+  sinnbild.setAttribute("viewBox", "0 0 24 24");
+  sinnbild.setAttribute("aria-hidden", "true");
+  const zeichen = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  zeichen.setAttribute(
+    "href",
+    geraet.art === "temperatur" ? "#sinnbild-temperatur" : "#sinnbild-messwert"
+  );
+  sinnbild.append(zeichen);
+
+  const text = document.createElement("span");
+  text.className = "kachel-text";
+  const name = document.createElement("span");
+  name.className = "kachel-name";
+  name.textContent = geraet.name;
+  name.title = geraet.name;
+  const messung = document.createElement("span");
+  messung.className = "kachel-messung";
+  text.append(name, messung);
+
+  element.append(sinnbild, text);
+  kacheln.set(geraet.id, { element, zeichen, messung, geraet, messwert: true });
   return element;
 }
 
@@ -1057,6 +1210,75 @@ function sinnbildname(geraet, zustand) {
   return zustand === ZUSTAND.an ? "#sinnbild-lampe-voll" : "#sinnbild-lampe-umriss";
 }
 
+/** Der gemeldete Wert eines stellbaren Geraets, in Tausendsteln. */
+function stellwertVon(geraet) {
+  const datenpunkt = geraet.datenpunkte?.stellwert;
+  const gemeldet = datenpunkt ? wert(datenpunkt) : null;
+  if (geraet.verfuegbar === false) return null;
+  return typeof gemeldet === "number" ? gemeldet : null;
+}
+
+/**
+ * Zeichnet eine Fühlerkachel: die Zahl, sonst nichts.
+ *
+ * Wo eine Umrechnung eingetragen ist, steht die **Anzeigeeinheit** — sonst die
+ * des Kanals. Wo nichts gemeldet ist, ein Strich und die Schraffur: eine
+ * Temperatur von 0,0 °C sähe aus wie eine Messung.
+ */
+function messkachelZeichnen(teile) {
+  const geraet = teile.geraet;
+  const datenpunkt = geraet.datenpunkte?.messgroesse;
+  const gemeldet = datenpunkt ? wert(datenpunkt) : null;
+  const gilt = geraet.verfuegbar !== false && typeof gemeldet === "number";
+
+  const umrechnung = geraet.analog?.umrechnung || null;
+  const einheit = umrechnung
+    ? geraet.analog?.anzeige_einheit
+    : geraet.analog?.einheit;
+  const text = messwerttext(gilt ? anzeigewert(gemeldet, umrechnung) : null, einheit);
+
+  teile.element.dataset.zustand = gilt ? "gemeldet" : ZUSTAND.unbekannt;
+  teile.messung.textContent = text;
+  teile.element.setAttribute(
+    "aria-label",
+    gilt
+      ? `${geraet.name}: ${text}`
+      : `${geraet.name}: ${geraet.verfuegbar === false ? "nicht am Bus" : "unbekannt"}`
+  );
+}
+
+/**
+ * Schaltet ein dimmbares Licht um.
+ *
+ * „An" heißt der zuletzt eingestellte Wert und „aus" die Null — beides
+ * entscheidet die Fachlogik im Backend, nicht diese Seite. Sie schickt
+ * denselben Schaltbefehl wie bei jedem anderen Licht.
+ */
+async function stellen(geraet) {
+  if (!verbunden()) return;
+  // **Kein Vermerk.** Welcher Wert bei „an" gilt, weiß diese Seite nicht — das
+  // entscheidet das Backend aus der erinnerten Helligkeit. Ein Vermerk auf den
+  // falschen Zielwert bliebe für immer im Wartezustand stehen; siehe
+  // `stellzustandAbleiten`.
+  const an = schaltziel(stellwertVon(geraet) > 0);
+  try {
+    await api.geraetSchalten(geraet.id, an);
+  } catch (fehler) {
+    melden(`${geraet.name}: ${fehler.message}`, "fehler");
+  }
+}
+
+/** Stellt einen Wert, in Prozent der Kanaleinheit. */
+async function stellwertSetzen(geraet, prozent) {
+  if (!verbunden()) return;
+  const tausendstel = Math.round(fuellhoehe(prozent) * TAUSENDSTEL);
+  try {
+    await api.geraetStellen(geraet.id, tausendstel);
+  } catch (fehler) {
+    melden(`${geraet.name}: ${fehler.message}`, "fehler");
+  }
+}
+
 /** Die Lage eines Antriebs — beide Ausgaenge, beide offenen Befehle. */
 function fahrlageVon(geraet) {
   const punkte = geraet.datenpunkte || {};
@@ -1073,9 +1295,18 @@ function fahrlageVon(geraet) {
 /** Zeichnet die Zustaende neu. Aufgerufen bei jeder Wert- oder Befehlsaenderung. */
 export function zeichnen() {
   for (const teile of kacheln.values()) {
+    // Ein Fühler hat keinen der fünf Zustände: er ist weder an noch aus,
+    // sondern hat eine Zahl — oder eben keine.
+    if (teile.messwert) {
+      messkachelZeichnen(teile);
+      continue;
+    }
+
     const zustand = teile.antrieb
       ? fahrzustandAbleiten(fahrlageVon(teile.geraet))
-      : zustandAbleiten(lageVon(teile.geraet));
+      : teile.stellbar
+        ? stellzustandAbleiten(lageVon(teile.geraet))
+        : zustandAbleiten(lageVon(teile.geraet));
     const text = teile.antrieb
       ? fahrzustandstext(zustand, teile.geraet.verfuegbar)
       : zustandstext(zustand, teile.geraet.verfuegbar);
@@ -1087,6 +1318,20 @@ export function zeichnen() {
     }
 
     let beschriftung = `${teile.geraet.name}: ${text}`;
+    if (teile.stellbar) {
+      const wert = stellwertVon(teile.geraet);
+      const prozent = stellprozent(wert);
+      teile.position.textContent = stellwerttext(wert);
+      // Unbekannt ist ein Strich, und die Kachel schraffiert schon ueber ihren
+      // Zustand. Beides sagt dasselbe, keins ersetzt das andere.
+      teile.position.dataset.bekannt = prozent === null ? "nein" : "ja";
+      // **Ein leerer Balken hiesse null Prozent.** Wo nichts gemeldet ist,
+      // bleibt er deshalb weg statt auf null zu stehen; die Schraffur der
+      // Kachel traegt die Aussage.
+      teile.fuellung.style.height = `${prozent === null ? 0 : fuellhoehe(prozent)}%`;
+      teile.fuellung.hidden = prozent === null;
+      beschriftung += `, ${stellwerttext(wert)}`;
+    }
     if (teile.antrieb) {
       const stand = antriebsstand(teile.geraet.antrieb);
       const prozent = stand ? stand.position_prozent : null;
@@ -1125,6 +1370,7 @@ export function zeichnen() {
   }
 
   detailZeichnen();
+  stelldetailZeichnen();
 }
 
 /**
@@ -1278,7 +1524,23 @@ function detailBauen() {
     detail.gezogen = null;
   });
 
-  schieberBedienbar(dialog.querySelector(".schieber-bahn"));
+  schieberBedienbar(dialog.querySelector(".schieber-bahn"), {
+    ziehbar: () => ziehbarkeit(detail.geraet).ziehbar,
+    zeigen: (prozent) => {
+      detail.gezogen = prozent;
+      detailZeichnen();
+    },
+    absetzen: async (abbruch) => {
+      const ziel = detail.gezogen;
+      detail.gezogen = null;
+      detailZeichnen();
+      // Abgebrochen heisst: der Finger ist weg, ohne dass jemand losgelassen
+      // haette. Dann faehrt nichts — eine Fahrt auf eine Position, die niemand
+      // bestaetigt hat, waere geraten.
+      if (abbruch || ziel === null || !detail.geraet) return;
+      await fahrzielSetzen(detail.geraet, ziel);
+    },
+  });
   document.body.append(dialog);
   return dialog;
 }
@@ -1379,46 +1641,224 @@ export function gespeichertertext(geraet, kurz) {
  * Ziehens geht **nichts** hinunter: sonst waere jede Fingerbewegung eine
  * Fahrt, und der Antrieb ruckelte dem Finger hinterher.
  */
-function schieberBedienbar(bahn) {
+function schieberBedienbar(bahn, regeln) {
+  const {
+    // Ob gezogen werden darf. Ein Schieber, der sich ziehen laesst und erst
+    // beim Loslassen absagt, hat den Bediener schon zielen lassen.
+    ziehbar,
+    // Wohin der Finger zeigt, waehrend gezogen wird. Hinunter geht dabei
+    // nichts.
+    zeigen,
+    // Was beim Loslassen abgesetzt wird. `null` heisst: abgebrochen.
+    absetzen,
+    // Ob von unten nach oben gemessen wird. Beim Rollladen faellt die Fuellung
+    // von oben — 0 % ist ganz offen und steht oben. Beim Dimmer waechst sie
+    // von unten: mehr Licht ist mehr Balken.
+    aufwaerts = false,
+  } = regeln;
   let zeigerId = null;
 
   const ausEreignis = (ereignis) => {
     const masse = bahn.getBoundingClientRect();
     if (masse.height === 0) return 0;
     const anteil = (ereignis.clientY - masse.top) / masse.height;
-    return Math.min(100, Math.max(0, anteil * 100));
+    const prozent = Math.min(100, Math.max(0, anteil * 100));
+    return aufwaerts ? 100 - prozent : prozent;
   };
 
   bahn.addEventListener("pointerdown", (ereignis) => {
-    if (!ziehbarkeit(detail.geraet).ziehbar) return;
+    if (!ziehbar()) return;
     zeigerId = ereignis.pointerId;
     bahn.setPointerCapture(zeigerId);
-    detail.gezogen = ausEreignis(ereignis);
-    detailZeichnen();
+    zeigen(ausEreignis(ereignis));
   });
 
   bahn.addEventListener("pointermove", (ereignis) => {
     if (zeigerId === null) return;
-    detail.gezogen = ausEreignis(ereignis);
-    detailZeichnen();
+    zeigen(ausEreignis(ereignis));
   });
 
   const loslassen = async (abbruch) => {
     if (zeigerId === null) return;
-    const ziel = detail.gezogen;
     zeigerId = null;
-    detail.gezogen = null;
-    detailZeichnen();
-    if (abbruch || ziel === null || !detail.geraet) return;
-    await fahrzielSetzen(detail.geraet, ziel);
+    await absetzen(abbruch);
   };
 
   bahn.addEventListener("pointerup", () => loslassen(false));
-  // Abgebrochen heisst: der Finger ist weg, ohne dass jemand losgelassen
-  // haette. Dann faehrt nichts — eine Fahrt auf eine Position, die niemand
-  // bestaetigt hat, waere geraten.
   bahn.addEventListener("pointercancel", () => loslassen(true));
   bahn.addEventListener("lostpointercapture", () => loslassen(true));
+}
+
+// ----- Die Detailansicht eines dimmbaren Lichts ------------------------------
+
+/**
+ * Eigener Dialog und nicht derselbe wie beim Antrieb.
+ *
+ * Beide haben einen senkrechten Schieber, und dabei hört es auf. Ein Antrieb
+ * hat drei Fahrtasten, zwei Marken, einen Grund für eine unbekannte Position
+ * und das Zahnrad der Fahrdauermessung; ein Dimmer hat eine Zahl und zwei
+ * Feintasten. Ein Dialog für beides wäre in der Hälfte seiner Zeilen leer.
+ *
+ * Was sie teilen, ist die Ziehmechanik — `schieberBedienbar`, mit eigenen
+ * Regeln. Genau dort steckt die Sorgfalt, die man nicht zweimal hinschreiben
+ * will.
+ */
+const stelldetail = {
+  dialog: null,
+  geraet: null,
+  /** Waehrend des Ziehens: der Wert, auf den der Finger zeigt, in Prozent. */
+  gezogen: null,
+};
+
+function stelldetailOeffnen(geraetId) {
+  const geraet = geraete.find((eintrag) => eintrag.id === geraetId);
+  if (!geraet) return;
+
+  stelldetail.geraet = geraet;
+  stelldetail.gezogen = null;
+  if (!stelldetail.dialog) stelldetail.dialog = stelldetailBauen();
+
+  stelldetail.dialog.querySelector(".detail-name").textContent = geraet.name;
+  stelldetailZeichnen();
+  stelldetail.dialog.showModal();
+}
+
+function stelldetailBauen() {
+  const dialog = document.createElement("dialog");
+  dialog.className = "detail detail-stellen";
+  dialog.innerHTML = `
+    <div class="detail-kopf">
+      <h2 class="detail-name"></h2>
+    </div>
+    <p class="detail-prozent"></p>
+    <p class="detail-zustand leise"></p>
+    <div class="schieber schieber-aufwaerts">
+      <div class="schieber-bahn">
+        <div class="schieber-fuellung"></div>
+        <div class="schieber-griff"></div>
+      </div>
+    </div>
+    <p class="detail-gesperrt warnung" hidden></p>
+    <div class="detail-fein"></div>
+    <button type="button" class="taste detail-schliessen">Schließen</button>
+  `;
+
+  const fein = dialog.querySelector(".detail-fein");
+  for (const schritt of [-STELLSCHRITT, STELLSCHRITT]) {
+    const taste = document.createElement("button");
+    taste.type = "button";
+    taste.className = "fahrtaste feintaste";
+    taste.textContent = schritt < 0 ? `−${STELLSCHRITT} %` : `+${STELLSCHRITT} %`;
+    taste.setAttribute(
+      "aria-label",
+      schritt < 0 ? `${STELLSCHRITT} % dunkler` : `${STELLSCHRITT} % heller`
+    );
+    taste.addEventListener("click", () => stellfeinschritt(schritt));
+    fein.append(taste);
+  }
+
+  dialog
+    .querySelector(".detail-schliessen")
+    .addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    stelldetail.geraet = null;
+    stelldetail.gezogen = null;
+  });
+
+  schieberBedienbar(dialog.querySelector(".schieber-bahn"), {
+    // Ohne eingetragene Grenzwerte nimmt der Ausgang keinen Wert an
+    // (Sicherheitsregel 5). Ein Schieber, der sich trotzdem ziehen ließe,
+    // hätte den Bediener schon zielen lassen — dieselbe Überlegung wie bei
+    // einer unbekannten Position.
+    ziehbar: () => stellbarkeit(stelldetail.geraet).ziehbar,
+    zeigen: (prozent) => {
+      stelldetail.gezogen = prozent;
+      stelldetailZeichnen();
+    },
+    absetzen: async (abbruch) => {
+      const ziel = stelldetail.gezogen;
+      stelldetail.gezogen = null;
+      stelldetailZeichnen();
+      // Ein abgebrochener Zeiger stellt nichts: ein Wert, den niemand
+      // bestätigt hat, wäre geraten.
+      if (abbruch || ziel === null || !stelldetail.geraet) return;
+      await stellwertSetzen(stelldetail.geraet, ziel);
+    },
+    aufwaerts: true,
+  });
+  document.body.append(dialog);
+  return dialog;
+}
+
+/**
+ * Ob sich dieses Gerät stellen läßt — und warum nicht.
+ *
+ * Der Grund steht an der Stelle, an der sonst der Schieber wäre. Ein Dimmer,
+ * der nicht reagiert, ist sonst von einem defekten nicht zu unterscheiden;
+ * genau dafür schickt `/api/geraete` die Grenzen mit.
+ */
+function stellbarkeit(geraet) {
+  if (!geraet) return { ziehbar: false, grund: "" };
+  if (geraet.verfuegbar === false) {
+    return { ziehbar: false, grund: "Der Kanal ist nicht am Bus." };
+  }
+  if (!geraet.analog?.grenzen) {
+    return {
+      ziehbar: false,
+      grund:
+        "Für diesen Ausgang sind keine Grenzwerte eingetragen — ohne sie nimmt " +
+        "er keinen Wert an. Sie stehen in der Konfiguration am Kanal.",
+    };
+  }
+  return { ziehbar: true, grund: "" };
+}
+
+function stelldetailZeichnen() {
+  if (!stelldetail.dialog || !stelldetail.geraet || !stelldetail.dialog.open) return;
+
+  // Das Geraet aus der Liste neu holen: eine Umkonfiguration kann die Grenzen
+  // geaendert haben, und dann gilt die Sperre anders.
+  const frisch = geraete.find((eintrag) => eintrag.id === stelldetail.geraet.id);
+  if (frisch) stelldetail.geraet = frisch;
+
+  const ist = stellwertVon(stelldetail.geraet);
+  const zustand = stellzustandAbleiten({
+    wert: ist,
+    verfuegbar: stelldetail.geraet.verfuegbar,
+  });
+
+  stelldetail.dialog.dataset.zustand = zustand;
+  stelldetail.dialog.querySelector(".detail-prozent").textContent = stellwerttext(ist);
+  stelldetail.dialog.querySelector(".detail-zustand").textContent = zustandstext(
+    zustand,
+    stelldetail.geraet.verfuegbar
+  );
+
+  // **Der Griff zeigt das Ist**, auch während gezogen wird — bis auf den
+  // Augenblick des Ziehens selbst, denn ein Dimmer folgt sofort. Anders als
+  // beim Rollladen gibt es deshalb keine zweite Marke: es gibt keine zwanzig
+  // Sekunden Fahrzeit, in denen Ist und Soll auseinanderlägen.
+  const gezeigt = stelldetail.gezogen !== null ? stelldetail.gezogen : stellprozent(ist);
+  const hoehe = gezeigt === null ? 0 : fuellhoehe(gezeigt);
+  const fuellung = stelldetail.dialog.querySelector(".schieber-fuellung");
+  fuellung.style.height = `${hoehe}%`;
+  fuellung.hidden = gezeigt === null;
+  stelldetail.dialog.querySelector(".schieber-griff").style.bottom = `${hoehe}%`;
+
+  const { ziehbar, grund } = stellbarkeit(stelldetail.geraet);
+  const hinweis = stelldetail.dialog.querySelector(".detail-gesperrt");
+  hinweis.hidden = ziehbar;
+  hinweis.textContent = grund;
+  stelldetail.dialog.dataset.ziehbar = ziehbar ? "ja" : "nein";
+  for (const taste of stelldetail.dialog.querySelectorAll(".feintaste")) {
+    taste.disabled = !ziehbar;
+  }
+}
+
+function stellfeinschritt(schritt) {
+  const ist = stellprozent(stellwertVon(stelldetail.geraet));
+  if (ist === null || !stelldetail.geraet) return;
+  stellwertSetzen(stelldetail.geraet, ist + schritt);
 }
 
 function feinschritt(schritt) {

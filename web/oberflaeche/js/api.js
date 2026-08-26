@@ -357,3 +357,34 @@ export const pinSetzen = (pinNeu, pinAlt) =>
 
 /** Schaltet den Zugriffsschutz ab. Verlangt die geltende PIN. */
 export const pinEntfernen = (pin) => anfragen("DELETE", "/api/zugang/pin", { pin });
+
+// ----- Analogwerte -----------------------------------------------------------
+
+/**
+ * Stellt ein dimmbares Licht auf einen Wert.
+ *
+ * `tausendstel` ist die Kanaleinheit: 47,3 % sind `47300`. Begrenzt wird
+ * nichts hier — die Sicherheitsschicht kappt auf die Grenzwerte am Kanal und
+ * weist ab, wenn dort keine stehen.
+ */
+export const geraetStellen = (id, tausendstel) =>
+  anfragen("POST", `/api/geraete/${id}/stellen`, { tausendstel }, ZEITGRENZE_BEFEHL);
+
+/** Alle Analogausgänge mit ihren Grenzwerten. */
+export const analogausgaenge = () => holen("/api/analogausgaenge");
+
+/** Die Grenzwerte eines Analogausgangs, in Tausendsteln seiner Einheit. */
+export const kanalGrenzenSetzen = (adresse, min, max) =>
+  anfragen("PUT", `/api/kanaele/${encodeURIComponent(adresse)}/grenzen`, { min, max });
+
+export const kanalGrenzenLoeschen = (adresse) =>
+  anfragen("DELETE", `/api/kanaele/${encodeURIComponent(adresse)}/grenzen`);
+
+/**
+ * Die Umrechnung eines Meßwertgeräts: welcher Rohbereich welchem
+ * Anzeigebereich entspricht. Alle Zahlen in Tausendsteln.
+ */
+export const umrechnungSetzen = (id, umrechnung) =>
+  anfragen("PUT", `/api/geraete/${id}/umrechnung`, umrechnung);
+
+export const umrechnungLoeschen = (id) => anfragen("DELETE", `/api/geraete/${id}/umrechnung`);

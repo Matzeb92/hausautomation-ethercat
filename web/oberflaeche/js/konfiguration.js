@@ -29,13 +29,31 @@ import * as zeitplantexte from "./zeitplan.js";
  * nirgends sonst.
  */
 const ROLLEN_JE_ART = {
-  licht: [{ rolle: "schalten", richtung: "ausgang", beschriftung: "Datenpunkt" }],
-  sensor: [{ rolle: "messwert", richtung: "eingang", beschriftung: "Datenpunkt" }],
+  licht: [{ rolle: "schalten", richtung: "ausgang", art: "digital", beschriftung: "Datenpunkt" }],
+  sensor: [{ rolle: "messwert", richtung: "eingang", art: "digital", beschriftung: "Datenpunkt" }],
   rollladen: [
-    { rolle: "auf", richtung: "ausgang", beschriftung: "Ausgang „auf“" },
-    { rolle: "ab", richtung: "ausgang", beschriftung: "Ausgang „ab“" },
+    { rolle: "auf", richtung: "ausgang", art: "digital", beschriftung: "Ausgang „auf“" },
+    { rolle: "ab", richtung: "ausgang", art: "digital", beschriftung: "Ausgang „ab“" },
+  ],
+  dimmbares_licht: [
+    { rolle: "stellwert", richtung: "ausgang", art: "analog", beschriftung: "Analogausgang" },
+  ],
+  temperatur: [
+    { rolle: "messgroesse", richtung: "eingang", art: "analog", beschriftung: "Analogeingang" },
+  ],
+  messwert: [
+    { rolle: "messgroesse", richtung: "eingang", art: "analog", beschriftung: "Analogeingang" },
   ],
 };
+
+/**
+ * Welche Arten eine Umrechnung tragen.
+ *
+ * Nur der Meßwert. Eine Temperatur braucht keine: die Klemme liefert schon
+ * Grad, und die Einheit steht am Kanal — eine zweite Zahl für dieselbe Sache
+ * wäre eine Fehlerquelle ohne Nutzen.
+ */
+const ARTEN_MIT_UMRECHNUNG = new Set(["messwert"]);
 
 /** Welche Arten eine Abschaltgrenze brauchen. */
 const FAHRBARE_ARTEN = new Set(["rollladen"]);
@@ -605,6 +623,12 @@ function geraetezeile(geraet, raumId, stelle, eigene) {
   const grenze = geraet.fahrbar ? abschaltgrenzefeld(geraet) : null;
   const zusatz = geraet.fahrbar ? fahrdauerfeld(geraet) : null;
   const handbetrieb = geraet.fahrbar ? handfeld(geraet) : null;
+  // Die Grenzwerte hängen am **Kanal** und nicht am Gerät — sie beschreiben,
+  // was der Draht aushält. Sie stehen trotzdem hier, weil hier hinsieht, wer
+  // ein Gerät einrichtet: ein Dimmer ohne sie nimmt keinen Wert an, und das
+  // fiele sonst erst am nicht reagierenden Licht auf.
+  const grenzwerte = geraet.stellbar ? grenzwertfeld(geraet) : null;
+  const umrechnung = ARTEN_MIT_UMRECHNUNG.has(geraet.art) ? umrechnungsfeld(geraet) : null;
 
   // Auf/Ab wie bei den Räumen — und wie dort gesperrt, wo es nicht weitergeht.
   // Die Reihenfolge zählt je Raum: über die Raumgrenze schiebt nicht dieser
@@ -635,8 +659,211 @@ function geraetezeile(geraet, raumId, stelle, eigene) {
   if (grenze) zeile.append(grenze);
   if (zusatz) zeile.append(zusatz);
   if (handbetrieb) zeile.append(handbetrieb);
+  if (grenzwerte) zeile.append(grenzwerte);
+  if (umrechnung) zeile.append(umrechnung);
   zeile.append(hoch, runter, loeschen);
   return zeile;
+}
+
+/**
+ * Die Grenzwerte eines Analogausgangs, in Prozent seiner Kanaleinheit.
+ *
+ * # Warum sie hier stehen und trotzdem am Kanal hängen
+ *
+ * Gespeichert sind sie an der Kanalzeile — sie beschreiben, was am Draht hängt,
+ * und ein Umbenennen des Datenpunkts ändert daran nichts. Bedient werden sie
+ * hier, weil hier hinsieht, wer ein dimmbares Licht einrichtet.
+ *
+ * **Ohne sie nimmt der Ausgang keinen Wert an** (Sicherheitsregel 5). Das ist
+ * keine Nebenwirkung, sondern die Zusage; deshalb sagt das Feld es, statt es
+ * den Bediener am nicht reagierenden Licht herausfinden zu lassen.
+ */
+function grenzwertfeld(geraet) {
+  const adresse = geraet.analog?.adresse;
+  const kasten = document.createElement("span");
+  kasten.className = "abschaltgrenze";
+  kasten.title =
+    "Der Bereich, in dem dieser Ausgang stehen darf. Ohne ihn nimmt er " +
+    "keinen Wert an. Erzwungen wird er in der Sicherheitsschicht, bei jedem " +
+    "Befehl und in jedem Takt.";
+
+  const titel = document.createElement("span");
+  titel.className = "leise";
+  titel.textContent = "Grenzen";
+
+  const felder = [];
+  for (const [stelle, beschriftung] of [
+    ["min", "kleinster erlaubter Wert"],
+    ["max", "größter erlaubter Wert"],
+  ]) {
+    const feld = document.createElement("input");
+    feld.type = "number";
+    feld.min = "0";
+    feld.max = "100";
+    feld.step = "1";
+    feld.inputMode = "numeric";
+    feld.autocomplete = "off";
+    feld.dataset.stelle = stelle;
+    feld.setAttribute("aria-label", `${geraet.name}: ${beschriftung} in Prozent`);
+    felder.push(feld);
+  }
+
+  const gesetzt = () => {
+    const grenzen = geraet.analog?.grenzen;
+    felder[0].value = grenzen ? String(Math.round(grenzen.min / 1000)) : "";
+    felder[1].value = grenzen ? String(Math.round(grenzen.max / 1000)) : "";
+  };
+  gesetzt();
+
+  const uebernehmen = async () => {
+    const zahlen = felder.map((feld) => feld.value.trim());
+    // Beide leer heißt: zurücknehmen. Beide gesetzt heißt: eintragen. Eine
+    // halbe Grenze gibt es nicht — sie wäre nach einer Seite offen, ohne daß
+    // es jemand hingeschrieben hätte.
+    if (zahlen.every((wert) => wert === "")) {
+      await vorgang(geraet.name, () => api.kanalGrenzenLoeschen(adresse));
+      return;
+    }
+    const [min, max] = zahlen.map(Number);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      melden(`${geraet.name}: beide Grenzen zusammen oder keine.`, "fehler");
+      gesetzt();
+      return;
+    }
+    const { ok } = await vorgang(geraet.name, () =>
+      api.kanalGrenzenSetzen(adresse, Math.round(min * 1000), Math.round(max * 1000))
+    );
+    if (!ok) gesetzt();
+  };
+
+  for (const feld of felder) feld.addEventListener("change", uebernehmen);
+
+  const bis = document.createElement("span");
+  bis.className = "leise";
+  bis.textContent = "bis";
+  const einheit = document.createElement("span");
+  einheit.className = "leise";
+  einheit.textContent = geraet.analog?.einheit || "%";
+
+  kasten.append(titel, felder[0], bis, felder[1], einheit);
+  return kasten;
+}
+
+/**
+ * Die Umrechnung eines Meßwertgeräts: Rohbereich auf Anzeigebereich.
+ *
+ * Vier Zahlen und eine Einheit — ein Windgeber liefert 0–10 V und meint
+ * 0–30 m/s. Übernommen wird der **ganze Satz**: eine halbe Umrechnung wäre
+ * nach einer Seite offen.
+ *
+ * Daneben steht, woher die Zahlen stammen und seit wann. Wer 0–10 V auf
+ * 0–30 m/s abbildet, hat sie entweder im Datenblatt gelesen oder geschätzt,
+ * und in zwei Jahren steht die Frage im Raum — dieselbe Auskunft wie bei der
+ * Fahrdauer eines Antriebs.
+ */
+function umrechnungsfeld(geraet) {
+  const kasten = document.createElement("span");
+  kasten.className = "abschaltgrenze";
+  kasten.title =
+    "Welcher Rohbereich welchem Anzeigebereich entspricht. Der Rohwert steht " +
+    "in der Einheit des Kanals, der Anzeigewert in der, die hier eingetragen " +
+    "wird.";
+
+  const titel = document.createElement("span");
+  titel.className = "leise";
+  titel.textContent = "Umrechnung";
+
+  const zahlen = {};
+  for (const [stelle, beschriftung] of [
+    ["roh_min", "Rohwert unten"],
+    ["roh_max", "Rohwert oben"],
+    ["anzeige_min", "Anzeigewert unten"],
+    ["anzeige_max", "Anzeigewert oben"],
+  ]) {
+    const feld = document.createElement("input");
+    feld.type = "number";
+    feld.step = "any";
+    feld.inputMode = "decimal";
+    feld.autocomplete = "off";
+    feld.setAttribute("aria-label", `${geraet.name}: ${beschriftung}`);
+    zahlen[stelle] = feld;
+  }
+
+  const einheit = document.createElement("input");
+  einheit.type = "text";
+  einheit.className = "kurz";
+  einheit.autocomplete = "off";
+  einheit.placeholder = "m/s";
+  einheit.setAttribute("aria-label", `${geraet.name}: Anzeigeeinheit`);
+
+  const herkunft = document.createElement("span");
+  herkunft.className = "leise";
+
+  const gesetzt = () => {
+    const wert = geraet.analog?.umrechnung;
+    for (const stelle of Object.keys(zahlen)) {
+      zahlen[stelle].value = wert ? String(wert[stelle] / 1000) : "";
+    }
+    einheit.value = geraet.analog?.anzeige_einheit || "";
+    herkunft.textContent = wert
+      ? `${wert.herkunft === "gemessen" ? "gemessen" : "eingetragen"}${
+          wert.seit ? ` am ${wert.seit}` : ""
+        }`
+      : "";
+  };
+  gesetzt();
+
+  const uebernehmen = async () => {
+    const eingaben = Object.entries(zahlen).map(([stelle, feld]) => [
+      stelle,
+      feld.value.trim(),
+    ]);
+    if (eingaben.every(([, wert]) => wert === "") && einheit.value.trim() === "") {
+      await vorgang(geraet.name, () => api.umrechnungLoeschen(geraet.id));
+      return;
+    }
+    if (eingaben.some(([, wert]) => wert === "" || !Number.isFinite(Number(wert)))) {
+      melden(`${geraet.name}: alle vier Zahlen zusammen oder keine.`, "fehler");
+      return;
+    }
+
+    const umrechnung = { einheit: einheit.value.trim() };
+    for (const [stelle, wert] of eingaben) {
+      umrechnung[stelle] = Math.round(Number(wert) * 1000);
+    }
+    const { ok } = await vorgang(geraet.name, () =>
+      api.umrechnungSetzen(geraet.id, umrechnung)
+    );
+    if (!ok) gesetzt();
+  };
+
+  for (const feld of [...Object.values(zahlen), einheit]) {
+    feld.addEventListener("change", uebernehmen);
+  }
+
+  const bis = () => {
+    const wort = document.createElement("span");
+    wort.className = "leise";
+    wort.textContent = "bis";
+    return wort;
+  };
+  const ergibt = document.createElement("span");
+  ergibt.className = "leise";
+  ergibt.textContent = "ergibt";
+
+  kasten.append(
+    titel,
+    zahlen.roh_min,
+    bis(),
+    zahlen.roh_max,
+    ergibt,
+    zahlen.anzeige_min,
+    bis(),
+    zahlen.anzeige_max,
+    einheit,
+    herkunft
+  );
+  return kasten;
 }
 
 // ----- Gruppen ---------------------------------------------------------------
@@ -1466,7 +1693,7 @@ function datenpunktwahlFuellen() {
 
   behaelter.replaceChildren();
 
-  for (const { rolle, richtung, beschriftung } of rollen) {
+  for (const { rolle, richtung, art: kanalart, beschriftung } of rollen) {
     const label = document.createElement("label");
     label.className = "feld";
     const titel = document.createElement("span");
@@ -1477,18 +1704,27 @@ function datenpunktwahlFuellen() {
     auswahl.dataset.rolle = rolle;
     auswahl.required = true;
 
+    // Auch nach der **Wertart** gefiltert: eine Rolle verlangt ein Bit oder
+    // ein Wort, und der Stimmigkeitstrichter weist die falsche Paarung ohnehin
+    // ab. Ein Formular, das sie erst anbietet, ließe den Nutzer in ein 409
+    // laufen, das er selbst hätte sehen können.
     const passend = datenpunkte.filter(
       (punkt) =>
-        punkt.benannt && punkt.richtung === richtung && punkt.verfuegbar && !punkt.antrieb
+        punkt.benannt &&
+        punkt.richtung === richtung &&
+        (punkt.art || "digital") === kanalart &&
+        punkt.verfuegbar &&
+        !punkt.antrieb
     );
 
     if (passend.length === 0) {
       const leer = document.createElement("option");
       leer.value = "";
+      const wort = kanalart === "analog" ? "Analog" : "";
       leer.textContent =
         richtung === "ausgang"
-          ? "kein benannter Ausgang vorhanden — Kanal zuerst benennen"
-          : "kein benannter Eingang vorhanden — Kanal zuerst benennen";
+          ? `kein benannter ${wort}Ausgang vorhanden — Kanal zuerst benennen`
+          : `kein benannter ${wort}Eingang vorhanden — Kanal zuerst benennen`;
       auswahl.append(leer);
     } else {
       for (const punkt of passend) {

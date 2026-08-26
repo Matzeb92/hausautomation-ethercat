@@ -28,7 +28,7 @@ fn befehl_erreicht_den_ausgang_der_mock_anlage() {
     let id = DatenpunktId::neu(AUSGANG);
 
     // 16 Eingaenge plus 8 Ausgaenge der Beispielbestueckung.
-    assert_eq!(anlage.zyklus.zuordnung().anzahl(), 24);
+    assert_eq!(anlage.zyklus.zuordnung().anzahl(), 32);
 
     anlage
         .absender
@@ -144,7 +144,7 @@ fn benennen_im_betrieb_wechselt_den_namen_des_ausgangs() {
     assert_eq!(stand.lesen(&unbenannt), None);
     // Sicherheitsregel 4: der neue Name startet aus.
     assert_eq!(stand.lesen(&benannt), Some(Wert::Digital(false)));
-    assert_eq!(anlage.zyklus.zuordnung().anzahl(), 24);
+    assert_eq!(anlage.zyklus.zuordnung().anzahl(), 32);
 
     // Und unter dem neuen Namen laesst er sich wieder einschalten.
     anlage

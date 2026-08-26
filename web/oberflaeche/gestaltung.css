@@ -63,6 +63,17 @@
   --kipp-an:          oklch(62% 0.08 250);
   --kipp-griff:       oklch(96% 0.006 90);
 
+  /* Dimmbares Licht — derselbe Bernstein wie jedes Licht, denn es ist eines.
+     Der Fuellstand ist dieselbe Farbe, nur gedeckter: er stellt die
+     Helligkeit dar und nicht den Zustand. */
+  --fuellstand-grund: oklch(28% 0.02 68);
+  --fuellstand-balken: oklch(66% 0.13 68);
+
+  /* Messwert — bewusst kein eigener Farbton. Ein Fuehler hat keinen Zustand,
+     den eine Farbe traegt; er hat eine Zahl. Die steht in der Textfarbe, und
+     die Kachel bleibt die neutrale Flaeche. */
+  --messung-text:     oklch(92% 0.008 90);
+
   /* Eingabefelder. Ohne eigene Werte nimmt der Browser weissen Grund und
      laesst den hellen Text des dunklen Themas darauf stehen. */
   --eingabe-grund:        oklch(15% 0.014 250);
@@ -114,6 +125,11 @@
   --kipp-aus:         oklch(80% 0.008 95);
   --kipp-an:          oklch(55% 0.09 250);
   --kipp-griff:       oklch(99% 0.003 95);
+
+  /* Siehe das dunkle Thema. */
+  --fuellstand-grund: oklch(90% 0.02 68);
+  --fuellstand-balken: oklch(72% 0.15 65);
+  --messung-text:     oklch(22% 0.012 250);
 
   --eingabe-grund:        oklch(99% 0.003 95);
   --eingabe-text:         oklch(22% 0.012 250);  /* 11,9:1 auf --eingabe-grund */

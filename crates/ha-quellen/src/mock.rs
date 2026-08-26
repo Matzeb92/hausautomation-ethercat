@@ -134,10 +134,27 @@ impl Bestueckung {
     /// nennen, sondern auch jede Entwicklungsdatenbank, in der schon Kanaele
     /// benannt sind. Wer einen Koppler braucht, stellt ihn sich mit
     /// [`Klemmenbestueckung::koppler`] davor.
+    /// **Mit analogen Klemmen ab Phase 5.** Ein Dimmer, ein Fuehler und eine
+    /// Temperaturkachel lassen sich sonst ohne Schaltschrank nicht ansehen —
+    /// und Grundprinzip 4 sagt, dass alles im Mock-Modus lauffaehig ist. Die
+    /// beiden neuen Klemmen haengen **hinten** an: sie verschieben keine
+    /// Adresse, die es schon gab.
     pub fn beispiel() -> Self {
         Self::leer()
             .mit(Klemmenbestueckung::neu("EL1809", Leserichtung::Eingang, 16))
             .mit(Klemmenbestueckung::neu("EL2008", Leserichtung::Ausgang, 8))
+            .mit(Klemmenbestueckung::analog(
+                "EL4004",
+                Leserichtung::Ausgang,
+                4,
+                "%",
+            ))
+            .mit(Klemmenbestueckung::analog(
+                "EL3204",
+                Leserichtung::Eingang,
+                4,
+                "°C",
+            ))
     }
 
     pub fn klemmen(&self) -> &[Klemmenbestueckung] {

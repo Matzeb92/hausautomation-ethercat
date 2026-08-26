@@ -1754,6 +1754,16 @@ dialog h2 {
   border-color: var(--unbekannt-rand);
 }
 
+/*
+ * Ein gemeldeter Analogwert. **Weder gruen noch rot**: die beiden Farben
+ * gehoeren dem nackten Bit, und eine Temperatur ist keines — sie ist weder an
+ * noch aus. Was hier zaehlt, ist ob eine Zahl dasteht, und die steht daneben.
+ */
+.lampe[data-zustand="gemeldet"] {
+  background: var(--neutral);
+  border-color: var(--neutral);
+}
+
 .lampe[data-zustand="wird_geschaltet"] {
   border-style: dashed;
   border-color: var(--neutral);
@@ -2085,4 +2095,111 @@ dialog h2 {
   grid-column: 2;
   margin: var(--abstand-klein) 0 0;
   font-size: var(--schrift-klein);
+}
+
+/* ----- Dimmbares Licht und Messwert --------------------------------------- */
+
+/*
+ * Die Kachel eines dimmbaren Lichts: die grosse Flaeche schaltet, die kleine
+ * daneben oeffnet den Schieber. Derselbe Aufbau wie bei der Antriebskachel und
+ * aus demselben Grund — verschachtelte Tasten gibt es nicht, und ein Klick,
+ * der von der einen nach oben durchschlaegt, waere eine Falle fuer jede
+ * spaetere Aenderung.
+ */
+.kachel-dimmer {
+  display: flex;
+  align-items: stretch;
+  gap: var(--abstand-klein);
+  padding: 0;
+}
+
+.kachel-dimmen {
+  flex: 0 0 var(--tastenmass);
+  align-self: center;
+  margin-right: var(--abstand-klein);
+}
+
+/*
+ * Am Fuellstand haengt eine Bedingung, die man nicht sieht: die Taste muss ein
+ * Bezugssystem sein, sonst richtet er sich am Fenster aus.
+ */
+.kachel-dimmer .kachel-oeffnen {
+  position: relative;
+}
+
+/*
+ * Der Fuellstand. Er waechst **von unten nach oben**, anders als beim
+ * Rollladen: dort stellt die Fuellung den Behang dar und faellt deshalb von
+ * oben, hier stellt sie das Licht dar, und mehr Licht ist mehr Balken.
+ *
+ * Anzeige, kein Bedienelement — der Finger gehoert der Taste darunter.
+ */
+.fuellstand {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  background: var(--fuellstand-grund);
+  border-radius: 0 0 var(--rundung) var(--rundung);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fuellstand-balken {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  background: var(--fuellstand-balken);
+}
+
+/*
+ * Die Kachel eines Fuehlers: eine Zahl, keine Taste. Sie hat keinen der fuenf
+ * Zustaende — sie ist weder an noch aus.
+ */
+.kachel-messwert {
+  cursor: default;
+}
+
+.kachel-messung {
+  font-size: var(--schrift-gross);
+  font-variant-numeric: tabular-nums;
+  color: var(--messung-text);
+}
+
+/*
+ * Ohne Meldung: dieselbe Schraffur wie ueberall, und ein Strich statt einer
+ * Zahl. Eine 0,0 °C gibt es hier nie — sie saehe aus wie eine Messung.
+ */
+.kachel-messwert[data-zustand="unbekannt"] .kachel-messung {
+  color: var(--unbekannt-text);
+}
+
+/*
+ * Der Schieber eines Dimmers waechst nach oben. Die Fuellung sitzt deshalb
+ * unten statt oben, und der Griff wird ueber `bottom` gesetzt.
+ */
+.schieber-aufwaerts .schieber-fuellung {
+  inset: auto 0 0 0;
+  background: var(--fuellstand-balken);
+  border-radius: 0 0 var(--rundung) var(--rundung);
+}
+
+.schieber-aufwaerts .schieber-griff {
+  margin-top: 0;
+  margin-bottom: -5px;
+  background: var(--licht-grund);
+}
+
+/* Ohne eingetragene Grenzwerte nimmt der Ausgang keinen Wert an. Der Schieber
+   sagt es, statt sich ziehen zu lassen und erst beim Loslassen abzusagen. */
+.detail-stellen[data-ziehbar="nein"] .schieber-bahn {
+  cursor: not-allowed;
+}
+
+/* Ein kurzes Textfeld — die Anzeigeeinheit eines Messwerts ist „m/s" oder
+   „lx", nicht mehr. */
+.kurz {
+  width: 5rem;
 }

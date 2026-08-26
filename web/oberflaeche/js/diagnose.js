@@ -49,7 +49,7 @@ import * as api from "./api.js";
 import * as befehle from "./befehle.js";
 import { melden } from "./meldung.js";
 import { beobachten, buszustand, wert } from "./verbindung.js";
-import { schaltziel, zustandAbleiten, zustandstext } from "./zustand.js";
+import { messwerttext, schaltziel, zustandAbleiten, zustandstext, ZUSTAND } from "./zustand.js";
 
 /**
  * Adresse auf die Griffe ihrer Zeile.
@@ -418,6 +418,19 @@ function diagnosezeile(kanal) {
           "Einzelbefehl nicht zu."
       )
     );
+  } else if (kanal.art === "analog") {
+    // Ein Analogkanal trägt keinen Schaltzustand, also gibt es hier nichts
+    // umzuschalten. Ein Ausgang nimmt einen **Wert** an, und den stellt man am
+    // Gerät; ein Eingang mißt. Die Sicherheitsschicht weist einen Schaltbefehl
+    // auf beiden ab — eine Taste dafür wäre eine, die nichts tut.
+    zeile.append(
+      merkmal(
+        "Analog",
+        kanal.richtung === "ausgang"
+          ? "Führt einen Wert und keinen Schaltzustand. Gestellt wird er über das Gerät."
+          : "Ein Meßwert. Er wird gemeldet, nicht geschaltet."
+      )
+    );
   } else if (kanal.richtung === "ausgang") {
     // Einmessen: jeder Ausgang ist hier einzeln schaltbar, auch unbenannt. Der
     // Befehl nimmt denselben Weg wie jede andere Bedienung — Befehlsqueue,
@@ -597,6 +610,20 @@ function zeilenZeichnen() {
 
   for (const teile of kanalzeilen.values()) {
     const kanal = teile.kanal;
+    // Ein Analogkanal hat keinen der fünf Zustände: er ist weder an noch aus,
+    // sondern hat eine Zahl — oder eben keine. Grün und Rot gehören hier dem
+    // nackten Bit, und eine Temperatur ist keines.
+    if (kanal.art === "analog") {
+      const gemessen = kanal.verfuegbar ? wert(kanal.datenpunkt) : null;
+      const text = messwerttext(gemessen, kanal.einheit);
+      if (text === teile.zuletzt) continue;
+      teile.zuletzt = text;
+      teile.lampe.dataset.zustand =
+        typeof gemessen === "number" ? "gemeldet" : ZUSTAND.unbekannt;
+      teile.text.textContent = kanal.verfuegbar ? text : "nicht am Bus";
+      continue;
+    }
+
     const zustand = zustandAbleiten({
       wert: wert(kanal.datenpunkt),
       verfuegbar: kanal.verfuegbar,

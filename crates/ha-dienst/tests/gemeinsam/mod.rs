@@ -14,7 +14,7 @@ use std::time::Duration;
 use ha_api::{Bedienwelt, Bus};
 use ha_kern::ablehnung::ablehnungen_starten;
 use ha_kern::befehl::{befehlsqueue, Absender, Fahrtrichtung};
-use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
+use ha_kern::datenpunkt::{Kanaladresse, QuellenId, Wert};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
@@ -23,8 +23,7 @@ use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::{Herkunft, Konfiguration};
 use ha_laufzeit::{Ausstattung, Busregeln, Zyklus};
 use ha_quellen::mock::{
-    Bestueckung, Busschalter, Eingangsgeber, Fahrbeobachter, Fahrmodell, Klemmenbestueckung,
-    MockQuelle,
+    Bestueckung, Busschalter, Eingangsgeber, Fahrbeobachter, Fahrmodell, MockQuelle,
 };
 use ha_sicherheit::Sicherheitsschicht;
 
@@ -32,8 +31,7 @@ use ha_sicherheit::Sicherheitsschicht;
 /// Eingangsklemme mit 16 Kanaelen, Klemme 2 die Ausgangsklemme mit 8.
 pub const EINGANG: &str = "mock.p1.k1";
 pub const AUSGANG: &str = "mock.p2.k1";
-/// Kanal 1 der analogen Ausgangsklemme aus
-/// [`aufbauen_mit_analogausgang`].
+/// Kanal 1 der analogen Ausgangsklemme der Beispielbestueckung.
 pub const ANALOGAUSGANG: &str = "mock.p3.k1";
 /// Der Name, unter dem dieser Kanal benannt wird, und zugleich der Datenpunkt
 /// des dimmbaren Lichts, das darauf steht.
@@ -435,13 +433,9 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
 /// eingetragen hat; `anwert` ist die erinnerte Helligkeit aus einem frueheren
 /// Abend, `None` fuer ein Licht, das noch nie gedimmt wurde.
 pub fn aufbauen_mit_analogausgang(bereich: Option<(i32, i32)>, anwert: Option<i32>) -> Anlage {
-    let bestueckung = Bestueckung::beispiel().mit(Klemmenbestueckung::analog(
-        "EL4004",
-        Leserichtung::Ausgang,
-        4,
-        "%",
-    ));
-    let mut quelle = MockQuelle::neu("mock", &bestueckung);
+    // Die Beispielbestueckung bringt die analoge Ausgangsklemme selbst mit —
+    // ohne sie liesse sich ein Dimmer im Mock-Modus gar nicht ansehen.
+    let mut quelle = MockQuelle::neu("mock", &Bestueckung::beispiel());
     let kennung = quelle.kennung();
     let funde = quelle
         .scannen()

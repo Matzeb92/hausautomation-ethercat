@@ -2357,16 +2357,29 @@ async fn datenpunkte(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>,
     let stand = welt.verteiler.lesen();
     let zuordnung = welt.zuordnung();
     let fahrpaare = welt.fahrpaare();
-    let benennungen: BTreeMap<String, (String, Option<String>)> = sperren(&welt.konfiguration)
-        .klemmen(welt.bus.id)?
-        .into_iter()
-        .flat_map(|klemme| klemme.kanaele)
-        .filter_map(|kanal| {
-            kanal
-                .datenpunkt
-                .map(|name| (name, (kanal.adresse, kanal.bezeichnung)))
-        })
-        .collect();
+    let (benennungen, analoge) = {
+        let konfiguration = sperren(&welt.konfiguration);
+        let benennungen: BTreeMap<String, (String, Option<String>)> = konfiguration
+            .klemmen(welt.bus.id)?
+            .into_iter()
+            .flat_map(|klemme| klemme.kanaele)
+            .filter_map(|kanal| {
+                kanal
+                    .datenpunkt
+                    .map(|name| (name, (kanal.adresse, kanal.bezeichnung)))
+            })
+            .collect();
+        // Welche Datenpunkte an einem Analogkanal haengen, samt Einheit. Die
+        // Geraetewahl braucht es: eine Rolle verlangt eine Wertart, und ein
+        // Formular, das den falschen Kanal anbietet, laesst den Nutzer in ein
+        // 409 laufen, das er selbst haette sehen koennen.
+        let analoge: BTreeMap<String, Option<String>> = konfiguration
+            .analogkanaele()?
+            .into_iter()
+            .map(|zeile| (zeile.datenpunkt, zeile.einheit))
+            .collect();
+        (benennungen, analoge)
+    };
 
     let mut datenpunkte: Vec<Value> = zuordnung
         .alle()
@@ -2384,6 +2397,11 @@ async fn datenpunkte(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>,
                 // statt eine Strecke anzubieten, die beim Anlegen abgewiesen
                 // wird.
                 "antrieb": fahrpaare.gebunden(id),
+                // `"digital"` oder `"analog"`, dazu die Einheit eines
+                // Analogkanals. Die Konfigurationsansicht stellt danach die
+                // richtigen Kanaele zur Wahl.
+                "art": if analoge.contains_key(id.text()) { "analog" } else { "digital" },
+                "einheit": analoge.get(id.text()).cloned().flatten(),
                 "wert": wert_als_json(stand.lesen(id)),
             })
         })

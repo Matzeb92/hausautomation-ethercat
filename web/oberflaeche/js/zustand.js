@@ -571,3 +571,98 @@ export function griffweg(weg, breite) {
   const rand = breite / 2;
   return Math.min(rand, Math.max(-rand, weg));
 }
+
+// ----- Analogwerte -----------------------------------------------------------
+
+/**
+ * Wie viele Tausendstel eine Einheit hat.
+ *
+ * Alles Analoge kommt als Ganzzahl über die Leitung — 21,5 °C sind `21500`.
+ * Der Grund steht in `ha_kern::datenpunkt::Tausendstel`: `Wert` leitet `Eq`
+ * ab, und `NaN.clamp(a, b)` ist NaN. Geteilt wird erst hier, wo angezeigt
+ * wird.
+ */
+export const TAUSENDSTEL = 1000;
+
+/** Um wie viel Prozent eine Feintaste einen Stellwert verschiebt. */
+export const STELLSCHRITT = 1;
+
+/**
+ * Der Zustand eines stellbaren Geräts.
+ *
+ * Ein Analogwert über null ist „an", die Null ist „aus", und `null` bleibt
+ * `null`: ein Dimmer, der nie gemeldet hat, ist **nicht** aus. Ein leerer
+ * Füllstand hieße null Prozent, und das ist eine Aussage über die Lampe, die
+ * niemand belegen kann.
+ *
+ * # Warum es hier keinen Wartezustand gibt
+ *
+ * Weil diese Seite den Zielwert nicht kennt — und ein Wartezustand, der auf
+ * den falschen Zielwert wartet, geht nie wieder weg.
+ *
+ * Bei „an" entscheidet das Backend, welcher Wert gilt: der zuletzt
+ * eingestellte, den es sich gemerkt hat. Und bei einem gestellten Wert kappt
+ * die Sicherheitsschicht auf die Grenzen am Kanal — wer 80 % schickt und
+ * 60 % zurückbekommt, hat keine fehlende Rückmeldung, sondern genau die
+ * Antwort, die Sicherheitsregel 5 verspricht.
+ *
+ * Der Preis ist klein: der Ist-Wert steht innerhalb eines Abholtakts da, also
+ * nach 20 ms. Der Wartezustand ist für Rückmeldungen gebaut, die eine Sekunde
+ * brauchen.
+ */
+export function stellzustandAbleiten({ wert, verfuegbar = true }) {
+  if (!verfuegbar) return ZUSTAND.unbekannt;
+  if (typeof wert !== "number") return ZUSTAND.unbekannt;
+  return wert > 0 ? ZUSTAND.an : ZUSTAND.aus;
+}
+
+/**
+ * Der Prozentwert eines Stellwerts, oder `null`.
+ *
+ * `null` heißt unbekannt und ist **nicht** null Prozent — dieselbe Regel wie
+ * bei der Position eines Antriebs.
+ */
+export function stellprozent(wert) {
+  if (typeof wert !== "number") return null;
+  return wert / TAUSENDSTEL;
+}
+
+/** „47 %" oder ein Strich, wo niemand etwas weiß. */
+export function stellwerttext(wert) {
+  const prozent = stellprozent(wert);
+  if (prozent === null) return "–";
+  return `${Math.round(prozent)} %`;
+}
+
+/**
+ * Ein gemessener Wert mit seiner Einheit, auf eine Nachkommastelle.
+ *
+ * Eine Stelle und nicht mehr: eine EL3204 löst 0,1 °C auf, und das Totband im
+ * Kern läßt nichts Feineres durch. Weitere Stellen wären erfundene Genauigkeit.
+ *
+ * Ein Strich, wo nichts gemeldet ist — nie eine Null. Eine Temperatur von
+ * 0,0 °C sieht aus wie eine Messung.
+ */
+export function messwerttext(wert, einheit) {
+  if (typeof wert !== "number") return "–";
+  const zahl = (wert / TAUSENDSTEL).toFixed(1).replace(".", ",");
+  return einheit ? `${zahl} ${einheit}` : zahl;
+}
+
+/**
+ * Rechnet einen gemessenen Wert in die Anzeigeeinheit um.
+ *
+ * Dieselbe Formel wie `ha_geraete::Messumrechnung` und dieselbe Einheit:
+ * Tausendstel hinein, Tausendstel heraus. **Nicht gekappt** — ein Fühler, der
+ * über seinen Bereich hinausgeht, sagt damit etwas.
+ *
+ * Ohne Umrechnung bleibt der Wert, wie er ist; dann zeigt die Kachel die
+ * Kanaleinheit.
+ */
+export function anzeigewert(wert, umrechnung) {
+  if (typeof wert !== "number" || !umrechnung) return wert;
+  const breite = umrechnung.roh_max - umrechnung.roh_min;
+  if (!breite) return wert;
+  const spanne = umrechnung.anzeige_max - umrechnung.anzeige_min;
+  return umrechnung.anzeige_min + ((wert - umrechnung.roh_min) * spanne) / breite;
+}
