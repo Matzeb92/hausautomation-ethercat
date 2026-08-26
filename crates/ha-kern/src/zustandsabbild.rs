@@ -12,7 +12,65 @@
 
 use std::collections::BTreeMap;
 
-use crate::datenpunkt::{DatenpunktId, Wert};
+use crate::datenpunkt::{DatenpunktId, Tausendstel, Wert};
+
+/// Wie weit ein Analogwert sich bewegen muss, damit es eine Aenderung ist.
+///
+/// **0,1 Einheit**, also 0,1 °C an einem Fuehler und 0,1 % an einem Stellwert.
+///
+/// # Warum es das gibt
+///
+/// Ein Analogeingang zappelt im letzten Bit. Ohne Totband waere jeder Takt
+/// eine Aenderung, und der Zyklus veroeffentlichte 200-mal je Sekunde — jedes
+/// Mal ein Zeigertausch und das Umkopieren des ganzen Abbilds. Die Bedien-Welt
+/// faengt davon schon einiges ab, weil sie im Abholtakt vergleicht und nur den
+/// Unterschied schickt; die Arbeit im **Takt** faengt sie nicht ab, und der
+/// Takt ist die Stelle mit den harten Zusagen.
+///
+/// # Warum hier und nicht im Adapter
+///
+/// Weil hier ohnehin schon entschieden wird, was als Aenderung zaehlt — und
+/// weil es hier **einmal** steht. Im Adapter braeuchte jede Quelle ihre eigene
+/// Fassung: Mock, EtherCAT, spaeter Modbus. Zwei Fassungen derselben Regel
+/// laufen auseinander; dieselbe Ueberlegung steht bei Regel 5 in
+/// `ha_quellen::mock`.
+///
+/// # Warum der Wert nicht uebernommen wird, statt nur den Merker zu sparen
+///
+/// Damit die Vergleichsbasis der zuletzt **angenommene** Wert bleibt. Eine
+/// langsame Drift in Schritten unter dem Totband summiert sich damit und kommt
+/// durch; ein Zappeln um denselben Punkt nie. Wuerde still uebernommen und nur
+/// nicht gemeldet, verschoebe sich die Basis mit jedem Takt, und die Anzeige
+/// koennte beliebig weit hinterherhaengen.
+///
+/// # Warum eine feste Zahl und keine Einstellung
+///
+/// Ein Digit der EL3204 ist genau 0,1 °C — ein Digit auf und ein Digit ab sind
+/// nicht auseinanderzuhalten, und die Anzeige mit einer Nachkommastelle liegt
+/// damit hoechstens um ihre eigene Genauigkeit daneben. Eine Einstellung
+/// dafuer aenderte nur an den Extremen etwas und kostete den Nutzer eine
+/// Entscheidung, die er ohne Anschauung treffen muesste — dieselbe Ueberlegung
+/// wie beim Nachholfenster der Zeitplaene.
+pub const TOTBAND: Tausendstel = Tausendstel::neu(100);
+
+/// Ob dieser Schreibvorgang eine Aenderung ist.
+///
+/// Fuer ein Bit ist die Frage einfach: es ist anders oder nicht. Fuer einen
+/// Analogwert entscheidet das [`TOTBAND`], und zwar **echt groesser** — ein
+/// Schritt von genau einem Digit ist von Rauschen nicht zu unterscheiden.
+///
+/// Ein Wechsel der Wertart zaehlt immer. Er kommt vor, wenn aus einem Bitkanal
+/// ein Analogkanal wird; ein alter `Digital`-Wert, der stehenbliebe, waere eine
+/// Aussage ueber eine Klemme, die nicht mehr dort steckt.
+fn zaehlt_als_aenderung(vorhanden: Wert, neu: Wert) -> bool {
+    match (vorhanden, neu) {
+        (Wert::Analog(alt), Wert::Analog(neu)) => {
+            let abstand = i64::from(neu.tausendstel()) - i64::from(alt.tausendstel());
+            abstand.abs() > i64::from(TOTBAND.tausendstel())
+        }
+        (alt, neu) => alt != neu,
+    }
+}
 
 /// Nachweis der Schreibberechtigung.
 ///
@@ -72,10 +130,13 @@ impl Zustandsabbild {
     /// hinunter und bekommt alle Werte zurueck; ohne diesen Vergleich saehe
     /// jeder Takt wie eine Aenderung aus, und die Bedien-Welt bekaeme 200-mal
     /// je Sekunde denselben Zustand vorgelegt.
+    ///
+    /// Bei einem Analogwert entscheidet darueber das [`TOTBAND`]: eine
+    /// Aenderung darunter wird **gar nicht erst uebernommen**. Siehe dort.
     pub fn schreiben(&mut self, _recht: &mut Schreibrecht, id: &DatenpunktId, wert: Wert) {
         match self.werte.get_mut(id) {
             Some(vorhanden) => {
-                if *vorhanden != wert {
+                if zaehlt_als_aenderung(*vorhanden, wert) {
                     *vorhanden = wert;
                     self.veraendert = true;
                 }
@@ -185,5 +246,116 @@ mod tests {
         assert_eq!(abbild.lesen(&geht), None);
         assert_eq!(abbild.lesen(&bleibt), Some(Wert::Digital(true)));
         assert!(abbild.veraendert());
+    }
+
+    /// **Das Totband.** Jeder Test hier wird rot, wenn genau eine Zeile davon
+    /// verschwindet.
+    mod totband {
+        use super::*;
+
+        fn analog(tausendstel: i32) -> Wert {
+            Wert::Analog(Tausendstel::neu(tausendstel))
+        }
+
+        fn fuehler() -> DatenpunktId {
+            DatenpunktId::neu("temperatur.wohnen")
+        }
+
+        /// Der Fall, um dessentwillen es das Totband gibt: ein Fuehler, der im
+        /// letzten Bit zappelt. Ohne diese Regel waere jeder Takt eine
+        /// Veroeffentlichung.
+        #[test]
+        fn ein_zappelndes_letztes_bit_ist_keine_aenderung() {
+            let (mut abbild, mut recht) = kern_starten();
+            abbild.schreiben(&mut recht, &fuehler(), analog(21_500));
+            abbild.veraenderung_bestaetigen();
+
+            for wert in [21_600, 21_400, 21_500, 21_600] {
+                abbild.schreiben(&mut recht, &fuehler(), analog(wert));
+            }
+
+            assert!(!abbild.veraendert(), "das Zappeln ist durchgekommen");
+            assert_eq!(
+                abbild.lesen(&fuehler()),
+                Some(analog(21_500)),
+                "die Vergleichsbasis ist mitgewandert"
+            );
+        }
+
+        /// Die Gegenprobe, und sie traegt die Entscheidung, den Wert gar nicht
+        /// erst zu uebernehmen: eine Drift in lauter kleinen Schritten kommt
+        /// durch, weil sie sich gegen denselben Ausgangswert summiert.
+        #[test]
+        fn eine_drift_in_kleinen_schritten_kommt_durch() {
+            let (mut abbild, mut recht) = kern_starten();
+            abbild.schreiben(&mut recht, &fuehler(), analog(21_000));
+            abbild.veraenderung_bestaetigen();
+
+            abbild.schreiben(&mut recht, &fuehler(), analog(21_080));
+            assert!(
+                !abbild.veraendert(),
+                "80 Tausendstel sind unter dem Totband"
+            );
+
+            abbild.schreiben(&mut recht, &fuehler(), analog(21_160));
+            assert!(
+                abbild.veraendert(),
+                "die Drift wurde gegen den zuletzt gemeldeten Wert verrechnet"
+            );
+            assert_eq!(abbild.lesen(&fuehler()), Some(analog(21_160)));
+        }
+
+        /// Genau ein Digit einer EL3204. Von Rauschen nicht zu unterscheiden,
+        /// also keine Aenderung — deshalb wird echt groesser verglichen.
+        #[test]
+        fn genau_das_totband_reicht_nicht() {
+            let (mut abbild, mut recht) = kern_starten();
+            abbild.schreiben(&mut recht, &fuehler(), analog(0));
+            abbild.veraenderung_bestaetigen();
+
+            abbild.schreiben(&mut recht, &fuehler(), analog(TOTBAND.tausendstel()));
+            assert!(!abbild.veraendert());
+
+            abbild.schreiben(&mut recht, &fuehler(), analog(TOTBAND.tausendstel() + 1));
+            assert!(abbild.veraendert());
+        }
+
+        /// Der erste Wert ist immer eine Aenderung — vorher gab es nichts, und
+        /// „noch nie gemeldet" ist nicht null.
+        #[test]
+        fn der_erste_wert_kommt_immer_durch() {
+            let (mut abbild, mut recht) = kern_starten();
+            abbild.schreiben(&mut recht, &fuehler(), analog(1));
+
+            assert!(abbild.veraendert());
+            assert_eq!(abbild.lesen(&fuehler()), Some(analog(1)));
+        }
+
+        /// Ein Bit aendert sich oder nicht. Das Totband fasst es nicht an.
+        #[test]
+        fn digitale_werte_bleiben_unberuehrt() {
+            let (mut abbild, mut recht) = kern_starten();
+            let licht = DatenpunktId::neu("licht.kueche");
+            abbild.schreiben(&mut recht, &licht, Wert::Digital(false));
+            abbild.veraenderung_bestaetigen();
+
+            abbild.schreiben(&mut recht, &licht, Wert::Digital(true));
+            assert!(abbild.veraendert());
+        }
+
+        /// Wird aus einem Bitkanal ein Analogkanal, gilt der alte Wert nichts
+        /// mehr — gleich, wie nah die Zahlen beieinander liegen.
+        #[test]
+        fn ein_wechsel_der_wertart_zaehlt_immer() {
+            let (mut abbild, mut recht) = kern_starten();
+            let punkt = DatenpunktId::neu("kanal.p3.k1");
+            abbild.schreiben(&mut recht, &punkt, Wert::Digital(false));
+            abbild.veraenderung_bestaetigen();
+
+            abbild.schreiben(&mut recht, &punkt, analog(0));
+
+            assert!(abbild.veraendert());
+            assert_eq!(abbild.lesen(&punkt), Some(analog(0)));
+        }
     }
 }
