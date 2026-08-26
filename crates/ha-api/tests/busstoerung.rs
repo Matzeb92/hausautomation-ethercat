@@ -123,6 +123,7 @@ async fn ein_unaufgeforderter_scan_wird_abgeglichen() {
     let mut funde = bestueckung();
     funde.push(Kanalfund {
         adresse: Kanaladresse::neu("mock.p3.k1"),
+        art: ha_kern::quelle::Kanalart::Digital,
         richtung: Leserichtung::Ausgang,
         klemme: Klemmenangabe {
             position: 3,
@@ -182,6 +183,7 @@ async fn ein_ergebnis_wird_nur_einmal_verarbeitet() {
     let mut funde = bestueckung();
     funde.push(Kanalfund {
         adresse: Kanaladresse::neu("mock.p3.k1"),
+        art: ha_kern::quelle::Kanalart::Digital,
         richtung: Leserichtung::Ausgang,
         klemme: Klemmenangabe {
             position: 3,

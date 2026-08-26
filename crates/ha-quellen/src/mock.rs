@@ -14,10 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
+use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Tausendstel, Wert};
 use ha_kern::quelle::{
-    Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand,
-    Scanfund,
+    Erkennung, Geraetefund, Kanalart, Kanalfund, Klemmenangabe, Quelle, QuellenFehler,
+    Quellenzustand, Scanfund,
 };
 
 /// Eine simulierte Klemme.
@@ -26,17 +26,49 @@ pub struct Klemmenbestueckung {
     pub typ: String,
     pub richtung: Leserichtung,
     pub kanaele: u16,
+    /// Ob die Kanaele Bits fuehren oder stufenlose Werte.
+    pub art: Kanalart,
     /// Wie die Anlage dieses Geraet einordnet. Siehe [`Erkennung`].
     pub erkennung: Erkennung,
 }
 
 impl Klemmenbestueckung {
-    /// Eine gewoehnliche Klemme mit Kanaelen, deren Typ die Anlage kennt.
+    /// Eine gewoehnliche digitale Klemme, deren Typ die Anlage kennt.
     pub fn neu(typ: impl Into<String>, richtung: Leserichtung, kanaele: u16) -> Self {
         Self {
             typ: typ.into(),
             richtung,
             kanaele,
+            art: Kanalart::Digital,
+            erkennung: Erkennung::Erkannt,
+        }
+    }
+
+    /// Eine analoge Klemme: Temperaturen, Stellwerte, Helligkeit.
+    ///
+    /// Die Einheit ist die des Kanals — `"°C"` bei einer EL3204, `"%"` bei
+    /// einer EL4004 — und dient allein der Anzeige. Gerechnet wird im Mock
+    /// nichts: er kennt keine Rohwerte, weil er keine Klemme hat, die welche
+    /// lieferte. Was hier hin- und hergeht, sind Tausendstel, also genau das,
+    /// was auch oberhalb des echten Adapters unterwegs ist.
+    ///
+    /// **Deshalb ist er trotzdem der richtige Ort, um Regel 5 zu pruefen:**
+    /// die Grenzwerte greifen in der Sicherheitsschicht, und die sieht
+    /// Tausendstel. Die Umrechnung von und zu Rohwerten hat ihre eigenen Tests
+    /// im EtherCAT-Adapter, wo sie wohnt.
+    pub fn analog(
+        typ: impl Into<String>,
+        richtung: Leserichtung,
+        kanaele: u16,
+        einheit: impl Into<String>,
+    ) -> Self {
+        Self {
+            typ: typ.into(),
+            richtung,
+            kanaele,
+            art: Kanalart::Analog {
+                einheit: einheit.into(),
+            },
             erkennung: Erkennung::Erkannt,
         }
     }
@@ -54,6 +86,7 @@ impl Klemmenbestueckung {
             typ: typ.into(),
             richtung: Leserichtung::Eingang,
             kanaele: 0,
+            art: Kanalart::Digital,
             erkennung: Erkennung::Erkannt,
         }
     }
@@ -69,6 +102,7 @@ impl Klemmenbestueckung {
             typ: String::new(),
             richtung: Leserichtung::Eingang,
             kanaele: 0,
+            art: Kanalart::Digital,
             erkennung: Erkennung::KeinTreiber,
         }
     }
@@ -128,6 +162,7 @@ impl Eingangsgeber {
     pub fn setzen(&self, kanal: &Kanaladresse, wert: Wert) -> Result<(), QuellenFehler> {
         let mut eingaenge = sperren(&self.eingaenge);
         match eingaenge.get_mut(kanal) {
+            Some(vorhanden) if !gleiche_art(*vorhanden, wert) => Err(falsche_art()),
             Some(vorhanden) => {
                 *vorhanden = wert;
                 Ok(())
@@ -303,6 +338,30 @@ impl Antrieb {
     }
 }
 
+/// Ob zwei Werte dieselbe Art haben.
+///
+/// # Warum der Mock das ueberhaupt prueft
+///
+/// Weil der echte Adapter es tut, und weil ein Mock, der mehr annimmt als die
+/// Hardware, genau die Fehler durchgehen laesst, gegen die er schuetzen soll.
+/// Ein `Digital(true)` auf einem Analogkanal ist am Bus ein Wort, das niemand
+/// beschreiben kann; hier waere es stillschweigend gespeichert worden und
+/// haette im Test wie ein Erfolg ausgesehen.
+///
+/// Die Art steht dabei nirgends zusaetzlich: der Kanal traegt seit dem Scan
+/// einen Wert, und dessen Art **ist** die Art des Kanals. Eine zweite Karte
+/// daneben waere eine zweite Wahrheit.
+fn gleiche_art(einer: Wert, anderer: Wert) -> bool {
+    matches!(
+        (einer, anderer),
+        (Wert::Digital(_), Wert::Digital(_)) | (Wert::Analog(_), Wert::Analog(_))
+    )
+}
+
+fn falsche_art() -> QuellenFehler {
+    QuellenFehler::NichtUnterstuetzt("der Wert passt nicht zur Art dieses Kanals")
+}
+
 fn bus_fort() -> QuellenFehler {
     QuellenFehler::Zyklus(String::from("kein Gerät am Bus antwortet"))
 }
@@ -379,9 +438,16 @@ fn abbild_aufbauen(
         let position = index.saturating_add(1).min(u16::MAX as usize) as u16;
 
         // Ein Bit je Kanal, aufgerundet auf ganze Byte — dieselbe Rechnung wie
-        // bei einer echten digitalen Klemme. Ein Koppler kommt damit auf null,
-        // und daran ist er im Strang zu erkennen.
-        let bytes = usize::from(klemme.kanaele).div_ceil(8);
+        // bei einer echten digitalen Klemme. Bei einer analogen sind es zwei
+        // Byte je Kanal, wie bei einer EL4004. Ein Koppler kommt damit auf
+        // null, und daran ist er im Strang zu erkennen.
+        //
+        // Die Zahl wird im Mock nirgends zum Rechnen benutzt; sie steht im
+        // Strang, damit die Diagnoseansicht dasselbe zeigt wie am echten Bus.
+        let bytes = match klemme.art {
+            Kanalart::Digital => usize::from(klemme.kanaele).div_ceil(8),
+            Kanalart::Analog { .. } => usize::from(klemme.kanaele) * 2,
+        };
         let (eingangsbytes, ausgangsbytes) = match klemme.richtung {
             Leserichtung::Eingang => (bytes, 0),
             Leserichtung::Ausgang => (0, bytes),
@@ -415,19 +481,29 @@ fn abbild_aufbauen(
         for kanal in 1..=klemme.kanaele {
             let adresse = Kanaladresse::neu(format!("{kennung}.p{position}.k{kanal}"));
 
-            // Definierter Zustand von Anfang an: alles aus.
+            // Definierter Zustand von Anfang an: alles aus. Bei einem
+            // Analogkanal ist das die Null seiner Einheit — der Mock hat keine
+            // Grenzen, gegen die er kappen koennte, und soll auch keine haben:
+            // Sicherheitsregel 5 wohnt eine Schicht hoeher, und eine zweite
+            // Fassung davon hier waere die Stelle, an der beide auseinander
+            // laufen.
+            let aus = match klemme.art {
+                Kanalart::Digital => Wert::Digital(false),
+                Kanalart::Analog { .. } => Wert::Analog(Tausendstel::NULL),
+            };
             match klemme.richtung {
                 Leserichtung::Ausgang => {
-                    ausgangsabbild.insert(adresse.clone(), Wert::Digital(false));
+                    ausgangsabbild.insert(adresse.clone(), aus);
                 }
                 Leserichtung::Eingang => {
-                    eingangsabbild.insert(adresse.clone(), Wert::Digital(false));
+                    eingangsabbild.insert(adresse.clone(), aus);
                 }
             }
 
             kanaele.push(Kanalfund {
                 adresse,
                 richtung: klemme.richtung,
+                art: klemme.art.clone(),
                 klemme: Klemmenangabe {
                     position,
                     hersteller: String::from("Mock"),
@@ -574,6 +650,7 @@ impl Quelle for MockQuelle {
 
     fn schreiben(&mut self, kanal: &Kanaladresse, wert: Wert) -> Result<(), QuellenFehler> {
         match self.ausgangsabbild.get_mut(kanal) {
+            Some(vorhanden) if !gleiche_art(*vorhanden, wert) => Err(falsche_art()),
             Some(vorhanden) => {
                 *vorhanden = wert;
                 Ok(())

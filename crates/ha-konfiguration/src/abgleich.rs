@@ -239,11 +239,12 @@ mod tests {
     use super::*;
 
     use ha_kern::datenpunkt::Kanaladresse;
-    use ha_kern::quelle::Klemmenangabe;
+    use ha_kern::quelle::{Kanalart, Klemmenangabe};
 
     fn fund(position: u16, kanal: u16, typ: &str, richtung: Leserichtung) -> Kanalfund {
         Kanalfund {
             adresse: Kanaladresse::neu(format!("mock.p{position}.k{kanal}")),
+            art: Kanalart::Digital,
             richtung,
             klemme: Klemmenangabe {
                 position,

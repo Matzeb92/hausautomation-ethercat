@@ -35,6 +35,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use crate::analog::Analoggrenzen;
 use crate::datenpunkt::{Datenpunkt, DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
 use crate::fahrpaar::Fahrpaare;
 use crate::quelle::Kanalfund;
@@ -167,6 +168,8 @@ pub struct Konfigurationsstand {
     pub zuordnung: Zuordnung,
     pub verknuepfungen: Verknuepfungen,
     pub fahrpaare: Fahrpaare,
+    /// Die Bereiche, auf die Analogausgaenge gekappt werden.
+    pub grenzen: Analoggrenzen,
 }
 
 /// Sendeseite fuer einen neuen Konfigurationsstand. Klonbar, gehoert der
@@ -233,12 +236,13 @@ mod tests {
     use super::*;
 
     use crate::datenpunkt::Wert;
-    use crate::quelle::Klemmenangabe;
+    use crate::quelle::{Kanalart, Klemmenangabe};
     use crate::zustandsabbild::kern_starten;
 
     fn fund(adresse: &str, richtung: Leserichtung) -> Kanalfund {
         Kanalfund {
             adresse: Kanaladresse::neu(adresse),
+            art: Kanalart::Digital,
             richtung,
             klemme: Klemmenangabe {
                 position: 1,
@@ -324,6 +328,7 @@ mod tests {
             assert_eq!(
                 geber.senden(Konfigurationsstand {
                     zuordnung,
+                    grenzen: Default::default(),
                     verknuepfungen: Verknuepfungen::leer(),
                     fahrpaare: Fahrpaare::leer(),
                 }),
@@ -360,6 +365,7 @@ mod tests {
         assert_eq!(
             geber.senden(Konfigurationsstand {
                 zuordnung,
+                grenzen: Default::default(),
                 verknuepfungen: Verknuepfungen::neu(
                     vec![Verknuepfung {
                         eingang: DatenpunktId::neu("taster.flur"),

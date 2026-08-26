@@ -18,6 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ha_kern::ablehnung::Ablehnungsschreiber;
+use ha_kern::analog::Analoggrenzen;
 use ha_kern::befehl::{Absender, Befehl, Empfaenger, Fahrt, Fahrtrichtung, Hoechstdauer};
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrpaar::Fahrpaare;
@@ -173,6 +174,15 @@ pub struct Ausstattung {
     /// Verriegelung, bis der Nutzer zufaellig etwas an der Konfiguration
     /// aendert. Wer einen Zyklus baut, muss sie hinstellen.
     pub fahrpaare: Fahrpaare,
+    /// Die Bereiche der Analogausgaenge, wie sie beim Start in der Datenbank
+    /// stehen.
+    ///
+    /// Pflichtfeld aus demselben Grund wie [`Ausstattung::fahrpaare`]:
+    /// Sicherheitsregel 5 muss ab dem ersten Takt gelten. Ohne sie kaeme ein
+    /// Analogausgang nach jedem Neustart in einen Zustand, in dem er zwar
+    /// keinen Wert annimmt — aber auch nicht als Analogausgang bekannt waere,
+    /// und dann liefe ein Schaltbefehl auf ihn.
+    pub grenzen: Analoggrenzen,
     /// Wo die Antriebe beim letzten Lauf standen, je Auf-Datenpunkt — und wo
     /// nicht, warum nicht.
     ///
@@ -207,6 +217,7 @@ impl Zyklus {
         let fahrstrecken = Fahrstrecken::beim_start(&fahrpaare, &ausstattung.startlagen);
         let antriebsnamen = antriebsnamen_bauen(&fahrpaare);
         sicherheit.fahrpaare_gewechselt(fahrpaare.clone(), Instant::now());
+        sicherheit.grenzen_gewechselt(ausstattung.grenzen);
 
         Self {
             quelle: ausstattung.quelle,
@@ -300,6 +311,13 @@ impl Zyklus {
             // Nutzer beim Speichern tat, war Konfigurieren und nicht Bedienen.
             self.sicherheit
                 .fahrpaare_gewechselt(neuer.fahrpaare.clone(), jetzt);
+            // Die Grenzen ebenso — und ohne dass dabei etwas angehalten wird.
+            // Ein Analogausgang haelt einen Pegel; ihn beim Speichern der
+            // Konfiguration auf null zu ziehen, hiesse, dass jede Aenderung
+            // irgendwo in der Anlage das Licht ausmacht. Ein enger gewordener
+            // Bereich wirkt trotzdem sofort: `sollwert` kappt im naechsten
+            // Takt.
+            self.sicherheit.grenzen_gewechselt(neuer.grenzen.clone());
             // Die Positionen ueberleben eine Umkonfiguration, soweit sie
             // koennen: wer einen Raum umbenennt, soll nicht die Position jedes
             // Rollladens verlieren. Eine geaenderte Fahrdauer verwirft sie
@@ -895,6 +913,15 @@ impl From<Sicherheitsfehler> for LaufzeitFehler {
     }
 }
 
+/// Die Namen der Antriebe, in der Reihenfolge der Fahrpaare.
+///
+/// Benannt wird ein Paar ueber seinen **Auf**-Datenpunkt — dieselbe Festlegung
+/// wie beim Fahrbefehl, damit die Bedien-Welt nicht raten muss, welcher der
+/// beiden gemeint ist.
+fn antriebsnamen_bauen(paare: &Fahrpaare) -> Arc<Vec<DatenpunktId>> {
+    Arc::new(paare.alle().map(|paar| paar.auf.clone()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -904,7 +931,9 @@ mod tests {
     use ha_kern::ablehnung::ablehnungen_starten;
     use ha_kern::befehl::{befehlsqueue, Befehl};
     use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId, Wert};
-    use ha_kern::quelle::{Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quellenzustand};
+    use ha_kern::quelle::{
+        Erkennung, Geraetefund, Kanalart, Kanalfund, Klemmenangabe, Quellenzustand,
+    };
     use ha_kern::verknuepfung::{Eingangsart, Verknuepfung};
     use ha_kern::verteilung::{verteilung_starten, Zustandsverteiler};
     use ha_kern::zuordnung::{
@@ -1024,6 +1053,7 @@ mod tests {
             Ok(Scanfund {
                 kanaele: vec![Kanalfund {
                     adresse: Kanaladresse::neu(AUSGANG),
+                    art: Kanalart::Digital,
                     richtung: Leserichtung::Ausgang,
                     klemme: Klemmenangabe {
                         position: 1,
@@ -1137,6 +1167,7 @@ mod tests {
 
         let zyklus = Zyklus::neu(Ausstattung {
             quelle: Box::new(quelle),
+            grenzen: Default::default(),
             sicherheit: Sicherheitsschicht::neu(recht),
             abbild,
             befehle: empfaenger,
@@ -1273,6 +1304,7 @@ mod tests {
         geber
             .senden(Konfigurationsstand {
                 zuordnung: neue,
+                grenzen: Default::default(),
                 verknuepfungen: Verknuepfungen::leer(),
                 fahrpaare: Fahrpaare::leer(),
             })
@@ -1521,6 +1553,7 @@ mod tests {
             geber
                 .senden(Konfigurationsstand {
                     zuordnung: zuordnung_bauen(),
+                    grenzen: Default::default(),
                     verknuepfungen: taster_auf_ausgang(Eingangsart::Schalter),
                     fahrpaare: Fahrpaare::leer(),
                 })
@@ -1932,13 +1965,4 @@ mod tests {
             );
         }
     }
-}
-
-/// Die Namen der Antriebe, in der Reihenfolge der Fahrpaare.
-///
-/// Benannt wird ein Paar ueber seinen **Auf**-Datenpunkt — dieselbe Festlegung
-/// wie beim Fahrbefehl, damit die Bedien-Welt nicht raten muss, welcher der
-/// beiden gemeint ist.
-fn antriebsnamen_bauen(paare: &Fahrpaare) -> Arc<Vec<DatenpunktId>> {
-    Arc::new(paare.alle().map(|paar| paar.auf.clone()).collect())
 }

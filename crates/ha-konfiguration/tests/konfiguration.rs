@@ -20,6 +20,7 @@ const JETZT: i64 = 1_800_000_000;
 fn fund(position: u16, kanal: u16, typ: &str, richtung: Leserichtung) -> Kanalfund {
     Kanalfund {
         adresse: Kanaladresse::neu(format!("mock.p{position}.k{kanal}")),
+        art: ha_kern::quelle::Kanalart::Digital,
         richtung,
         klemme: Klemmenangabe {
             position,
@@ -846,7 +847,7 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
         konfiguration.schema_version().expect("Version"),
         SCHEMA_VERSION
     );
-    assert_eq!(SCHEMA_VERSION, 14);
+    assert_eq!(SCHEMA_VERSION, 15);
     // Die Benennungen aus Schemaversion 1 stehen noch.
     assert_eq!(
         konfiguration
@@ -897,6 +898,34 @@ fn die_migration_erhaelt_die_bestehende_konfiguration() {
             .map(|zeile| zeile.von_hand_verstellbar),
         Some(true),
         "die Migration hat die unsichere Vorgabe gesetzt"
+    );
+
+    // Die Spalten aus Schemaversion 15 tragen ihre Vorgabe, und die Benennung
+    // steht noch. Diese Migration hat als einzige bisher eine bestehende
+    // Tabelle angefasst — waere sie als Neubau geschrieben worden, haette der
+    // Fremdschluessel von `zuordnung` jeden Namen mitgenommen, den der Nutzer
+    // je vergeben hat. Genau das prueft diese Stelle.
+    let klemmen = konfiguration.klemmen(1).expect("Klemmen lesen");
+    let kanaele: Vec<_> = klemmen.iter().flat_map(|klemme| &klemme.kanaele).collect();
+    assert!(
+        !kanaele.is_empty(),
+        "die Migration hat die Kanaele verloren"
+    );
+    for kanal in &kanaele {
+        assert_eq!(
+            kanal.art, "digital",
+            "{} ist analog geworden",
+            kanal.adresse
+        );
+        assert_eq!(kanal.einheit, None);
+        assert_eq!(kanal.grenze_min, None);
+        assert_eq!(kanal.grenze_max, None);
+    }
+    assert!(
+        kanaele
+            .iter()
+            .any(|kanal| kanal.datenpunkt.as_deref() == Some("licht.flur")),
+        "die Migration hat die Zuordnung verloren"
     );
 }
 
@@ -2124,4 +2153,309 @@ fn der_stand_traegt_die_zeitplaene_und_den_standort() {
     assert_eq!(stand.zeitplaene[0].geraet_id, Some(geraet));
     assert_eq!(stand.zeitplaene[0].handlung_art.as_deref(), Some("schalten"));
     assert!(stand.standort_gesetzt);
+}
+
+// ----- Grenzwerte analoger Ausgaenge ----------------------------------------
+
+/// Ein analoger Kanal, wie der Scan ihn meldet.
+fn analogfund(
+    position: u16,
+    kanal: u16,
+    typ: &str,
+    richtung: Leserichtung,
+    einheit: &str,
+) -> Kanalfund {
+    Kanalfund {
+        art: ha_kern::quelle::Kanalart::Analog {
+            einheit: String::from(einheit),
+        },
+        ..fund(position, kanal, typ, richtung)
+    }
+}
+
+/// Die Bestueckung von oben, dazu ein Stellausgang und ein Temperatureingang.
+///
+/// Beide Richtungen, weil `analogausgaenge` genau zwischen ihnen unterscheiden
+/// muss: ein Fuehler hat keine Grenzwerte, er misst, was ist.
+fn bestueckung_mit_analog() -> Vec<Kanalfund> {
+    let mut funde = bestueckung();
+    funde.push(analogfund(3, 1, "EL4004", Leserichtung::Ausgang, "%"));
+    funde.push(analogfund(3, 2, "EL4004", Leserichtung::Ausgang, "%"));
+    funde.push(analogfund(4, 1, "EL3204", Leserichtung::Eingang, "°C"));
+    funde
+}
+
+fn analog_gescannt() -> (Konfiguration, i64) {
+    let mut konfiguration =
+        Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank im Speicher");
+    let bus_id = konfiguration
+        .bus_sichern("mock", "Schaltschrank", "mock", None)
+        .expect("Bus anlegen");
+    konfiguration
+        .scan_sichern(bus_id, &bestueckung_mit_analog(), JETZT)
+        .expect("Scan sichern");
+    (konfiguration, bus_id)
+}
+
+/// Die Grenzen eines Ausgangs, so wie `analoggrenzen_aufbauen` sie liest.
+fn grenzen_von(konfiguration: &Konfiguration, adresse: &str) -> Option<(i32, i32)> {
+    let zeile = konfiguration
+        .analogausgaenge()
+        .expect("Analogausgaenge lesen")
+        .into_iter()
+        .find(|zeile| zeile.adresse == adresse)
+        .unwrap_or_else(|| panic!("{adresse} steht nicht in der Liste"));
+    zeile.grenze_min.zip(zeile.grenze_max)
+}
+
+/// Der Weg, den die Oberflaeche geht: eintragen, nachlesen, zuruecknehmen.
+#[test]
+fn grenzen_lassen_sich_setzen_und_zuruecknehmen() {
+    let (mut konfiguration, _) = analog_gescannt();
+
+    assert_eq!(grenzen_von(&konfiguration, "mock.p3.k1"), None);
+
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((20_000, 80_000)))
+        .expect("Grenzen eintragen");
+    assert_eq!(
+        grenzen_von(&konfiguration, "mock.p3.k1"),
+        Some((20_000, 80_000))
+    );
+
+    // Der Nachbarkanal bleibt unberuehrt — die Grenzen haengen am Draht und
+    // nicht an der Klemme.
+    assert_eq!(grenzen_von(&konfiguration, "mock.p3.k2"), None);
+
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", None)
+        .expect("Grenzen zuruecknehmen");
+    assert_eq!(grenzen_von(&konfiguration, "mock.p3.k1"), None);
+}
+
+/// Umbenennen ist keine Umverdrahtung: die Grenzen bleiben am Kanal.
+#[test]
+fn die_grenzen_ueberleben_das_umbenennen_des_datenpunkts() {
+    let (mut konfiguration, _) = analog_gescannt();
+    konfiguration
+        .zuordnung_setzen("mock.p3.k1", "dimmer.wohnen", None)
+        .expect("benennen");
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((0, 60_000)))
+        .expect("Grenzen eintragen");
+
+    konfiguration
+        .zuordnung_setzen("mock.p3.k1", "dimmer.esszimmer", None)
+        .expect("umbenennen");
+
+    let zeilen = konfiguration.analogausgaenge().expect("Liste");
+    let zeile = zeilen
+        .iter()
+        .find(|zeile| zeile.adresse == "mock.p3.k1")
+        .expect("der Ausgang steht in der Liste");
+    assert_eq!(zeile.datenpunkt, "dimmer.esszimmer");
+    assert_eq!(zeile.grenze_min.zip(zeile.grenze_max), Some((0, 60_000)));
+}
+
+/// Ein Bereich, den kein Wert einhalten kann, wird abgewiesen — mit einem
+/// Grund, den ein Mensch lesen kann, und ohne etwas zu hinterlassen.
+#[test]
+fn ein_verdrehter_bereich_wird_abgewiesen() {
+    let (mut konfiguration, _) = analog_gescannt();
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((0, 60_000)))
+        .expect("Grenzen eintragen");
+
+    let fehler = konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((80_000, 20_000)))
+        .expect_err("ein leerer Bereich ist keine Grenze");
+    assert!(matches!(fehler, KonfigFehler::GrenzenVerdreht { .. }));
+
+    // Der alte Eintrag steht unveraendert da.
+    assert_eq!(
+        grenzen_von(&konfiguration, "mock.p3.k1"),
+        Some((0, 60_000)),
+        "die abgewiesene Eingabe hat den bestehenden Bereich angetastet"
+    );
+
+    // Ein Bereich aus einem einzigen Wert ist dagegen erlaubt: er ist eng,
+    // aber einhaltbar.
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((30_000, 30_000)))
+        .expect("ein Punkt ist ein Bereich");
+}
+
+/// Grenzwerte gibt es nur, wo auch etwas zu begrenzen ist.
+///
+/// Ein Bitkanal hat keinen Bereich. Ein **Temperaturfuehler** hat einen, aber
+/// er misst, was ist — eingetragene Zahlen stuenden dort wirkungslos herum,
+/// denn `analogausgaenge` liest nur Ausgaenge und die Sicherheitsschicht
+/// bekaeme sie nie zu sehen. Eine Grenze, die nichts begrenzt, ist schlimmer
+/// als keine.
+#[test]
+fn grenzen_gibt_es_nur_an_einem_analogausgang() {
+    let (mut konfiguration, _) = analog_gescannt();
+
+    for adresse in ["mock.p2.k1", "mock.p4.k1"] {
+        assert!(
+            matches!(
+                konfiguration.kanal_grenzen_setzen(adresse, Some((0, 100_000))),
+                Err(KonfigFehler::GrenzenNurAnAnalogkanal(_))
+            ),
+            "{adresse} hat Grenzwerte angenommen"
+        );
+    }
+    assert!(matches!(
+        konfiguration.kanal_grenzen_setzen("mock.p9.k9", Some((0, 100_000))),
+        Err(KonfigFehler::KanalUnbekannt(_))
+    ));
+
+    // Das Zuruecknehmen an einem Bitkanal ist dagegen kein Fehler: dort ist
+    // nichts einzutragen, also auch nichts falsch daran, dass nichts steht.
+    konfiguration
+        .kanal_grenzen_setzen("mock.p2.k1", None)
+        .expect("nichts zurueckzunehmen ist kein Fehler");
+}
+
+/// **Jeder** Analogausgang steht in der Liste, auch der unbenannte und der ohne
+/// Grenzen. Faende er hier nicht statt, waere er der Sicherheitsschicht als
+/// gewoehnlicher Schaltausgang bekannt.
+#[test]
+fn die_liste_fuehrt_auch_den_unbenannten_ausgang_ohne_grenzen() {
+    let (mut konfiguration, _) = analog_gescannt();
+    konfiguration
+        .zuordnung_setzen("mock.p3.k1", "dimmer.wohnen", None)
+        .expect("benennen");
+
+    let zeilen = konfiguration.analogausgaenge().expect("Liste");
+    let namen: Vec<&str> = zeilen
+        .iter()
+        .map(|zeile| zeile.datenpunkt.as_str())
+        .collect();
+
+    // Der benannte unter seinem Namen, der unbenannte unter seiner Adresse —
+    // genau so, wie `zuordnung_aufbauen` ihn auch fuehrt.
+    assert_eq!(namen, vec!["dimmer.wohnen", "mock.p3.k2"]);
+    assert!(
+        zeilen.iter().all(|zeile| zeile.grenze_min.is_none()),
+        "ohne Eintrag darf keine Grenze dastehen"
+    );
+    assert_eq!(zeilen[0].einheit.as_deref(), Some("%"));
+
+    // Der Temperaturfuehler ist kein Ausgang und hat nichts zu begrenzen.
+    assert!(
+        !zeilen.iter().any(|zeile| zeile.adresse == "mock.p4.k1"),
+        "ein Eingang ist in der Liste der Ausgaenge gelandet"
+    );
+}
+
+/// Steckt an demselben Draht eine andere Art Klemme, sind die Grenzen fort.
+///
+/// Sie beschrieben, was vorher dort hing. Ein Bereich, der einen Dimmer meinte
+/// und nun an einem Relais stuende, waere schlimmer als keiner.
+#[test]
+fn ein_kanal_der_die_art_wechselt_verliert_seine_grenzen() {
+    let (mut konfiguration, bus_id) = analog_gescannt();
+    konfiguration
+        .zuordnung_setzen("mock.p3.k1", "dimmer.wohnen", None)
+        .expect("benennen");
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((20_000, 80_000)))
+        .expect("Grenzen eintragen");
+
+    // Derselbe Scan noch einmal: nichts hat sich geaendert, also bleibt alles
+    // stehen. Ein erneuter Scan darf keine Konfiguration kosten.
+    konfiguration
+        .scan_sichern(bus_id, &bestueckung_mit_analog(), JETZT + 60)
+        .expect("Scan sichern");
+    assert_eq!(
+        grenzen_von(&konfiguration, "mock.p3.k1"),
+        Some((20_000, 80_000)),
+        "ein unveraenderter Scan hat die Grenzen abgeraeumt"
+    );
+
+    // Jetzt steckt dort eine Schaltklemme.
+    let mut umgebaut = bestueckung();
+    umgebaut.push(fund(3, 1, "EL2008", Leserichtung::Ausgang));
+    konfiguration
+        .scan_sichern(bus_id, &umgebaut, JETZT + 120)
+        .expect("Scan sichern");
+
+    assert!(
+        konfiguration
+            .analogausgaenge()
+            .expect("Liste")
+            .iter()
+            .all(|zeile| zeile.adresse != "mock.p3.k1"),
+        "der Kanal gilt weiter als Analogausgang"
+    );
+    // Die Benennung ueberlebt den Umbau — sie ist Nutzerarbeit, die Grenzen
+    // waren eine Aussage ueber die alte Klemme.
+    let klemmen = konfiguration.klemmen(bus_id).expect("Klemmen");
+    let kanal = klemmen
+        .iter()
+        .flat_map(|klemme| &klemme.kanaele)
+        .find(|kanal| kanal.adresse == "mock.p3.k1")
+        .expect("der Kanal steht noch da");
+    assert_eq!(kanal.art, "digital");
+    assert_eq!(kanal.einheit, None);
+    assert_eq!(kanal.grenze_min, None);
+    assert_eq!(kanal.grenze_max, None);
+    assert_eq!(kanal.datenpunkt.as_deref(), Some("dimmer.wohnen"));
+}
+
+/// Wer seine Anlage auf neue Hardware umzieht, will nicht, dass jeder Dimmer
+/// wieder bei „nimmt keinen Wert an" anfängt.
+#[test]
+fn die_sicherung_traegt_art_einheit_und_grenzen() {
+    let (mut konfiguration, _) = analog_gescannt();
+    konfiguration
+        .zuordnung_setzen("mock.p3.k1", "dimmer.wohnen", None)
+        .expect("benennen");
+    konfiguration
+        .kanal_grenzen_setzen("mock.p3.k1", Some((20_000, 80_000)))
+        .expect("Grenzen eintragen");
+
+    let sicherung = konfiguration.exportieren().expect("Export");
+    let kanal = sicherung
+        .busse
+        .iter()
+        .flat_map(|bus| &bus.klemmen)
+        .flat_map(|klemme| &klemme.kanaele)
+        .find(|kanal| kanal.adresse == "mock.p3.k1")
+        .expect("der Ausgang steht in der Sicherung");
+    assert_eq!(kanal.art, "analog");
+    assert_eq!(kanal.einheit.as_deref(), Some("%"));
+    assert_eq!(kanal.grenze_min, Some(20_000));
+    assert_eq!(kanal.grenze_max, Some(80_000));
+
+    let (mut andere, _) = analog_gescannt();
+    andere.importieren(&sicherung).expect("Import");
+    assert_eq!(grenzen_von(&andere, "mock.p3.k1"), Some((20_000, 80_000)));
+    assert_eq!(andere.exportieren().expect("Export"), sicherung);
+}
+
+/// Eine Sicherung aus fremder Hand mit einer Art, die es nicht gibt, wird
+/// abgewiesen — und zwar mit der Zeile im Wortlaut, nicht als
+/// „constraint failed".
+#[test]
+fn eine_sicherung_mit_unbekannter_kanalart_wird_abgewiesen() {
+    let (mut konfiguration, _) = analog_gescannt();
+    let mut sicherung = konfiguration.exportieren().expect("Export");
+    for bus in &mut sicherung.busse {
+        for klemme in &mut bus.klemmen {
+            for kanal in &mut klemme.kanaele {
+                kanal.art = String::from("stufenlos");
+            }
+        }
+    }
+
+    let fehler = konfiguration
+        .importieren(&sicherung)
+        .expect_err("die Art gibt es nicht");
+    assert!(matches!(fehler, KonfigFehler::SicherungUnschluessig(_)));
+    assert!(
+        fehler.to_string().contains("stufenlos"),
+        "der Grund nennt nicht, was nicht stimmt: {fehler}"
+    );
 }

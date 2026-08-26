@@ -82,17 +82,79 @@ pub enum Leserichtung {
     Ausgang,
 }
 
+/// Ein analoger Wert in **Tausendsteln seiner Kanaleinheit**.
+///
+/// 21,5 °C sind `21_500`, 47,3 % sind `47_300`. Welche Einheit gemeint ist,
+/// steht nicht hier: sie gehoert zum Kanal und reist als Text im
+/// [`Kanalfund`](crate::quelle::Kanalfund) mit. Der Kern rechnet mit der Zahl
+/// und deutet die Einheit nie — genauso wenig, wie er eine
+/// [`Kanaladresse`] deutet.
+///
+/// # Warum eine Ganzzahl und kein `f64`
+///
+/// Drei Gruende, und der erste ist der harte:
+///
+/// - [`Wert`] leitet `Eq` ab, und daran haengt eine Kette: `Datenpunkt`,
+///   `Kanalfund`, `Scanfund`, der Sollstand der Sicherheitsschicht. `f64`
+///   nimmt sie allen. Flankenerkennung
+///   ([`crate::verknuepfung`]) vergleicht Werte auf Gleichheit — mit
+///   Gleitkomma waere das eine Falle.
+/// - **NaN.** Die Sicherheitsschicht muss hart begrenzen, und `NaN.clamp(a, b)`
+///   ist NaN, waehrend jeder Vergleich damit `false` ergibt. Die Grenze hoerte
+///   genau dann auf zu greifen, wenn schon etwas schiefgegangen ist.
+/// - Exakt vergleichbar, exakt in JSON, auf jeder Maschine dieselbe Zahl.
+///
+/// # Warum Tausendstel und kein Rohwert
+///
+/// Ein Rohwert ist die Klemme: `0..32767` heisst bei der EL4004 `0..10 V`, bei
+/// der EL3204 heisst ein Digit `0,1 °C`. Zwei Bedeutungen desselben `i16` —
+/// im Kern waere das Hardware, und Grundprinzip 3 sagt, dass sie hier nicht
+/// hingehoert. Umgerechnet wird im Quellen-Adapter, an derselben Grenze, an
+/// der heute aus einem Bit ein [`Wert::Digital`] wird.
+///
+/// Tausendstel sind feiner als jede Klemme, die hier vorkommt (EL3204: 0,1 °C;
+/// EL4004: 12 Bit, also rund 0,024 %), es geht also keine Aufloesung verloren.
+/// Der Bereich reicht bis ±2 147 483 Einheiten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Tausendstel(i32);
+
+impl Tausendstel {
+    pub const NULL: Self = Self(0);
+
+    pub const fn neu(tausendstel: i32) -> Self {
+        Self(tausendstel)
+    }
+
+    /// Aus ganzen Einheiten: `21` wird zu 21,000.
+    ///
+    /// Saettigt statt umzulaufen. Ein umgelaufener Grenzwert waere aus einem
+    /// grossen Wert ein kleiner geworden — die Art Fehler, die eine
+    /// Sicherheitsregel gerade nicht machen darf.
+    pub const fn aus_ganzen(einheiten: i32) -> Self {
+        Self(einheiten.saturating_mul(1000))
+    }
+
+    pub const fn tausendstel(self) -> i32 {
+        self.0
+    }
+}
+
 /// Wert eines Datenpunkts.
 ///
-/// Phase 1 kennt nur digitale Werte. Analoge Werte kommen in Phase 5 als
-/// weitere Variante dazu.
-///
-/// Bewusst **nicht** `non_exhaustive`: kommt `Analog` dazu, sollen alle
-/// Stellen brechen, die den Wert auswerten — allen voran die
-/// Sicherheitsschicht, die dann Grenzwerte erzwingen muss.
+/// Bewusst **nicht** `non_exhaustive`: eine dritte Art muss ueberall dort einen
+/// Uebersetzungsfehler ausloesen, wo ueber einen Wert entschieden wird — allen
+/// voran in der Sicherheitsschicht. Genau so ist [`Wert::Analog`] in Phase 5
+/// hereingekommen, und jede Auswertestelle hat dabei einzeln entschieden,
+/// statt von einem Sammelarm ueberdeckt zu werden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wert {
     Digital(bool),
+    /// Ein stufenloser Wert in Tausendsteln der Kanaleinheit.
+    ///
+    /// An einem **Ausgang** gilt er nie ungeprueft: die Sicherheitsschicht
+    /// kappt ihn auf die eingetragenen Grenzen, und ohne eingetragene Grenzen
+    /// nimmt ein Analogausgang gar keinen Wert an (Sicherheitsregel 5).
+    Analog(Tausendstel),
 }
 
 /// Ein benannter Wert im Kern, zusammen mit seiner Herkunft.

@@ -81,6 +81,7 @@ fn frei(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route("/api/zentral/lichter/schalten", post(zentral_lichter))
         .route("/api/zentral/rollladen/fahren", post(zentral_rollladen))
         .route("/api/datenpunkte", get(datenpunkte))
+        .route("/api/analogausgaenge", get(analogausgaenge))
         .route("/api/verknuepfungen", get(verknuepfungen))
         .route("/api/konfiguration/stimmigkeit", get(stimmigkeit))
         // Frei wie jede andere Auskunft: die Konfigurationsansicht liest ihn,
@@ -108,6 +109,10 @@ fn geschuetzt(bedienwelt: Arc<Bedienwelt>) -> Router {
         .route(
             "/api/kanaele/{adresse}/zuordnung",
             put(zuordnung_setzen).delete(zuordnung_loesen),
+        )
+        .route(
+            "/api/kanaele/{adresse}/grenzen",
+            put(grenzen_setzen).delete(grenzen_loeschen),
         )
         .route("/api/raeume", post(raum_anlegen))
         .route("/api/raeume/reihenfolge", put(raeume_sortieren))
@@ -540,6 +545,15 @@ async fn klemmen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
                         "adresse": kanal.adresse,
                         "nummer": kanal.nummer,
                         "richtung": richtung_als_text(kanal.richtung),
+                        "art": kanal.art,
+                        "einheit": kanal.einheit,
+                        // Beide Zahlen oder `null`. Die Tabelle laesst keine
+                        // halbe Grenze zu, und die Oberflaeche soll gar nicht
+                        // erst lernen, mit einer umzugehen.
+                        "grenzen": match (kanal.grenze_min, kanal.grenze_max) {
+                            (Some(min), Some(max)) => json!({ "min": min, "max": max }),
+                            _ => Value::Null,
+                        },
                         "datenpunkt": id.text(),
                         "benannt": kanal.datenpunkt.is_some(),
                         "bezeichnung": kanal.bezeichnung,
@@ -566,6 +580,87 @@ async fn klemmen(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Feh
         .collect();
 
     Ok(Json(json!({ "stand": stand.stand(), "klemmen": klemmen })))
+}
+
+/// Die Grenzen eines Analogausgangs, in Tausendsteln seiner Einheit.
+///
+/// Beide Zahlen zusammen oder keine: ein halber Bereich waere nach einer Seite
+/// begrenzt und nach der anderen offen, ohne dass es jemand hingeschrieben
+/// haette. Zum Loeschen gibt es `DELETE`.
+#[derive(Debug, Deserialize)]
+struct GrenzenWunsch {
+    min: i32,
+    max: i32,
+}
+
+/// Traegt die Grenzen eines Analogausgangs ein.
+///
+/// **Sicherheitsregel 5 wird hier nicht erzwungen, sondern eingestellt.**
+/// Erzwungen wird sie in `ha-sicherheit`, bei jedem Befehl und in jedem Takt.
+/// Dieser Weg schreibt nur in die Datenbank und schickt den neuen Stand
+/// hinunter; wer ihn umgeht und die Zahlen von Hand in die Datei schreibt,
+/// bekommt genau dieselbe Begrenzung.
+async fn grenzen_setzen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(adresse): Path<String>,
+    Json(wunsch): Json<GrenzenWunsch>,
+) -> Result<Json<Value>, Fehler> {
+    sperren(&welt.konfiguration).kanal_grenzen_setzen(&adresse, Some((wunsch.min, wunsch.max)))?;
+    welt.stand_erneuern()?;
+
+    Ok(Json(json!({
+        "adresse": adresse,
+        "min": wunsch.min,
+        "max": wunsch.max,
+        "hinweis": "Der Ausgang nimmt ab sofort nur noch Werte in diesem Bereich an.",
+    })))
+}
+
+/// Nimmt die Grenzen eines Analogausgangs zurueck.
+///
+/// Danach nimmt der Ausgang **keinen Wert mehr an**, und er faellt auf seinen
+/// Ruhewert. Das ist keine Nebenwirkung, sondern die Zusage von Regel 5: ohne
+/// eingetragene Grenzen gibt es nichts, wogegen begrenzt werden koennte, und
+/// dann faehrt der Ausgang gar nicht erst. Der Hinweis sagt es, damit niemand
+/// einen Defekt sucht.
+async fn grenzen_loeschen(
+    State(welt): State<Arc<Bedienwelt>>,
+    Path(adresse): Path<String>,
+) -> Result<Json<Value>, Fehler> {
+    sperren(&welt.konfiguration).kanal_grenzen_setzen(&adresse, None)?;
+    welt.stand_erneuern()?;
+
+    Ok(Json(json!({
+        "adresse": adresse,
+        "hinweis": "Ohne Grenzwerte nimmt der Ausgang keinen Wert mehr an und steht auf 0.",
+    })))
+}
+
+/// Alle Analogausgaenge mit ihren Grenzen.
+///
+/// **Frei erreichbar**, wie jede andere Auskunft: hinsehen darf jeder, ändern
+/// nicht. Steht `grenzen` auf `null`, nimmt der Ausgang keinen Wert an — und
+/// genau dafuer gibt es diese Liste, denn sonst ist ein Dimmer, der nicht
+/// reagiert, von einem defekten nicht zu unterscheiden.
+async fn analogausgaenge(State(welt): State<Arc<Bedienwelt>>) -> Result<Json<Value>, Fehler> {
+    let zeilen = sperren(&welt.konfiguration).analogausgaenge()?;
+    let ausgaenge: Vec<Value> = zeilen
+        .into_iter()
+        .map(|zeile| {
+            let grenzen = match (zeile.grenze_min, zeile.grenze_max) {
+                (Some(min), Some(max)) => json!({ "min": min, "max": max }),
+                _ => Value::Null,
+            };
+            json!({
+                "datenpunkt": zeile.datenpunkt,
+                "adresse": zeile.adresse,
+                "einheit": zeile.einheit,
+                "grenzen": grenzen,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "ausgaenge": ausgaenge })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -2134,6 +2229,13 @@ pub(crate) fn wert_als_json(wert: Option<Wert>) -> Value {
         // `null` heisst "noch nie gemeldet" und ist etwas anderes als `false`.
         None => Value::Null,
         Some(Wert::Digital(gesetzt)) => Value::Bool(gesetzt),
+        // Tausendstel der Kanaleinheit, als ganze Zahl: 21,5 °C sind 21500.
+        //
+        // Nicht als Dezimalzahl, weil die Zahl damit exakt bleibt — dieselbe
+        // Ueberlegung wie bei `Tausendstel` selbst. Wer sie anzeigen will,
+        // teilt durch 1000 und haengt die Einheit des Kanals an; die steht in
+        // der Konfiguration und nicht am Wert.
+        Some(Wert::Analog(tausendstel)) => Value::from(tausendstel.tausendstel()),
     }
 }
 
@@ -2674,6 +2776,8 @@ fn konfig_kode(fehler: &KonfigFehler) -> StatusCode {
         | KonfigFehler::RichtungFalsch { .. }
         | KonfigFehler::FahrtrichtungUnbekannt(_)
         | KonfigFehler::VerknuepfungAufSichSelbst(_)
+        | KonfigFehler::GrenzenNurAnAnalogkanal(_)
+        | KonfigFehler::GrenzenVerdreht { .. }
         // Am Antrag: die Ziffernfolge taugt nicht als PIN.
         | KonfigFehler::PinUnzulaessig => StatusCode::BAD_REQUEST,
         // Kein Fehler im Antrag selbst, sondern im Stand, den er hergestellt

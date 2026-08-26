@@ -33,6 +33,7 @@ pub const ANDERER_AUSGANG: &str = "mock.p2.k2";
 fn fund(position: u16, kanal: u16, typ: &str, richtung: Leserichtung) -> Kanalfund {
     Kanalfund {
         adresse: Kanaladresse::neu(format!("mock.p{position}.k{kanal}")),
+        art: ha_kern::quelle::Kanalart::Digital,
         richtung,
         klemme: Klemmenangabe {
             position,
@@ -111,6 +112,32 @@ fn ohne_antriebe() -> Arc<Vec<DatenpunktId>> {
     static LEER: std::sync::OnceLock<Arc<Vec<DatenpunktId>>> = std::sync::OnceLock::new();
     Arc::clone(LEER.get_or_init(|| Arc::new(Vec::new())))
 }
+
+/// Wie [`bestueckung`], dazu ein analoger Stellausgang und ein analoger
+/// Fuehler.
+///
+/// Beide Richtungen, weil die Endpunkte um die Grenzwerte genau zwischen ihnen
+/// unterscheiden muessen: ein Fuehler hat nichts zu begrenzen, er misst, was
+/// ist.
+pub fn bestueckung_mit_analog() -> Vec<Kanalfund> {
+    let mut funde = bestueckung();
+    funde.push(Kanalfund {
+        art: ha_kern::quelle::Kanalart::Analog {
+            einheit: String::from("%"),
+        },
+        ..fund(3, 1, "EL4004", Leserichtung::Ausgang)
+    });
+    funde.push(Kanalfund {
+        art: ha_kern::quelle::Kanalart::Analog {
+            einheit: String::from("°C"),
+        },
+        ..fund(4, 1, "EL3204", Leserichtung::Eingang)
+    });
+    funde
+}
+
+/// Der analoge Stellausgang aus [`bestueckung_mit_analog`].
+pub const ANALOGAUSGANG: &str = "mock.p3.k1";
 
 /// Wie [`bestueckung`], mit zwei weiteren Ausgaengen.
 ///

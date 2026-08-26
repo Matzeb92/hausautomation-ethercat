@@ -32,6 +32,7 @@ fn bestueckung() -> Vec<Kanalfund> {
     (1..=2)
         .map(|kanal| Kanalfund {
             adresse: Kanaladresse::neu(format!("mock.p2.k{kanal}")),
+            art: ha_kern::quelle::Kanalart::Digital,
             richtung: Leserichtung::Ausgang,
             klemme: Klemmenangabe {
                 position: 2,

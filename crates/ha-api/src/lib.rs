@@ -60,8 +60,9 @@ use tokio::sync::broadcast;
 
 use ha_geraete::{Geraeteart, Rolle};
 use ha_kern::ablehnung::Ablehnungsbuch;
+use ha_kern::analog::{Analogausgang, Analoggrenzen};
 use ha_kern::befehl::{Absender, Fahrtrichtung};
-use ha_kern::datenpunkt::DatenpunktId;
+use ha_kern::datenpunkt::{DatenpunktId, Tausendstel};
 use ha_kern::fahrpaar::{Fahrpaar, Fahrpaare};
 use ha_kern::fahrstrecke::{Positionsgrund, Positionslage, Promille, UNTEN};
 use ha_kern::quelle::{Busaufsicht, Geraetefund, Kanalfund, Scanauftrag};
@@ -285,6 +286,7 @@ impl Bedienwelt {
         )?;
         let verknuepfungen = konfiguration.verknuepfungen_aufbauen()?;
         let fahrpaare = fahrpaare_aufbauen(&konfiguration)?;
+        let grenzen = analoggrenzen_aufbauen(&konfiguration)?;
         drop(konfiguration);
 
         *sperren(&self.zuordnung) = Arc::new(zuordnung.clone());
@@ -295,6 +297,7 @@ impl Bedienwelt {
             zuordnung,
             verknuepfungen,
             fahrpaare,
+            grenzen,
         });
         // Auch fuer die Aenderungen, die im Zyklus gar nicht ankommen — siehe
         // `konfigurationszaehler`.
@@ -383,6 +386,59 @@ pub fn fahrpaare_aufbauen(konfiguration: &Konfiguration) -> Result<Fahrpaare, Ko
         .collect();
 
     Ok(Fahrpaare::neu(paare))
+}
+
+/// Baut die Bereiche, auf die die Sicherheitsschicht Analogausgaenge kappt.
+///
+/// # Warum das hier steht und nicht in `ha-konfiguration`
+///
+/// Aus demselben Grund wie [`fahrpaare_aufbauen`]: hinunter geht nur, was
+/// `ha-kern` kennt — ein Datenpunktname und zwei Zahlen. Die Einheit bleibt
+/// oben; sie ist Beschriftung und keine Rechengroesse.
+///
+/// # Warum jeder benannte Analogausgang aufgenommen wird
+///
+/// Auch der **ohne** eingetragene Grenzen. Das ist der Unterschied, aus dem
+/// die Sicherheitsschicht ihre Antwort zieht: „analog, aber ohne Grenze"
+/// heisst „nimmt keinen Wert an", waehrend „gar kein Analogausgang" hiesse,
+/// dass ein gewoehnlicher Schaltbefehl ihn erreicht. Fiele er hier heraus,
+/// waere ein Dimmer ohne Grenzwerte schaltbar — genau der Weg, den Regel 5
+/// zumacht.
+///
+/// Ein Ausgang ohne Grenzen kommt deshalb mit einem Bereich herunter, den
+/// [`Analoggrenzen::neu`] verwirft: `min` ueber `max`. Das ist kein Trick,
+/// sondern dieselbe Aussage in der Sprache der unteren Schicht — sie kennt
+/// „unbrauchbare Grenze" und behandelt sie genau so, wie sie behandelt werden
+/// muss.
+///
+/// **Nicht gefiltert wird gegen das Scanergebnis**, aus demselben Grund wie bei
+/// den Fahrpaaren: ein Ausgang, der gerade nicht am Bus haengt, kostet nichts.
+///
+/// Oeffentlich, weil `ha-dienst` sie beim Anlauf braucht: Regel 5 muss ab dem
+/// ersten Takt gelten und nicht erst ab der ersten Umkonfiguration.
+pub fn analoggrenzen_aufbauen(
+    konfiguration: &Konfiguration,
+) -> Result<Analoggrenzen, KonfigFehler> {
+    let ausgaenge = konfiguration
+        .analogausgaenge()?
+        .into_iter()
+        .map(|zeile| match (zeile.grenze_min, zeile.grenze_max) {
+            (Some(min), Some(max)) => Analogausgang {
+                datenpunkt: DatenpunktId::neu(zeile.datenpunkt),
+                min: Tausendstel::neu(min),
+                max: Tausendstel::neu(max),
+            },
+            // Ohne Grenzen: bekannt als Analogausgang, ohne brauchbaren
+            // Bereich. Siehe oben.
+            _ => Analogausgang {
+                datenpunkt: DatenpunktId::neu(zeile.datenpunkt),
+                min: Tausendstel::neu(1),
+                max: Tausendstel::NULL,
+            },
+        })
+        .collect();
+
+    Ok(Analoggrenzen::neu(ausgaenge))
 }
 
 /// Wo die Antriebe beim letzten Lauf standen — und wo nicht, warum nicht.

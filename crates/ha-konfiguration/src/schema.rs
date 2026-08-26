@@ -50,6 +50,7 @@ const MIGRATIONEN: &[&str] = &[
     MIGRATION_12,
     MIGRATION_13,
     MIGRATION_14,
+    MIGRATION_15,
 ];
 
 /// Schemaversion, die dieser Programmstand herstellt.
@@ -722,6 +723,61 @@ CREATE TABLE zeitplan (
 CREATE INDEX zeitplan_nach_geraet ON zeitplan (geraet_id);
 CREATE INDEX zeitplan_nach_gruppe ON zeitplan (gruppe_id);
 CREATE INDEX zeitplan_nach_szene  ON zeitplan (szene_id);
+"#;
+
+/// Analoge Kanaele und ihre Grenzwerte — Sicherheitsregel 5.
+const MIGRATION_15: &str = r#"
+-- `art` kommt aus dem Scan: der Treiber der Klemme weiss, ob ein Kanal ein Bit
+-- fuehrt oder ein Wort. Die Vorgabe 'digital' ist fuer eine bestehende
+-- Datenbank richtig — bis zu dieser Version gab es nichts anderes.
+--
+-- `einheit` ist reine Beschriftung: '°C', '%'. Sie steht hier und nicht nur im
+-- Scanergebnis, damit die Konfiguration „20–80 %" schreiben kann, ohne vorher
+-- den Bus anzufassen.
+--
+-- `grenze_min` und `grenze_max` sind **Tausendstel dieser Einheit**, also
+-- 20000 fuer 20 %. Ganzzahlig aus demselben Grund, aus dem `ha_kern` es ist:
+-- ein Grenzwert, der sich nicht exakt vergleichen laesst, ist keiner.
+--
+-- # Warum die Grenzen am Kanal stehen und nicht am Datenpunkt
+--
+-- Sie beschreiben, was am Draht haengt. Wer den Datenpunkt umbenennt, hat die
+-- Verdrahtung nicht geaendert; die Grenzen bleiben, wo sie hingehoeren.
+--
+-- # Warum ALTER TABLE und kein Neubau
+--
+-- Weil ein Neubau hier die Konfiguration des Nutzers vernichtet haette.
+-- `zuordnung.kanal_id` haengt mit ON DELETE CASCADE an dieser Tabelle, und
+-- `foreign_keys` ist eingeschaltet: ein DROP TABLE kanal loescht jeden Namen,
+-- den der Nutzer je vergeben hat. Dieselbe Ueberlegung steht schon bei
+-- MIGRATION_5 — CREATE TABLE kann nichts kaputtmachen, ein Neubau schon.
+--
+-- Der Preis ist, dass die Regeln ueber mehrere Spalten als CHECK an der
+-- zuletzt angelegten Spalte haengen statt in der Tabellendefinition zu stehen.
+-- Sie gelten trotzdem fuer jede Zeile: SQLite wertet einen CHECK ueber die
+-- ganze Zeile aus, gleich an welcher Spalte er notiert ist.
+ALTER TABLE kanal ADD COLUMN art TEXT NOT NULL DEFAULT 'digital'
+    CHECK (art IN ('digital', 'analog'));
+
+-- Eine Einheit hat nur ein Analogkanal. An einem Bit stuende sie da, ohne etwas
+-- zu bedeuten, und jemand hielte sie fuer die Wahrheit.
+ALTER TABLE kanal ADD COLUMN einheit TEXT
+    CHECK (einheit IS NULL OR art = 'analog');
+
+ALTER TABLE kanal ADD COLUMN grenze_min INTEGER;
+
+-- Drei Regeln an einer Spalte, weil sie erst hier alle notierbar sind:
+--
+-- 1. Grenzen gibt es nur an einem Analogkanal.
+-- 2. Grenzen gibt es ganz oder gar nicht. Eine halbe Grenze waere nach einer
+--    Seite begrenzt und nach der anderen offen, ohne dass es jemand
+--    hinschreiben musste.
+-- 3. Ein leerer Bereich laesst sich nicht einhalten. `ha_kern::analog` verwirft
+--    ihn ohnehin; hier entsteht er gar nicht erst.
+ALTER TABLE kanal ADD COLUMN grenze_max INTEGER
+    CHECK ((grenze_min IS NULL AND grenze_max IS NULL)
+        OR (art = 'analog' AND grenze_min IS NOT NULL AND grenze_max IS NOT NULL
+            AND grenze_min <= grenze_max));
 "#;
 
 /// Bringt die Datenbank auf [`SCHEMA_VERSION`].

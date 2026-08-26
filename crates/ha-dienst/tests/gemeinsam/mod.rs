@@ -11,9 +11,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ha_api::{Bedienwelt, Bus};
 use ha_kern::ablehnung::ablehnungen_starten;
 use ha_kern::befehl::{befehlsqueue, Absender, Fahrtrichtung};
-use ha_kern::datenpunkt::{Kanaladresse, QuellenId, Wert};
+use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::quelle::{Busaufsicht, Kanalfund, Quelle, QuellenFehler, Scanauftrag};
 use ha_kern::verteilung::{verteilung_starten, Betriebszaehler, Zustandsverteiler};
@@ -22,7 +23,8 @@ use ha_kern::zustandsabbild::kern_starten;
 use ha_konfiguration::{Herkunft, Konfiguration};
 use ha_laufzeit::{Ausstattung, Busregeln, Zyklus};
 use ha_quellen::mock::{
-    Bestueckung, Busschalter, Eingangsgeber, Fahrbeobachter, Fahrmodell, MockQuelle,
+    Bestueckung, Busschalter, Eingangsgeber, Fahrbeobachter, Fahrmodell, Klemmenbestueckung,
+    MockQuelle,
 };
 use ha_sicherheit::Sicherheitsschicht;
 
@@ -30,6 +32,9 @@ use ha_sicherheit::Sicherheitsschicht;
 /// Eingangsklemme mit 16 Kanaelen, Klemme 2 die Ausgangsklemme mit 8.
 pub const EINGANG: &str = "mock.p1.k1";
 pub const AUSGANG: &str = "mock.p2.k1";
+/// Kanal 1 der analogen Ausgangsklemme aus
+/// [`aufbauen_mit_analogausgang`].
+pub const ANALOGAUSGANG: &str = "mock.p3.k1";
 pub const ANDERER_AUSGANG: &str = "mock.p2.k2";
 
 /// Taktzeit, mit der die Laufzeit faehrt. Hier steht sie, damit Mock und Test
@@ -91,7 +96,15 @@ impl Anlage {
     /// beide Crates zusammenkommen. Fuer den Durchstich genuegt es, sie von
     /// Hand hinzustellen — die Sicherheitsschicht sieht ohnehin nur
     /// Datenpunkte.
+    ///
+    /// Die Bereiche der Analogausgaenge kommen dagegen **aus der Datenbank**,
+    /// wie Zuordnung und Verknuepfungen und ueber dieselbe Funktion, die
+    /// `Bedienwelt::stand_erneuern` benutzt. Von Hand hingestellt waeren sie
+    /// die eine Angabe, an der kein Test mehr bemerkt, dass der Weg aus der
+    /// Datenbank heraus gerissen ist.
     pub fn stand_senden_mit(&self, fahrpaare: Fahrpaare) {
+        let grenzen =
+            ha_api::analoggrenzen_aufbauen(&self.konfiguration).expect("Analoggrenzen aufbauen");
         let zuordnung = self
             .konfiguration
             .zuordnung_aufbauen(&self.kennung, &self.funde)
@@ -105,6 +118,7 @@ impl Anlage {
                 zuordnung,
                 verknuepfungen,
                 fahrpaare,
+                grenzen,
             })
             .expect("Zyklus lebt");
     }
@@ -122,6 +136,44 @@ impl Anlage {
                 .expect("Ersatzdatenbank"),
         )
     }
+}
+
+/// Baut die Bedien-Welt aus denselben Teilen, die auch `main.rs` ihr gibt.
+///
+/// Die Konfiguration wandert dabei in die Bedien-Welt — sie besitzt sie im
+/// Betrieb auch. Der Test greift danach ueber sie darauf zu, und
+/// [`Anlage::stand_senden`] ist danach wirkungslos: was von hier an in die
+/// Datenbank geht, muss den Zyklus auf dem Weg des Betriebs erreichen.
+pub fn bedienwelt_bauen(anlage: &mut Anlage) -> Arc<Bedienwelt> {
+    let konfiguration = anlage.konfiguration_hergeben();
+    let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare");
+    let zuordnung = konfiguration
+        .zuordnung_aufbauen(&anlage.kennung, &anlage.funde)
+        .expect("Zuordnung");
+    // Das Buch liest sonst der WebSocket-Verteiler; hier wird es nicht
+    // gebraucht, muss aber dasein.
+    let (buch, _schreiber) = ablehnungen_starten();
+
+    Bedienwelt::neu(
+        konfiguration,
+        Arc::clone(&anlage.verteiler),
+        Arc::clone(&anlage.zaehler),
+        anlage.absender.clone(),
+        anlage.standgeber.clone(),
+        Arc::clone(&anlage.scanauftrag),
+        Arc::clone(&anlage.aufsicht),
+        buch,
+        Bus {
+            id: anlage.bus_id,
+            quellen_id: anlage.kennung.text().to_owned(),
+            takt: TAKT,
+        },
+        zuordnung,
+        fahrpaare,
+        anlage.funde.clone(),
+        Vec::new(),
+        ha_konfiguration::Abgleich::default(),
+    )
 }
 
 pub fn aufbauen() -> Anlage {
@@ -368,6 +420,64 @@ pub fn aufbauen_mit(regeln: Busregeln) -> Anlage {
     )
 }
 
+/// Eine Anlage mit einer analogen Ausgangsklemme an Position 3.
+///
+/// Die Grenzen gehen dabei durch die **Datenbank** und nicht an ihr vorbei:
+/// `kanal_grenzen_setzen` schreibt sie, `analoggrenzen_aufbauen` liest sie
+/// beim Verdrahten wieder — derselbe Weg, den `ha-dienst/src/anlauf.rs` beim
+/// Start des Dienstes geht. Ein Test, der die Grenzen von Hand in die
+/// Sicherheitsschicht stellte, prueft die Regel, aber nicht den Weg dorthin.
+///
+/// `bereich` ist `None` fuer einen Ausgang, fuer den nie jemand Grenzen
+/// eingetragen hat.
+pub fn aufbauen_mit_analogausgang(bereich: Option<(i32, i32)>) -> Anlage {
+    let bestueckung = Bestueckung::beispiel().mit(Klemmenbestueckung::analog(
+        "EL4004",
+        Leserichtung::Ausgang,
+        4,
+        "%",
+    ));
+    let mut quelle = MockQuelle::neu("mock", &bestueckung);
+    let kennung = quelle.kennung();
+    let funde = quelle
+        .scannen()
+        .expect("Mock scannt immer erfolgreich")
+        .kanaele;
+
+    let mut konfiguration =
+        Konfiguration::im_speicher(Box::new(ha_api::stimmigkeit::stand_pruefen))
+            .expect("Datenbank im Speicher");
+    let bus_id = konfiguration
+        .bus_sichern("mock", "Hausbus", "mock", None)
+        .expect("Bus anlegen");
+    konfiguration
+        .scan_sichern(bus_id, &funde, 0)
+        .expect("Scan sichern");
+    konfiguration
+        .zuordnung_setzen(ANALOGAUSGANG, "dimmer.wohnen", None)
+        .expect("Analogausgang benennen");
+    if let Some((min, max)) = bereich {
+        konfiguration
+            .kanal_grenzen_setzen(ANALOGAUSGANG, Some((min, max)))
+            .expect("Grenzen eintragen");
+    }
+
+    let zuordnung = konfiguration
+        .zuordnung_aufbauen(&kennung, &funde)
+        .expect("Zuordnung aufbauen");
+
+    verdrahten(
+        quelle,
+        konfiguration,
+        bus_id,
+        funde,
+        zuordnung,
+        kennung,
+        Busregeln::default(),
+        None,
+    )
+}
+
 /// Eine Anlage, deren Bus von der ersten Sekunde an nicht antwortet.
 ///
 /// Bildet den Anlauf aus `ha-dienst/src/anlauf.rs` nach — der wohnt im
@@ -447,6 +557,8 @@ fn verdrahten(
     // Und ebenso die gespeicherten Positionen: was hier ankommt, hat dieselbe
     // Pruefung durchlaufen wie im Betrieb.
     let startlagen = ha_api::startlagen_lesen(&konfiguration).expect("Startlagen lesen");
+    // Und ebenso Sicherheitsregel 5: die Grenzen gelten ab dem ersten Takt.
+    let grenzen = ha_api::analoggrenzen_aufbauen(&konfiguration).expect("Analoggrenzen aufbauen");
 
     let (abbild, schreibrecht) = kern_starten();
     let (absender, empfaenger) = befehlsqueue();
@@ -472,6 +584,7 @@ fn verdrahten(
         zuordnung: zuordnung.clone(),
         verknuepfungen,
         fahrpaare,
+        grenzen,
         startlagen,
         konfigurationspost,
         veroeffentlicher,

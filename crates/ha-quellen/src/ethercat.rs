@@ -44,12 +44,12 @@ use ethercrab::{
     DefaultLock, MainDevice, MainDeviceConfig, PduLoop, PduStorage, SubDeviceGroup, Timeouts,
 };
 
-use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Wert};
+use ha_kern::datenpunkt::{Kanaladresse, Leserichtung, QuellenId, Tausendstel, Wert};
 use ha_kern::quelle::{
-    Erkennung, Geraetefund, Kanalfund, Klemmenangabe, Quelle, QuellenFehler, Quellenzustand,
-    Scanfund,
+    Erkennung, Geraetefund, Kanalart, Kanalfund, Klemmenangabe, Quelle, QuellenFehler,
+    Quellenzustand, Scanfund,
 };
-use ha_klemmen::{treiber_fuer, Geraetekennung, Richtung};
+use ha_klemmen::{treiber_fuer, Geraetekennung, Richtung, Skala, Statusbelegung};
 
 /// Geraete am Strang. Grosszuegig fuer ein Haus: Koppler, Abzweige und
 /// Klemmen zusammengezaehlt.
@@ -218,7 +218,28 @@ struct Belegung {
     richtung: Leserichtung,
     /// Index im flachen lokalen Puffer der jeweiligen Richtung.
     byte: usize,
-    bit: u8,
+    art: Belegungsart,
+}
+
+/// Ob an dieser Stelle ein Bit steht oder ein Wort.
+///
+/// # Warum die Umrechnung hier wohnt und nicht im Kern
+///
+/// Weil sie Hardware ist. `0..32767` heisst bei der EL4004 `0..10 V`, bei der
+/// EL3204 ist ein Digit `0,1 °C` — dieselbe Zahl mit zwei Bedeutungen. Diese
+/// Schicht ist genau die, die beides kennt: der Treiber sagt, wie zu rechnen
+/// ist, und hier wird gerechnet. Oberhalb gibt es nur noch Tausendstel einer
+/// Einheit, unterhalb nur noch Bytes.
+///
+/// Es ist dieselbe Grenze, an der aus einem Bit ein [`Wert::Digital`] wird —
+/// nur dass „ein Bit" so einfach ist, dass man die Grenze dort nicht bemerkt.
+#[derive(Debug, Clone, Copy)]
+enum Belegungsart {
+    Bit(u8),
+    Wort {
+        skala: Skala,
+        status: Option<Statusbelegung>,
+    },
 }
 
 /// Wo ein Subgeraet im lokalen Prozessabbild liegt.
@@ -564,6 +585,10 @@ impl Quelle for EtherCatQuelle {
                 revision: identitaet.revision,
             };
 
+            // Beide Kanaltabellen des Treibers, digitale und analoge. Sie
+            // liegen getrennt, weil ein Bit und ein Wort verschiedene Dinge
+            // sind — hier laufen sie wieder zusammen, denn fuer Adresse,
+            // Zuordnung und Konfiguration ist ein Kanal ein Kanal.
             for kanal in treiber.kanaele() {
                 let adresse = adresse_bauen(&self.kennung, position, kanal.nummer);
                 let (richtung, versatz) = match kanal.richtung {
@@ -576,13 +601,52 @@ impl Quelle for EtherCatQuelle {
                     Belegung {
                         richtung,
                         byte: versatz + kanal.byte,
-                        bit: kanal.bit,
+                        art: Belegungsart::Bit(kanal.bit),
                     },
                 );
 
                 funde.push(Kanalfund {
                     adresse,
                     richtung,
+                    art: Kanalart::Digital,
+                    klemme: klemme.clone(),
+                    kanal: kanal.nummer,
+                });
+            }
+
+            for kanal in treiber.analogkanaele() {
+                let adresse = adresse_bauen(&self.kennung, position, kanal.nummer);
+                let (richtung, versatz) = match kanal.richtung {
+                    Richtung::Eingang => (Leserichtung::Eingang, lage.eingang),
+                    Richtung::Ausgang => (Leserichtung::Ausgang, lage.ausgang),
+                };
+
+                // Das Statuswort liegt im selben Abbild wie sein Messwert und
+                // bekommt denselben Versatz. Es ist **kein eigener Kanal**: es
+                // gehoert zu seinem Wert und nicht neben ihn.
+                let status = kanal.status.map(|status| Statusbelegung {
+                    byte: versatz + status.byte,
+                    ..status
+                });
+
+                belegungen.insert(
+                    adresse.clone(),
+                    Belegung {
+                        richtung,
+                        byte: versatz + kanal.byte,
+                        art: Belegungsart::Wort {
+                            skala: kanal.skala,
+                            status,
+                        },
+                    },
+                );
+
+                funde.push(Kanalfund {
+                    adresse,
+                    richtung,
+                    art: Kanalart::Analog {
+                        einheit: String::from(kanal.skala.einheit),
+                    },
                     klemme: klemme.clone(),
                     kanal: kanal.nummer,
                 });
@@ -608,27 +672,65 @@ impl Quelle for EtherCatQuelle {
         let Some(belegung) = self.belegungen.get(kanal) else {
             return Err(QuellenFehler::UnbekannterKanal(kanal.clone()));
         };
+        let belegung = *belegung;
 
-        let Wert::Digital(gesetzt) = wert;
-        match belegung.richtung {
-            Leserichtung::Ausgang => {
-                if bit_setzen(&mut self.ausgangsbild, belegung.byte, belegung.bit, gesetzt) {
-                    Ok(())
-                } else {
-                    Err(QuellenFehler::UnbekannterKanal(kanal.clone()))
-                }
-            }
-            Leserichtung::Eingang => Err(QuellenFehler::NichtUnterstuetzt(
+        if belegung.richtung == Leserichtung::Eingang {
+            return Err(QuellenFehler::NichtUnterstuetzt(
                 "auf einen Eingang laesst sich nicht schreiben",
-            )),
+            ));
+        }
+
+        // Ein Digitalwert auf einen Wortkanal und ein Analogwert auf ein Bit
+        // sind beides Fehler, die vorher haetten auffallen muessen — die
+        // Sicherheitsschicht weist sie ab, bevor sie hier ankommen. Dass
+        // trotzdem geprueft wird, ist die Zusage dieser Schicht: sie legt
+        // nichts ins Prozessabbild, dessen Bedeutung sie nicht kennt. Raten
+        // hiesse hier, eine Klemme auf einen Wert zu stellen, den niemand
+        // befohlen hat.
+        let gelungen = match (belegung.art, wert) {
+            (Belegungsart::Bit(bit), Wert::Digital(gesetzt)) => {
+                bit_setzen(&mut self.ausgangsbild, belegung.byte, bit, gesetzt)
+            }
+            (Belegungsart::Wort { skala, .. }, Wert::Analog(tausendstel)) => wort_setzen(
+                &mut self.ausgangsbild,
+                belegung.byte,
+                nach_rohwert(tausendstel, skala),
+            ),
+            (Belegungsart::Bit(_), Wert::Analog(_)) => {
+                return Err(QuellenFehler::NichtUnterstuetzt(
+                    "ein Analogwert gehoert nicht auf einen Bitkanal",
+                ))
+            }
+            (Belegungsart::Wort { .. }, Wert::Digital(_)) => {
+                return Err(QuellenFehler::NichtUnterstuetzt(
+                    "ein Digitalwert gehoert nicht auf einen Wortkanal",
+                ))
+            }
+        };
+
+        if gelungen {
+            Ok(())
+        } else {
+            Err(QuellenFehler::UnbekannterKanal(kanal.clone()))
         }
     }
 
-    /// Liest ein Bit aus dem lokalen Prozessabbild. Kein Buskontakt.
+    /// Liest einen Kanal aus dem lokalen Prozessabbild. Kein Buskontakt.
     ///
     /// Bei Ausgaengen kommt zurueck, was zuletzt geschrieben wurde. Das ist
     /// keine Messung — die Klemme spiegelt ihr Prozessabbild, sie sieht nicht,
     /// ob die Lampe brennt.
+    ///
+    /// # Wann ein Analogkanal `None` meldet
+    ///
+    /// Wenn sein Statuswort sagt, dass der Messwert nicht gilt: Messbereich
+    /// unter- oder ueberschritten, Fuehler gebrochen, Daten ungueltig. Der
+    /// Treiber nennt die Bits, hier wird nur nachgesehen.
+    ///
+    /// `None` heisst im ganzen System **unbekannt** und ist nicht null — die
+    /// Oberflaeche zeigt dafuer die Schraffur. Den Rohwert eines gebrochenen
+    /// Fuehlers stattdessen durchzureichen, waere die gefaehrlichere Wahl:
+    /// `3276,7 °C` sieht aus wie eine Messung, und niemand faende den Draht.
     fn lesen(&self, kanal: &Kanaladresse) -> Option<Wert> {
         let belegung = self.belegungen.get(kanal)?;
         let bild = match belegung.richtung {
@@ -636,7 +738,19 @@ impl Quelle for EtherCatQuelle {
             Leserichtung::Ausgang => &self.ausgangsbild,
         };
 
-        bit_lesen(bild, belegung.byte, belegung.bit).map(Wert::Digital)
+        match belegung.art {
+            Belegungsart::Bit(bit) => bit_lesen(bild, belegung.byte, bit).map(Wert::Digital),
+            Belegungsart::Wort { skala, status } => {
+                if let Some(status) = status {
+                    let statuswort = wort_lesen(bild, status.byte)? as u16;
+                    if statuswort & status.ungueltig != 0 {
+                        return None;
+                    }
+                }
+                wort_lesen(bild, belegung.byte)
+                    .map(|roh| Wert::Analog(nach_tausendsteln(roh, skala)))
+            }
+        }
     }
 
     /// Ein Buszyklus: Ausgaenge hinaus, Rahmen tauschen, Eingaenge herein.
@@ -721,6 +835,56 @@ fn adresse_bauen(quelle: &QuellenId, position: u16, kanal: u16) -> Kanaladresse 
 
 fn bit_lesen(bild: &[u8], byte: usize, bit: u8) -> Option<bool> {
     bild.get(byte).map(|inhalt| inhalt & (1 << bit) != 0)
+}
+
+/// Liest ein `i16` aus zwei Byte, little endian. `None` ausserhalb des Abbilds.
+///
+/// EtherCAT legt Mehrbytewerte little endian auf den Draht, und `ethercrab`
+/// reicht das Prozessabbild unveraendert durch. Auf einem x86-Rechner waere
+/// `from_le_bytes` dasselbe wie ein Zeigerspiel, aber es steht hier
+/// ausgeschrieben: die Byteordnung ist eine Eigenschaft des Busses und nicht
+/// die des Rechners, auf dem dieser Dienst zufaellig laeuft.
+fn wort_lesen(bild: &[u8], byte: usize) -> Option<i16> {
+    let hoch = bild.get(byte + 1)?;
+    let niedrig = bild.get(byte)?;
+    Some(i16::from_le_bytes([*niedrig, *hoch]))
+}
+
+/// `false`, wenn eines der beiden Byte ausserhalb des Abbilds liegt.
+///
+/// Schreibt **beide oder keines**: ein halb geschriebenes Wort waere ein Wert,
+/// den niemand befohlen hat.
+fn wort_setzen(bild: &mut [u8], byte: usize, wert: i16) -> bool {
+    if byte + 1 >= bild.len() {
+        return false;
+    }
+    let [niedrig, hoch] = wert.to_le_bytes();
+    bild[byte] = niedrig;
+    bild[byte + 1] = hoch;
+    true
+}
+
+/// Rohwert der Klemme zu Tausendsteln der Einheit.
+///
+/// Gerechnet in `i64`: `32767 * 100_000` laeuft in `i32` ueber, und ein
+/// uebergelaufener Messwert waere eine Zahl, die aussieht wie eine Messung.
+fn nach_tausendsteln(roh: i16, skala: Skala) -> Tausendstel {
+    let tausendstel = i64::from(roh) * i64::from(skala.zaehler) / i64::from(skala.nenner);
+    Tausendstel::neu(tausendstel.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+}
+
+/// Tausendstel der Einheit zum Rohwert der Klemme.
+///
+/// Gekappt auf den Rohbereich, den die Klemme annimmt. Das ist **keine
+/// Sicherheitsregel und ersetzt keine**: die Grenzen des Nutzers hat die
+/// Sicherheitsschicht laengst angewandt, und ihr Ergebnis liegt immer innerhalb
+/// dieses Bereichs oder wird hier weiter eingeengt — nie erweitert. Was hier
+/// verhindert wird, ist allein ein umlaufendes `i16`: ohne das Kappen wuerde
+/// aus „viel zu viel" ein negativer Rohwert, also aus voller Helligkeit
+/// Dunkelheit.
+fn nach_rohwert(wert: Tausendstel, skala: Skala) -> i16 {
+    let roh = i64::from(wert.tausendstel()) * i64::from(skala.nenner) / i64::from(skala.zaehler);
+    roh.clamp(i64::from(skala.roh_min), i64::from(skala.roh_max)) as i16
 }
 
 /// `false`, wenn das Byte ausserhalb des Abbilds liegt.
@@ -898,6 +1062,130 @@ fn socket_fehler_deuten(schnittstelle: &str, grund: &str) -> QuellenFehler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Der Weg Rohwert ↔ Tausendstel, ohne Bus. Hier wohnt die Umrechnung,
+    /// also wohnen hier ihre Tests.
+    mod analogwerte {
+        use super::*;
+
+        use ha_klemmen::beckhoff::{el3204::EL3204, el4004::EL4004};
+        use ha_klemmen::Klemmentreiber;
+
+        fn el3204_skala() -> Skala {
+            EL3204.analogkanaele()[0].skala
+        }
+
+        fn el4004_skala() -> Skala {
+            EL4004.analogkanaele()[0].skala
+        }
+
+        #[test]
+        fn wort_setzen_und_lesen_ist_little_endian() {
+            let mut bild = vec![0u8; 4];
+
+            assert!(wort_setzen(&mut bild, 0, 0x1234));
+            assert_eq!(bild[0], 0x34, "niederwertiges Byte zuerst");
+            assert_eq!(bild[1], 0x12);
+            assert_eq!(wort_lesen(&bild, 0), Some(0x1234));
+
+            // Negative Werte ueberstehen den Weg ebenso — die EL3204 misst
+            // unter null.
+            assert!(wort_setzen(&mut bild, 2, -200));
+            assert_eq!(wort_lesen(&bild, 2), Some(-200));
+        }
+
+        /// Ein halb geschriebenes Wort waere ein Wert, den niemand befohlen hat.
+        #[test]
+        fn ein_wort_am_rand_wird_gar_nicht_geschrieben() {
+            let mut bild = vec![0u8; 3];
+
+            assert!(!wort_setzen(&mut bild, 2, 0x1234));
+            assert_eq!(bild, vec![0, 0, 0], "ein halbes Wort steht im Abbild");
+            assert_eq!(wort_lesen(&bild, 2), None);
+        }
+
+        /// 215 Digits der EL3204 sind 21,5 °C.
+        #[test]
+        fn die_el3204_rechnet_zehntelgrad_in_tausendstel() {
+            assert_eq!(
+                nach_tausendsteln(215, el3204_skala()),
+                Tausendstel::neu(21_500)
+            );
+            assert_eq!(
+                nach_tausendsteln(-155, el3204_skala()),
+                Tausendstel::neu(-15_500)
+            );
+            assert_eq!(nach_tausendsteln(0, el3204_skala()), Tausendstel::NULL);
+        }
+
+        /// Der volle Rohwert der EL4004 sind 100 %, und zurueck.
+        #[test]
+        fn die_el4004_rechnet_prozent_in_beide_richtungen() {
+            assert_eq!(
+                nach_tausendsteln(32_767, el4004_skala()),
+                Tausendstel::aus_ganzen(100)
+            );
+            assert_eq!(
+                nach_rohwert(Tausendstel::aus_ganzen(100), el4004_skala()),
+                32_767
+            );
+            assert_eq!(nach_rohwert(Tausendstel::NULL, el4004_skala()), 0);
+
+            // Die halbe Spannung, einmal hin und einmal zurueck. Ganzzahlig
+            // gerechnet fehlt dabei ein Digit — das ist Rundung und kein
+            // Fehler, und sie ist feiner als die 12 Bit der Klemme.
+            let halb = nach_rohwert(Tausendstel::aus_ganzen(50), el4004_skala());
+            assert_eq!(halb, 16_383);
+            assert_eq!(
+                nach_tausendsteln(halb, el4004_skala()),
+                Tausendstel::neu(49_998)
+            );
+        }
+
+        /// Ohne das Kappen liefe das `i16` um, und aus voller Helligkeit
+        /// wuerde Dunkelheit.
+        #[test]
+        fn ein_zu_grosser_wert_laeuft_nicht_um() {
+            assert_eq!(
+                nach_rohwert(Tausendstel::aus_ganzen(1_000), el4004_skala()),
+                32_767,
+                "der Rohwert ist umgelaufen"
+            );
+            assert_eq!(
+                nach_rohwert(Tausendstel::aus_ganzen(-50), el4004_skala()),
+                0,
+                "die EL4004 nimmt keine negative Spannung"
+            );
+        }
+
+        /// Die eigentliche Zusage des Statusworts: ein gebrochener Fuehler
+        /// meldet keine Temperatur, sondern gar nichts.
+        #[test]
+        fn ein_gesetztes_fehlerbit_macht_den_messwert_unbekannt() {
+            let kanal = EL3204.analogkanaele()[0];
+            let status = kanal.status.expect("die EL3204 fuehrt ein Statuswort");
+            let mut bild = vec![0u8; EL3204.eingangsbytes()];
+
+            // Erst ein gueltiger Messwert.
+            assert!(wort_setzen(&mut bild, kanal.byte, 215));
+            assert_eq!(wort_lesen(&bild, status.byte), Some(0));
+
+            // Dann Overrange — der Fuehlerdraht ist ab. Der Messwert steht
+            // unveraendert im Abbild und gilt trotzdem nicht mehr.
+            assert!(wort_setzen(&mut bild, status.byte, 0b10_i16));
+            let statuswort = wort_lesen(&bild, status.byte).expect("Statuswort") as u16;
+            assert_ne!(
+                statuswort & status.ungueltig,
+                0,
+                "Overrange gilt nicht als Fehler"
+            );
+
+            // Ein reiner Grenzwertmelder dagegen macht den Wert nicht ungueltig.
+            assert!(wort_setzen(&mut bild, status.byte, 0b0000_0100_i16));
+            let statuswort = wort_lesen(&bild, status.byte).expect("Statuswort") as u16;
+            assert_eq!(statuswort & status.ungueltig, 0, "Limit 1 gilt als Fehler");
+        }
+    }
 
     /// Der Weg Kanalnummer → Byte → Bit → Puffer, ohne Bus.
     mod prozessabbild {

@@ -39,6 +39,7 @@
 
 use std::collections::BTreeMap;
 
+use ha_kern::analog::Analoggrenzen;
 use ha_kern::datenpunkt::{DatenpunktId, QuellenId};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::fahrstrecke::Positionslage;
@@ -68,6 +69,9 @@ pub struct Anlauf {
     /// frisch gestartetes System genau so lange unverriegelt, bis jemand
     /// zufaellig etwas speichert.
     pub fahrpaare: Fahrpaare,
+    /// Die Bereiche der Analogausgaenge, wie sie beim Start in der Datenbank
+    /// stehen — Sicherheitsregel 5 ab dem ersten Takt.
+    pub grenzen: Analoggrenzen,
     /// Wo die Antriebe beim letzten Lauf standen — und wo nicht, warum nicht.
     ///
     /// Die begruendete Ausnahme von Sicherheitsregel 4: ein Antrieb, den
@@ -134,6 +138,7 @@ pub fn anlaufen(
                 zuordnung,
                 verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
                 fahrpaare: ha_api::fahrpaare_aufbauen(konfiguration)?,
+                grenzen: ha_api::analoggrenzen_aufbauen(konfiguration)?,
                 startlagen: ha_api::startlagen_lesen(konfiguration)?,
                 fehler: None,
             });
@@ -167,6 +172,7 @@ pub fn anlaufen(
         zuordnung,
         verknuepfungen: konfiguration.verknuepfungen_aufbauen()?,
         fahrpaare: ha_api::fahrpaare_aufbauen(konfiguration)?,
+        grenzen: ha_api::analoggrenzen_aufbauen(konfiguration)?,
         startlagen: ha_api::startlagen_lesen(konfiguration)?,
         fehler: Some(fehler),
     })

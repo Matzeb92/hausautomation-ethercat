@@ -19,3 +19,15 @@ ha-laufzeit.workspace = true
 ha-geraete.workspace = true
 ha-konfiguration.workspace = true
 ha-api.workspace = true
+
+# Nur fuer die Durchstich-Tests, und nur fuer einen davon: der Weg, auf dem ein
+# Grenzwert aus der Oberflaeche am Ausgang ankommt, faengt am Router an. Ihn
+# nachzubauen statt zu benutzen hiesse, genau die Stelle auszusparen, an der er
+# in der Vergangenheit dreimal gerissen ist — der Handler, der den neuen Stand
+# nicht hinunterschickt. Neu ist keine dieser Abhaengigkeiten: `ha-api` baut
+# ihren Router damit.
+[dev-dependencies]
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+serde_json = "1"

@@ -18,6 +18,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// Die Vorgabe fuer `KanalSicherung::art`: alles, was aus einem aelteren Stand
+/// kommt, ist digital.
+fn digital() -> String {
+    String::from("digital")
+}
+
 /// Eine vollstaendige Konfiguration als Datei.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sicherung {
@@ -159,6 +165,23 @@ pub struct KanalSicherung {
     pub nummer: u16,
     /// `"eingang"` oder `"ausgang"`.
     pub richtung: String,
+    /// `"digital"` oder `"analog"`. `#[serde(default)]`, damit eine Sicherung
+    /// aus einem Stand vor den Analogwerten lesbar bleibt — dort war jeder
+    /// Kanal digital.
+    #[serde(default = "digital")]
+    pub art: String,
+    /// Einheit eines Analogkanals: `"°C"`, `"%"`.
+    #[serde(default)]
+    pub einheit: Option<String>,
+    /// Die Grenzen eines Analogausgangs, in Tausendsteln seiner Einheit.
+    ///
+    /// Sie gehoeren in die Sicherung, weil sie Konfiguration sind und nicht
+    /// Beobachtung: wer seine Anlage auf neue Hardware umzieht, will nicht,
+    /// dass jeder Dimmer wieder bei „nimmt keinen Wert an" anfaengt.
+    #[serde(default)]
+    pub grenze_min: Option<i32>,
+    #[serde(default)]
+    pub grenze_max: Option<i32>,
     /// Der vom Nutzer vergebene Name, falls es einen gibt.
     pub datenpunkt: Option<String>,
     pub bezeichnung: Option<String>,

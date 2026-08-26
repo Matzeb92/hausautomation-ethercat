@@ -35,7 +35,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use ha_kern::befehl::Fahrtrichtung;
 use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, QuellenId};
-use ha_kern::quelle::{Kanalfund, Klemmenangabe};
+use ha_kern::quelle::{Kanalart, Kanalfund, Klemmenangabe};
 use ha_kern::verknuepfung::{Antriebsverknuepfung, Eingangsart, Verknuepfung, Verknuepfungen};
 use ha_kern::zuordnung::{Eintrag, Zuordnung};
 
@@ -265,10 +265,33 @@ pub struct KlemmeZeile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalogausgangZeile {
+    pub datenpunkt: String,
+    pub adresse: String,
+    pub einheit: Option<String>,
+    /// Tausendstel der Einheit. `None` heisst: keine Grenzen eingetragen, der
+    /// Ausgang nimmt keinen Wert an.
+    pub grenze_min: Option<i32>,
+    pub grenze_max: Option<i32>,
+}
+
+/// Ein einzelner Ein- oder Ausgang, wie er gespeichert ist.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KanalZeile {
     pub adresse: String,
     pub nummer: u16,
     pub richtung: Leserichtung,
+    /// `"digital"` oder `"analog"`. Steht als Text — dieses Crate deutet ihn
+    /// nicht, `ha_kern::quelle::Kanalart` kennt die Bedeutung.
+    pub art: String,
+    /// Einheit eines Analogkanals zur Anzeige. `None` an einem Bitkanal.
+    pub einheit: Option<String>,
+    /// Die Grenzen eines Analogausgangs, in Tausendsteln seiner Einheit.
+    ///
+    /// `None` heisst **keine eingetragenen Grenzen** — und damit ein Ausgang,
+    /// der keinen Wert annimmt. Siehe `ha_kern::analog`.
+    pub grenze_min: Option<i32>,
+    pub grenze_max: Option<i32>,
     /// Der Name, den der Nutzer vergeben hat. `None` heisst: noch unbenannt —
     /// der Kanal ist dann unter seiner Adresse bedienbar.
     pub datenpunkt: Option<String>,
@@ -983,18 +1006,32 @@ impl Konfiguration {
             )?;
 
             transaktion.execute(
-                "INSERT INTO kanal (bus_id, klemme_id, adresse, nummer, richtung)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                // Wechselt ein Kanal die Art, verliert er seine Grenzen. Das ist
+                // kein Aufraeumen, sondern eine Zusage: die Grenzen gehoerten
+                // zu dem, was vorher an diesem Draht hing. Steckt dort jetzt
+                // eine andere Klemme, waeren sie ein Bereich fuer ein Geraet,
+                // das niemand mehr gesehen hat — und die Tabelle liesse sie an
+                // einem Bitkanal ohnehin nicht stehen.
+                "INSERT INTO kanal (bus_id, klemme_id, adresse, nummer, richtung, art, einheit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT (bus_id, adresse) DO UPDATE
                    SET klemme_id = excluded.klemme_id,
                        nummer = excluded.nummer,
-                       richtung = excluded.richtung",
+                       richtung = excluded.richtung,
+                       art = excluded.art,
+                       einheit = excluded.einheit,
+                       grenze_min = CASE WHEN excluded.art = kanal.art
+                                         THEN kanal.grenze_min END,
+                       grenze_max = CASE WHEN excluded.art = kanal.art
+                                         THEN kanal.grenze_max END",
                 params![
                     bus_id,
                     klemme_id,
                     fund.adresse.text(),
                     i64::from(fund.kanal),
-                    richtung_als_text(fund.richtung)
+                    richtung_als_text(fund.richtung),
+                    art_als_text(&fund.art),
+                    einheit_aus(&fund.art)
                 ],
             )?;
         }
@@ -1030,7 +1067,7 @@ impl Konfiguration {
     /// jeden Sollwert, dessen Kanal die Erinnerung nicht bestaetigt hat.
     pub fn letzter_scan(&self, bus_id: i64) -> Result<Vec<Kanalfund>, KonfigFehler> {
         let mut abfrage = self.verbindung.prepare(
-            "SELECT k.adresse, k.nummer, k.richtung,
+            "SELECT k.adresse, k.nummer, k.richtung, k.art, k.einheit,
                     kl.position, kl.hersteller, kl.typ, kl.revision
              FROM kanal k
              JOIN klemme kl ON kl.id = k.klemme_id
@@ -1042,11 +1079,12 @@ impl Konfiguration {
                 adresse: Kanaladresse::neu(zeile.get::<_, String>(0)?),
                 kanal: zeile.get::<_, i64>(1)? as u16,
                 richtung: richtung_aus_text(&zeile.get::<_, String>(2)?),
+                art: art_aus_text(&zeile.get::<_, String>(3)?, zeile.get(4)?),
                 klemme: Klemmenangabe {
-                    position: zeile.get::<_, i64>(3)? as u16,
-                    hersteller: zeile.get(4)?,
-                    typ: zeile.get(5)?,
-                    revision: zeile.get::<_, i64>(6)? as u32,
+                    position: zeile.get::<_, i64>(5)? as u16,
+                    hersteller: zeile.get(6)?,
+                    typ: zeile.get(7)?,
+                    revision: zeile.get::<_, i64>(8)? as u32,
                 },
             })
         })?;
@@ -1075,7 +1113,8 @@ impl Konfiguration {
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut kanal_abfrage = self.verbindung.prepare(
-            "SELECT k.adresse, k.nummer, k.richtung, z.datenpunkt, z.bezeichnung
+            "SELECT k.adresse, k.nummer, k.richtung, z.datenpunkt, z.bezeichnung,
+                    k.art, k.einheit, k.grenze_min, k.grenze_max
              FROM kanal k
              LEFT JOIN zuordnung z ON z.kanal_id = k.id
              WHERE k.klemme_id = ?1
@@ -1092,6 +1131,10 @@ impl Konfiguration {
                         richtung: richtung_aus_text(&zeile.get::<_, String>(2)?),
                         datenpunkt: zeile.get(3)?,
                         bezeichnung: zeile.get(4)?,
+                        art: zeile.get(5)?,
+                        einheit: zeile.get(6)?,
+                        grenze_min: zeile.get(7)?,
+                        grenze_max: zeile.get(8)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1099,6 +1142,113 @@ impl Konfiguration {
         }
 
         Ok(klemmen)
+    }
+
+    // ----- Grenzwerte analoger Ausgaenge -----------------------------------
+
+    /// Traegt die Grenzen eines Analogausgangs ein — oder nimmt sie zurueck.
+    ///
+    /// `bereich` ist `None`, um die Grenzen zu loeschen. Danach nimmt der
+    /// Ausgang keinen Wert mehr an; das ist keine Nebenwirkung, sondern die
+    /// Zusage von Sicherheitsregel 5, siehe `ha_kern::analog`.
+    ///
+    /// Die Werte sind **Tausendstel der Kanaleinheit**: 20 % sind `20_000`.
+    ///
+    /// # Warum hier geprueft wird, obwohl die Datenbank dieselben Regeln kennt
+    ///
+    /// Weil eine abgewiesene Eingabe dem Nutzer sagen soll, was falsch war. Die
+    /// CHECK-Regeln der Tabelle sind der Boden, auf den nichts durchfaellt —
+    /// aber sie melden sich als „constraint failed", und damit ist niemandem
+    /// geholfen, der gerade zwei Zahlen eingetippt hat.
+    pub fn kanal_grenzen_setzen(
+        &mut self,
+        adresse: &str,
+        bereich: Option<(i32, i32)>,
+    ) -> Result<(), KonfigFehler> {
+        self.schreiben(|k| k.kanal_grenzen_setzen_ungeprueft(adresse, bereich))
+    }
+
+    fn kanal_grenzen_setzen_ungeprueft(
+        &mut self,
+        adresse: &str,
+        bereich: Option<(i32, i32)>,
+    ) -> Result<(), KonfigFehler> {
+        let (art, richtung): (String, String) = self
+            .verbindung
+            .query_row(
+                "SELECT art, richtung FROM kanal WHERE adresse = ?1",
+                params![adresse],
+                |zeile| Ok((zeile.get(0)?, zeile.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| KonfigFehler::KanalUnbekannt(adresse.to_owned()))?;
+
+        if let Some((min, max)) = bereich {
+            // **Und die Richtung zaehlt mit.** Ein Temperaturfuehler ist ein
+            // Analogkanal, aber an ihm gaebe es nichts zu begrenzen: er misst,
+            // was ist. Eingetragene Zahlen stuenden dort fuer immer wirkungslos
+            // herum — `analogausgaenge` liest nur Ausgaenge, und die
+            // Sicherheitsschicht bekaeme sie nie zu sehen. Eine Grenze, die
+            // nichts begrenzt, ist schlimmer als keine.
+            if art != "analog" || richtung != "ausgang" {
+                return Err(KonfigFehler::GrenzenNurAnAnalogkanal(adresse.to_owned()));
+            }
+            if min > max {
+                return Err(KonfigFehler::GrenzenVerdreht { min, max });
+            }
+        }
+
+        let (min, max) = match bereich {
+            Some((min, max)) => (Some(min), Some(max)),
+            None => (None, None),
+        };
+        self.verbindung.execute(
+            "UPDATE kanal SET grenze_min = ?2, grenze_max = ?3 WHERE adresse = ?1",
+            params![adresse, min, max],
+        )?;
+        Ok(())
+    }
+
+    /// Alle Analogausgaenge mit ihren Grenzen, benannt wie in der Zuordnung.
+    ///
+    /// # Auch die unbenannten
+    ///
+    /// Ein unbenannter Kanal ist **nicht** unbedienbar: `zuordnung_aufbauen`
+    /// nimmt ihn ueber `unbenannte_uebernehmen` unter seiner Adresse auf, und
+    /// genau so faehrt der Zyklus ihn ab. Faende er hier nicht statt, waere ein
+    /// frisch gescannter Analogausgang der Sicherheitsschicht als gewoehnlicher
+    /// Schaltausgang bekannt — ein `Schalten` mit `true` liefe durch, und erst
+    /// der Adapter wiese ihn ab, in jedem Takt neu.
+    ///
+    /// Deshalb LEFT JOIN und `COALESCE`: derselbe Name, unter dem der Kanal
+    /// auch sonst gefuehrt wird.
+    ///
+    /// Aufgenommen wird **jeder** benannte Analogausgang, auch der ohne
+    /// eingetragene Grenzen. Genau das ist der Unterschied, aus dem die
+    /// Sicherheitsschicht ihre Antwort zieht: „analog, aber ohne Grenze" muss
+    /// sie von „gar kein Analogausgang" unterscheiden koennen, sonst liefe ein
+    /// Schaltbefehl auf einen Dimmer.
+    pub fn analogausgaenge(&self) -> Result<Vec<AnalogausgangZeile>, KonfigFehler> {
+        let mut abfrage = self.verbindung.prepare(
+            "SELECT COALESCE(z.datenpunkt, k.adresse), k.adresse,
+                    k.einheit, k.grenze_min, k.grenze_max
+             FROM kanal k
+             LEFT JOIN zuordnung z ON z.kanal_id = k.id
+             WHERE k.art = 'analog' AND k.richtung = 'ausgang'
+             ORDER BY 1",
+        )?;
+        let zeilen = abfrage
+            .query_map([], |zeile| {
+                Ok(AnalogausgangZeile {
+                    datenpunkt: zeile.get(0)?,
+                    adresse: zeile.get(1)?,
+                    einheit: zeile.get(2)?,
+                    grenze_min: zeile.get(3)?,
+                    grenze_max: zeile.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(zeilen)
     }
 
     // ----- Zuordnung -------------------------------------------------------
@@ -2921,6 +3071,10 @@ impl Konfiguration {
                             richtung: richtung_als_text(kanal.richtung).to_owned(),
                             datenpunkt: kanal.datenpunkt,
                             bezeichnung: kanal.bezeichnung,
+                            art: kanal.art,
+                            einheit: kanal.einheit,
+                            grenze_min: kanal.grenze_min,
+                            grenze_max: kanal.grenze_max,
                         })
                         .collect(),
                 })
@@ -3178,15 +3332,30 @@ impl Konfiguration {
                             kanal.adresse, kanal.richtung
                         )));
                     }
+                    // Dieselbe Abweisung fuer die Art. Die CHECK-Regel der
+                    // Tabelle faenge es auch, aber als „constraint failed" —
+                    // und eine Sicherungsdatei aus fremder Hand soll sagen,
+                    // welche Zeile nicht stimmt.
+                    if kanal.art != "digital" && kanal.art != "analog" {
+                        return Err(KonfigFehler::SicherungUnschluessig(format!(
+                            "Kanal {} hat die Art {:?}, die es nicht gibt",
+                            kanal.adresse, kanal.art
+                        )));
+                    }
                     transaktion.execute(
-                        "INSERT INTO kanal (bus_id, klemme_id, adresse, nummer, richtung)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        "INSERT INTO kanal (bus_id, klemme_id, adresse, nummer, richtung,
+                                            art, einheit, grenze_min, grenze_max)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             bus_id,
                             klemme_id,
                             kanal.adresse,
                             i64::from(kanal.nummer),
-                            kanal.richtung
+                            kanal.richtung,
+                            kanal.art,
+                            kanal.einheit,
+                            kanal.grenze_min,
+                            kanal.grenze_max
                         ],
                     )?;
                     let kanal_id = transaktion.last_insert_rowid();
@@ -3552,6 +3721,40 @@ pub fn richtung_als_text(richtung: Leserichtung) -> &'static str {
     }
 }
 
+/// `"digital"` oder `"analog"` — die Schreibweise, die in der Spalte `art`
+/// steht und die die CHECK-Regel der Tabelle kennt.
+pub fn art_als_text(art: &Kanalart) -> &'static str {
+    match art {
+        Kanalart::Digital => "digital",
+        Kanalart::Analog { .. } => "analog",
+    }
+}
+
+/// Die Einheit eines Analogkanals. Bei einem Bitkanal `None` — die Tabelle
+/// laesst dort ohnehin keine stehen.
+pub fn einheit_aus(art: &Kanalart) -> Option<&str> {
+    match art {
+        Kanalart::Digital => None,
+        Kanalart::Analog { einheit } => Some(einheit.as_str()),
+    }
+}
+
+/// Deutet Art und Einheit aus der Datenbank.
+///
+/// Eine Einheit, die an einem als digital gefuehrten Kanal steht, wird
+/// verworfen statt gedeutet — die Tabelle laesst sie dort nicht zu, und was
+/// trotzdem dort stuende, waere von Hand hineingeschrieben. Eine **fehlende**
+/// Einheit an einem Analogkanal wird zur leeren Beschriftung: der Wert gilt
+/// trotzdem, er hat dann nur keinen Namen fuer seine Groesse.
+pub fn art_aus_text(art: &str, einheit: Option<String>) -> Kanalart {
+    match art {
+        "analog" => Kanalart::Analog {
+            einheit: einheit.unwrap_or_default(),
+        },
+        _ => Kanalart::Digital,
+    }
+}
+
 /// Deutet den Text aus der Datenbank.
 ///
 /// Alles ausser `"ausgang"` gilt als Eingang. Das ist die vorsichtige Seite:
@@ -3590,6 +3793,13 @@ pub enum KonfigFehler {
     },
     BusUnbekannt(String),
     KanalUnbekannt(String),
+    /// Grenzwerte an einem Kanal, der kein Analogausgang ist.
+    GrenzenNurAnAnalogkanal(String),
+    /// Das Minimum liegt ueber dem Maximum.
+    GrenzenVerdreht {
+        min: i32,
+        max: i32,
+    },
     DatenpunktUnbekannt(String),
     /// Dieselbe Geraetenummer steht zweimal in derselben Gruppe.
     GeraetDoppeltInGruppe(i64),
@@ -3704,6 +3914,16 @@ impl fmt::Display for KonfigFehler {
             ),
             Self::BusUnbekannt(quelle) => write!(f, "kein Bus mit der Quelle {quelle}"),
             Self::KanalUnbekannt(adresse) => write!(f, "kein Kanal mit der Adresse {adresse}"),
+            Self::GrenzenNurAnAnalogkanal(adresse) => write!(
+                f,
+                "der Kanal {adresse} ist kein Analogausgang — Grenzwerte gibt es nur dort, \
+                 wo auch etwas zu begrenzen ist"
+            ),
+            Self::GrenzenVerdreht { min, max } => write!(
+                f,
+                "das Minimum {min} liegt über dem Maximum {max} — ein Bereich, den \
+                 kein Wert einhalten kann"
+            ),
             Self::DatenpunktUnbekannt(name) => write!(
                 f,
                 "der Datenpunkt {name} ist nicht vergeben — der Kanal muss erst benannt werden"

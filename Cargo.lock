@@ -777,6 +777,7 @@ dependencies = [
 name = "ha-dienst"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "ha-api",
  "ha-geraete",
  "ha-kern",
@@ -784,6 +785,9 @@ dependencies = [
  "ha-laufzeit",
  "ha-quellen",
  "ha-sicherheit",
+ "serde_json",
+ "tokio",
+ "tower",
 ]
 
 [[package]]

@@ -21,8 +21,9 @@ use std::error::Error;
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use ha_kern::analog::Analoggrenzen;
 use ha_kern::befehl::{Befehl, Fahrt, Fahrtrichtung, Hoechstdauer};
-use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, Wert};
+use ha_kern::datenpunkt::{DatenpunktId, Kanaladresse, Leserichtung, Tausendstel, Wert};
 use ha_kern::fahrpaar::Fahrpaare;
 use ha_kern::quelle::Kanalfund;
 use ha_kern::zuordnung::Zuordnung;
@@ -318,6 +319,10 @@ pub struct Sicherheitsschicht {
     soll: BTreeMap<DatenpunktId, Sollstand>,
     /// Die gegenlaeufigen Paare, wie die Bedien-Welt sie zuletzt geschickt hat.
     fahrpaare: Fahrpaare,
+    /// Die Bereiche der Analogausgaenge, wie die Bedien-Welt sie zuletzt
+    /// geschickt hat. Sicherheitsregel 5 haengt an ihnen — und zugleich die
+    /// Auskunft, welcher Datenpunkt ueberhaupt ein Analogausgang ist.
+    grenzen: Analoggrenzen,
     /// Je Paar ein Stand, in der Reihenfolge von [`Fahrpaare::alle`].
     ///
     /// Als `Vec` und nicht als Karte: die Nummer kommt aus dem Verzeichnis der
@@ -333,6 +338,7 @@ impl Sicherheitsschicht {
             recht,
             soll: BTreeMap::new(),
             fahrpaare: Fahrpaare::leer(),
+            grenzen: Analoggrenzen::leer(),
             fahrstaende: Vec::new(),
         }
     }
@@ -360,9 +366,14 @@ impl Sicherheitsschicht {
             // aus. Ihn nach einer Stoerung wieder auf den befohlenen Wert zu
             // bringen, stellt her, was der Nutzer zuletzt wollte — mehr
             // passiert nicht. Siehe [`Wiederaufnahme`].
+            //
+            // Fuer einen **Analogausgang** gilt dasselbe: er haelt einen Pegel,
+            // er faehrt nicht. Was ihn vom Schaltausgang unterscheidet, ist
+            // allein Sicherheitsregel 5, und die steht in `wert_pruefen`.
             Befehl::Schalten { datenpunkt, wert } => {
                 self.nicht_gebunden(&datenpunkt)?;
-                self.soll_setzen(datenpunkt, wert, Wiederaufnahme::Erlaubt);
+                let geprueft = self.wert_pruefen(&datenpunkt, wert)?;
+                self.soll_setzen(datenpunkt, geprueft, Wiederaufnahme::Erlaubt);
                 Ok(())
             }
             // Dasselbe wie ein Schaltbefehl, nur dass der Zielwert erst hier
@@ -380,8 +391,22 @@ impl Sicherheitsschicht {
             // herausgekommen ist ein gehaltener Zustand, keine Bewegung.
             Befehl::Umschalten { datenpunkt } => {
                 self.nicht_gebunden(&datenpunkt)?;
+                // Das Gegenteil von 47,3 % gibt es nicht. Ein Analogausgang
+                // hat keinen zweiten Zustand, zwischen dem sich wechseln
+                // liesse — „aus und wieder an" waere eine Erfindung dieser
+                // Schicht, und ausgerechnet sie darf nichts erfinden.
+                //
+                // Abgelehnt und nicht stillschweigend uebergangen: ein
+                // Wandtaster, den jemand auf einen Dimmer verknuepft hat, soll
+                // sagen, warum er nichts tut.
                 let umgekehrt = match self.sollwert(&datenpunkt, jetzt) {
                     Wert::Digital(an) => Wert::Digital(!an),
+                    Wert::Analog(_) => {
+                        return Err(Sicherheitsfehler::Abgelehnt(
+                            "ein Analogausgang lässt sich nicht umschalten — \
+                             er braucht einen Wert",
+                        ))
+                    }
                 };
                 self.soll_setzen(datenpunkt, umgekehrt, Wiederaufnahme::Erlaubt);
                 Ok(())
@@ -457,6 +482,53 @@ impl Sicherheitsschicht {
         Ok(())
     }
 
+    /// **Sicherheitsregel 5**, erste Haelfte: welcher Wert auf welchen Ausgang
+    /// ueberhaupt gehoert.
+    ///
+    /// Hier wird abgewiesen, gekappt wird in [`Sicherheitsschicht::sollwert`].
+    /// Die Aufteilung ist Absicht und keine Umstaendlichkeit:
+    ///
+    /// - **Abweisen** kann nur, wer einen Befehl vor sich hat. Es gehoert
+    ///   hierher, weil der Bediener eine Antwort bekommen soll.
+    /// - **Kappen** muss in jedem Takt geschehen, auch ohne Befehl. Wuerde nur
+    ///   hier gekappt, stuende ein Sollwert von gestern weiter am Ausgang,
+    ///   nachdem der Nutzer die Grenzen enger gestellt hat.
+    ///
+    /// # Die drei Faelle
+    ///
+    /// Ein Analogwert auf einem Ausgang **ohne eingetragene Grenzen** wird
+    /// abgewiesen. Das ist die Antwort auf die Frage, die Sicherheitsregel 5
+    /// offen laesst — siehe [`ha_kern::analog`], „Was ohne eingetragene Grenzen
+    /// gilt".
+    ///
+    /// Ein Analogwert auf einem **Schaltausgang** und ein digitaler Wert auf
+    /// einem **Analogausgang** werden ebenfalls abgewiesen. Beides waere ein
+    /// Wert, den die Quelle nicht schreiben kann; ihn bis dorthin laufen zu
+    /// lassen, hiesse, den Fehler erst am Bus zu bemerken — und zwar in jedem
+    /// Takt neu, weil der Sollwert stehen bliebe.
+    fn wert_pruefen(
+        &self,
+        datenpunkt: &DatenpunktId,
+        wert: Wert,
+    ) -> Result<Wert, Sicherheitsfehler> {
+        match (wert, self.grenzen.ist_analog(datenpunkt)) {
+            (Wert::Digital(_), false) => Ok(wert),
+            (Wert::Analog(_), true) => match self.grenzen.grenze(datenpunkt) {
+                Some(_) => Ok(wert),
+                None => Err(Sicherheitsfehler::Abgelehnt(
+                    "für diesen Analogausgang sind keine Grenzwerte eingetragen — \
+                     ohne sie nimmt er keinen Wert an",
+                )),
+            },
+            (Wert::Analog(_), false) => Err(Sicherheitsfehler::Abgelehnt(
+                "dieser Ausgang führt keinen Analogwert",
+            )),
+            (Wert::Digital(_), true) => Err(Sicherheitsfehler::Abgelehnt(
+                "dieser Ausgang führt einen Analogwert und lässt sich nicht schalten",
+            )),
+        }
+    }
+
     /// Die Hoechstdauer einer Fahrt dieses Paares.
     ///
     /// `Duration::ZERO` fuer eine Nummer, die es nicht gibt: dann faehrt nichts.
@@ -510,6 +582,23 @@ impl Sicherheitsschicht {
     /// Weil der Zyklus in **jedem** Takt schreibt, ist die Abschaltgrenze
     /// damit auch ohne eigenen Ausloeser wirksam: nach Ablauf sagt dieser
     /// Aufruf aus, und der naechste Takt traegt es zur Klemme.
+    ///
+    /// # Und hier greift Sicherheitsregel 5
+    ///
+    /// Aus demselben Grund. Ein Analogausgang bekommt seinen Wert hier
+    /// **gekappt**, in jedem Takt neu — nicht einmalig beim Befehl. Der
+    /// Unterschied faellt genau dann auf, wenn jemand die Grenzen enger stellt,
+    /// waehrend der Ausgang steht: der naechste Takt traegt den engeren Wert
+    /// zur Klemme, ohne dass jemand etwas befehlen muesste.
+    ///
+    /// Ohne Befehl fuehrt ein Analogausgang seinen
+    /// [`Ruhewert`](ha_kern::analog::Analoggrenze::ruhewert) — die gekappte
+    /// Null, also Regel 4 und Regel 5 zusammen.
+    ///
+    /// Ein Analogausgang **ohne brauchbare Grenze** fuehrt `Analog(0)`. Er hat
+    /// keinen Bereich, in den sich kappen liesse, und `Digital(false)` waere
+    /// hier die falsche Art von Wert — die Quelle kann es an einem Analogkanal
+    /// nicht schreiben.
     pub fn sollwert(&self, id: &DatenpunktId, jetzt: Instant) -> Wert {
         if self.fahrpaare.gebunden(id) {
             let bestromt = self.fahrpaare.nummer(id).and_then(|nummer| {
@@ -521,6 +610,20 @@ impl Sicherheitsschicht {
                 })
             });
             return Wert::Digital(bestromt == Some(id));
+        }
+
+        if self.grenzen.ist_analog(id) {
+            let Some(grenze) = self.grenzen.grenze(id) else {
+                return Wert::Analog(Tausendstel::NULL);
+            };
+            let befohlen = match self.soll.get(id).map(|stand| stand.wert) {
+                Some(Wert::Analog(wert)) => wert,
+                // Kein Befehl — oder ein digitaler Sollwert, der noch aus der
+                // Zeit stammt, bevor dieser Kanal ein Analogausgang war. Beides
+                // heisst hier dasselbe: es liegt nichts vor, was gelten koennte.
+                Some(Wert::Digital(_)) | None => Tausendstel::NULL,
+            };
+            return Wert::Analog(grenze.kappen(befohlen));
         }
 
         self.soll
@@ -562,6 +665,39 @@ impl Sicherheitsschicht {
         // wieder da, sobald jemand das Geraet aufloest.
         let paare = &self.fahrpaare;
         self.soll.retain(|id, _| !paare.gebunden(id));
+    }
+
+    /// Uebernimmt die Bereiche der Analogausgaenge aus einem neuen
+    /// Konfigurationsstand.
+    ///
+    /// **Hier wird nichts angehalten und nichts zurueckgesetzt**, anders als
+    /// bei [`Sicherheitsschicht::fahrpaare_gewechselt`]. Der Unterschied ist
+    /// kein Versehen: ein Antrieb faehrt, und eine Bewegung, die niemand mehr
+    /// beobachtet, muss enden. Ein Analogausgang haelt einen Pegel — ihn beim
+    /// Speichern der Konfiguration auf null zu ziehen, hiesse, dass jede
+    /// Aenderung an irgendeiner Stelle der Anlage das Licht ausmacht.
+    ///
+    /// Was ein enger gewordener Bereich mit einem stehenden Sollwert macht,
+    /// entscheidet [`Sicherheitsschicht::sollwert`] im naechsten Takt: er kappt
+    /// ihn. Der Ausgang faehrt also von selbst in den neuen Bereich, ohne dass
+    /// jemand etwas befehlen muss.
+    ///
+    /// Ein Datenpunkt, der **kein** Analogausgang mehr ist, verliert seinen
+    /// Sollwert. Sonst stuende ein Analogwert in `soll`, den `sollwert` als
+    /// digitalen Ausgang ausliefern wuerde — und die Quelle bekaeme an einem
+    /// Bitkanal einen Wert, den sie nicht schreiben kann.
+    pub fn grenzen_gewechselt(&mut self, neu: Analoggrenzen) {
+        let vorher_analog: Vec<DatenpunktId> = self
+            .soll
+            .keys()
+            .filter(|id| self.grenzen.ist_analog(id) && !neu.ist_analog(id))
+            .cloned()
+            .collect();
+        for id in vorher_analog {
+            self.soll.remove(&id);
+        }
+
+        self.grenzen = neu;
     }
 
     /// Nimmt entgegen, was die Quelle meldet, und legt es ins Zustandsabbild.
@@ -1026,6 +1162,224 @@ mod tests {
         // Und die Istwerte sind fort: was der Bus zuletzt meldete, gilt nicht
         // mehr.
         assert_eq!(abbild.lesen(&licht), None);
+    }
+
+    /// **Sicherheitsregel 5.** Jeder Test hier wird rot, wenn genau eine Zeile
+    /// der Regel verschwindet — das ist der Zweck der Aufteilung.
+    mod grenzwerte {
+        use super::*;
+
+        use ha_kern::analog::{Analogausgang, Analoggrenzen};
+        use ha_kern::datenpunkt::Tausendstel;
+
+        fn dimmer() -> DatenpunktId {
+            DatenpunktId::neu("dimmer.wohnen")
+        }
+
+        fn prozent(ganze: i32) -> Wert {
+            Wert::Analog(Tausendstel::aus_ganzen(ganze))
+        }
+
+        /// Eine Anlage mit genau einem Analogausgang und dem Bereich `min..max`
+        /// in ganzen Prozent.
+        fn anlage(min: i32, max: i32) -> Sicherheitsschicht {
+            let (_abbild, recht) = kern_starten();
+            let mut sicherheit = Sicherheitsschicht::neu(recht);
+            sicherheit.grenzen_gewechselt(Analoggrenzen::neu(vec![Analogausgang {
+                datenpunkt: dimmer(),
+                min: Tausendstel::aus_ganzen(min),
+                max: Tausendstel::aus_ganzen(max),
+            }]));
+            sicherheit
+        }
+
+        fn stellen(
+            sicherheit: &mut Sicherheitsschicht,
+            wert: Wert,
+        ) -> Result<(), Sicherheitsfehler> {
+            sicherheit.anwenden(
+                Befehl::Schalten {
+                    datenpunkt: dimmer(),
+                    wert,
+                },
+                jetzt(),
+            )
+        }
+
+        /// Die Antwort auf die Frage, die Regel 5 offen laesst. Ohne die
+        /// Abweisung in `wert_pruefen` faehrt ein Ausgang, den niemand
+        /// eingerichtet hat, auf jeden Wert, den irgendein Client schickt.
+        #[test]
+        fn ohne_grenzen_nimmt_ein_analogausgang_keinen_wert_an() {
+            let (_abbild, recht) = kern_starten();
+            let mut sicherheit = Sicherheitsschicht::neu(recht);
+            // Bekannt als Analogausgang, aber mit unbrauchbarem Bereich —
+            // genau das, was `ha_api::analoggrenzen_aufbauen` hinunterreicht,
+            // wenn in der Datenbank keine Grenzen stehen.
+            sicherheit.grenzen_gewechselt(Analoggrenzen::neu(vec![Analogausgang {
+                datenpunkt: dimmer(),
+                min: Tausendstel::neu(1),
+                max: Tausendstel::NULL,
+            }]));
+
+            let fehler = stellen(&mut sicherheit, prozent(50)).expect_err("ohne Grenzen kein Wert");
+            assert!(
+                fehler.grund().contains("keine Grenzwerte"),
+                "der Grund nennt nicht, was fehlt: {fehler}"
+            );
+
+            // Und er steht auf null, nicht auf dem befohlenen Wert.
+            assert_eq!(
+                sicherheit.sollwert(&dimmer(), jetzt()),
+                Wert::Analog(Tausendstel::NULL)
+            );
+        }
+
+        /// „Hart begrenzt" heisst kappen und nicht abweisen: wer 150 %
+        /// befiehlt, bekommt das Maximum und keinen stehengebliebenen Ausgang.
+        #[test]
+        fn ein_wert_ueber_der_grenze_wird_auf_die_grenze_gekappt() {
+            let mut sicherheit = anlage(20, 80);
+
+            stellen(&mut sicherheit, prozent(150)).expect("der Befehl gilt");
+            assert_eq!(
+                sicherheit.sollwert(&dimmer(), jetzt()),
+                prozent(80),
+                "die obere Grenze haelt nicht"
+            );
+
+            stellen(&mut sicherheit, prozent(-30)).expect("der Befehl gilt");
+            assert_eq!(
+                sicherheit.sollwert(&dimmer(), jetzt()),
+                prozent(20),
+                "die untere Grenze haelt nicht"
+            );
+
+            // Dazwischen bleibt der Wert unangetastet.
+            stellen(&mut sicherheit, prozent(47)).expect("der Befehl gilt");
+            assert_eq!(sicherheit.sollwert(&dimmer(), jetzt()), prozent(47));
+        }
+
+        /// **Der Test, der die Aufteilung traegt.** Wuerde nur beim Anwenden
+        /// gekappt und nicht in jedem Takt, stuende hier nach der
+        /// Umkonfiguration weiter 80 % am Ausgang — ein Wert ausserhalb der
+        /// Grenzen, die der Nutzer gerade eingetragen hat.
+        #[test]
+        fn enger_gewordene_grenzen_kappen_einen_stehenden_sollwert() {
+            let mut sicherheit = anlage(0, 100);
+            stellen(&mut sicherheit, prozent(80)).expect("der Befehl gilt");
+            assert_eq!(sicherheit.sollwert(&dimmer(), jetzt()), prozent(80));
+
+            // Der Nutzer stellt den Bereich enger. Niemand befiehlt etwas.
+            sicherheit.grenzen_gewechselt(Analoggrenzen::neu(vec![Analogausgang {
+                datenpunkt: dimmer(),
+                min: Tausendstel::NULL,
+                max: Tausendstel::aus_ganzen(60),
+            }]));
+
+            assert_eq!(
+                sicherheit.sollwert(&dimmer(), jetzt()),
+                prozent(60),
+                "der stehende Sollwert wurde nicht nachgekappt"
+            );
+        }
+
+        /// Regel 4 und Regel 5 zusammen: aus, soweit die Grenzen es zulassen.
+        #[test]
+        fn ohne_befehl_fuehrt_ein_analogausgang_sein_minimum() {
+            let sicherheit = anlage(20, 80);
+            assert_eq!(sicherheit.sollwert(&dimmer(), jetzt()), prozent(20));
+
+            let von_null_an = anlage(0, 100);
+            assert_eq!(
+                von_null_an.sollwert(&dimmer(), jetzt()),
+                Wert::Analog(Tausendstel::NULL)
+            );
+        }
+
+        /// Ein Analogausgang ist kein Schaltausgang, und umgekehrt. Beides
+        /// waere ein Wert, den die Quelle nicht schreiben kann.
+        #[test]
+        fn die_art_des_werts_muss_zum_ausgang_passen() {
+            let mut sicherheit = anlage(0, 100);
+
+            let fehler =
+                stellen(&mut sicherheit, Wert::Digital(true)).expect_err("kein Schaltbefehl");
+            assert!(
+                fehler.grund().contains("Analogwert"),
+                "unerwartet: {fehler}"
+            );
+
+            // Und andersherum, auf einem gewoehnlichen Schaltausgang.
+            let fehler = sicherheit
+                .anwenden(
+                    Befehl::Schalten {
+                        datenpunkt: DatenpunktId::neu("licht.kueche"),
+                        wert: prozent(50),
+                    },
+                    jetzt(),
+                )
+                .expect_err("kein Analogbefehl");
+            assert!(
+                fehler.grund().contains("keinen Analogwert"),
+                "unerwartet: {fehler}"
+            );
+        }
+
+        /// Das Gegenteil von 47,3 % gibt es nicht.
+        #[test]
+        fn ein_analogausgang_laesst_sich_nicht_umschalten() {
+            let mut sicherheit = anlage(0, 100);
+
+            let fehler = sicherheit
+                .anwenden(
+                    Befehl::Umschalten {
+                        datenpunkt: dimmer(),
+                    },
+                    jetzt(),
+                )
+                .expect_err("umschalten geht nicht");
+            assert!(
+                fehler.grund().contains("umschalten"),
+                "unerwartet: {fehler}"
+            );
+        }
+
+        /// Ein Kanal, der aufhoert, ein Analogausgang zu sein, nimmt seinen
+        /// Sollwert mit. Sonst reichte die Schicht einen Analogwert an einen
+        /// Bitkanal weiter — und der Adapter weist ihn in jedem Takt neu ab.
+        #[test]
+        fn wer_kein_analogausgang_mehr_ist_verliert_seinen_sollwert() {
+            let mut sicherheit = anlage(0, 100);
+            stellen(&mut sicherheit, prozent(50)).expect("der Befehl gilt");
+
+            sicherheit.grenzen_gewechselt(Analoggrenzen::leer());
+
+            assert_eq!(
+                sicherheit.sollwert(&dimmer(), jetzt()),
+                Wert::Digital(false)
+            );
+        }
+
+        /// Ein Analogausgang haelt einen Pegel, er faehrt nicht — nach einer
+        /// Stoerung gilt wieder, was zuletzt befohlen war. Das ist dieselbe
+        /// Entscheidung wie beim Schaltausgang und ausdruecklich **nicht** die
+        /// der Fahrbewegung.
+        #[test]
+        fn ein_analogwert_ueberdauert_eine_busstoerung() {
+            let (mut abbild, recht) = kern_starten();
+            let mut sicherheit = Sicherheitsschicht::neu(recht);
+            sicherheit.grenzen_gewechselt(Analoggrenzen::neu(vec![Analogausgang {
+                datenpunkt: dimmer(),
+                min: Tausendstel::NULL,
+                max: Tausendstel::aus_ganzen(100),
+            }]));
+            stellen(&mut sicherheit, prozent(40)).expect("der Befehl gilt");
+
+            sicherheit.bus_gestoert(&mut abbild, jetzt());
+
+            assert_eq!(sicherheit.sollwert(&dimmer(), jetzt()), prozent(40));
+        }
     }
 
     /// Die drei Sicherheitsregeln aus `CLAUDE.md`, die mit dem Rollladen zum
@@ -1748,6 +2102,7 @@ mod tests {
         fn fund(adresse: &str, richtung: Leserichtung) -> Kanalfund {
             Kanalfund {
                 adresse: Kanaladresse::neu(adresse),
+                art: ha_kern::quelle::Kanalart::Digital,
                 richtung,
                 klemme: Klemmenangabe {
                     position: 2,

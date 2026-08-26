@@ -3292,3 +3292,192 @@ async fn ein_dauerhaftes_hindernis_verbraucht_die_ausloesung() {
         "die Auslösung wird weiter jede Sekunde versucht: {naechste} gegen {augenblick}"
     );
 }
+
+// ----- Grenzwerte analoger Ausgaenge ----------------------------------------
+
+/// **Sicherheitsregel 5 wird hier nicht erzwungen, sondern eingestellt.**
+///
+/// Dass gekappt wird, steht in den Tests von `ha-sicherheit`; dass die
+/// eingestellte Zahl bis zur Klemme kommt, im Durchstich von `ha-dienst`. Hier
+/// steht dazwischen: welche Antwort der Nutzer bekommt und dass die Aenderung
+/// ueberhaupt hinuntergeschickt wird.
+mod grenzwerte {
+    use super::*;
+
+    use gemeinsam::{bestueckung_mit_analog, ANALOGAUSGANG};
+
+    fn anlage() -> Aufbau {
+        aufbauen_mit(bestueckung_mit_analog())
+    }
+
+    /// Die Naht, an der es in diesem Projekt schon dreimal gerissen ist: der
+    /// Eintrag steht in der Datenbank, aber niemand schickt ihn hinunter.
+    ///
+    /// Der Zaehler ist die Gegenprobe — er steigt genau dann, wenn
+    /// `stand_erneuern` gelaufen ist.
+    #[tokio::test]
+    async fn grenzen_setzen_schickt_den_neuen_stand_hinunter() {
+        let aufbau = anlage();
+        let vorher = aufbau.bedienwelt.konfigurationszaehler_fuer_test();
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{ANALOGAUSGANG}/grenzen"),
+            Some(json!({ "min": 20_000, "max": 80_000 })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::OK);
+        assert_eq!(inhalt["min"], json!(20_000));
+        assert_eq!(inhalt["max"], json!(80_000));
+        assert_ne!(
+            aufbau.bedienwelt.konfigurationszaehler_fuer_test(),
+            vorher,
+            "die Grenzen stehen in der Datenbank, aber der Zyklus erfährt nichts davon"
+        );
+
+        let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/analogausgaenge", None).await;
+        assert_eq!(kode, StatusCode::OK);
+        let ausgaenge = inhalt["ausgaenge"].as_array().expect("Liste");
+        assert_eq!(ausgaenge.len(), 1, "der Fühler ist kein Ausgang");
+        assert_eq!(ausgaenge[0]["adresse"], json!(ANALOGAUSGANG));
+        assert_eq!(ausgaenge[0]["einheit"], json!("%"));
+        assert_eq!(ausgaenge[0]["grenzen"]["min"], json!(20_000));
+        assert_eq!(ausgaenge[0]["grenzen"]["max"], json!(80_000));
+    }
+
+    /// Ohne Eintrag steht `null` — und nicht etwa ein voller Bereich, den
+    /// niemand gewaehlt hat. Genau dafuer gibt es die Liste: ein Dimmer, der
+    /// nicht reagiert, ist sonst von einem defekten nicht zu unterscheiden.
+    #[tokio::test]
+    async fn ohne_eintrag_steht_kein_bereich_da() {
+        let aufbau = anlage();
+
+        let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/analogausgaenge", None).await;
+
+        assert_eq!(kode, StatusCode::OK);
+        assert_eq!(inhalt["ausgaenge"][0]["grenzen"], Value::Null);
+        // Unbenannt, also unter seiner Adresse — derselbe Name, unter dem er
+        // auch bedienbar ist.
+        assert_eq!(inhalt["ausgaenge"][0]["datenpunkt"], json!(ANALOGAUSGANG));
+    }
+
+    /// Zuruecknehmen ist eine Entscheidung mit Folgen, und die Antwort sagt
+    /// welche: der Ausgang nimmt danach keinen Wert mehr an.
+    #[tokio::test]
+    async fn grenzen_loeschen_nimmt_sie_zurueck_und_sagt_es() {
+        let aufbau = anlage();
+        let pfad = format!("/api/kanaele/{ANALOGAUSGANG}/grenzen");
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &pfad,
+            Some(json!({ "min": 0, "max": 100_000 })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+        let vorher = aufbau.bedienwelt.konfigurationszaehler_fuer_test();
+
+        let (kode, inhalt) = anfragen(&aufbau.router(), "DELETE", &pfad, None).await;
+
+        assert_eq!(kode, StatusCode::OK);
+        let hinweis = inhalt["hinweis"].as_str().unwrap_or_default();
+        assert!(
+            hinweis.contains("keinen Wert"),
+            "der Hinweis verschweigt die Folge: {hinweis}"
+        );
+        assert_ne!(
+            aufbau.bedienwelt.konfigurationszaehler_fuer_test(),
+            vorher,
+            "das Zurücknehmen ist im Zyklus nicht angekommen"
+        );
+
+        let (_, inhalt) = anfragen(&aufbau.router(), "GET", "/api/analogausgaenge", None).await;
+        assert_eq!(inhalt["ausgaenge"][0]["grenzen"], Value::Null);
+    }
+
+    /// Am Antrag stimmt etwas nicht — also 400, und der Grund steht dabei.
+    #[tokio::test]
+    async fn ein_unhaltbarer_bereich_wird_mit_dem_grund_abgewiesen() {
+        let aufbau = anlage();
+
+        let (kode, inhalt) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{ANALOGAUSGANG}/grenzen"),
+            Some(json!({ "min": 80_000, "max": 20_000 })),
+        )
+        .await;
+
+        assert_eq!(kode, StatusCode::BAD_REQUEST);
+        assert!(inhalt["fehler"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Minimum"));
+    }
+
+    /// Ein Relais hat keinen Bereich, ein Fühler nichts zu begrenzen.
+    #[tokio::test]
+    async fn grenzen_gibt_es_nur_an_einem_analogausgang() {
+        let aufbau = anlage();
+
+        for adresse in [AUSGANG, "mock.p4.k1"] {
+            let (kode, inhalt) = anfragen(
+                &aufbau.router(),
+                "PUT",
+                &format!("/api/kanaele/{adresse}/grenzen"),
+                Some(json!({ "min": 0, "max": 100_000 })),
+            )
+            .await;
+
+            assert_eq!(kode, StatusCode::BAD_REQUEST, "{adresse} nahm Grenzen an");
+            assert!(inhalt["fehler"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Analogausgang"));
+        }
+    }
+
+    /// Die Konfigurationsansicht braucht beides: welcher Kanal analog ist und
+    /// welchen Bereich er hat. Ohne das Erste böte sie an einem Dimmer einen
+    /// Schalter an.
+    #[tokio::test]
+    async fn die_klemmenansicht_zeigt_art_einheit_und_grenzen() {
+        let aufbau = anlage();
+        let (kode, _) = anfragen(
+            &aufbau.router(),
+            "PUT",
+            &format!("/api/kanaele/{ANALOGAUSGANG}/grenzen"),
+            Some(json!({ "min": 0, "max": 60_000 })),
+        )
+        .await;
+        assert_eq!(kode, StatusCode::OK);
+
+        let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/klemmen", None).await;
+        assert_eq!(kode, StatusCode::OK);
+
+        let kanaele: Vec<&Value> = inhalt["klemmen"]
+            .as_array()
+            .expect("Klemmen")
+            .iter()
+            .flat_map(|klemme| klemme["kanaele"].as_array().expect("Kanäle"))
+            .collect();
+
+        let dimmer = kanaele
+            .iter()
+            .find(|kanal| kanal["adresse"] == json!(ANALOGAUSGANG))
+            .expect("der Stellausgang steht in der Ansicht");
+        assert_eq!(dimmer["art"], json!("analog"));
+        assert_eq!(dimmer["einheit"], json!("%"));
+        assert_eq!(dimmer["grenzen"]["max"], json!(60_000));
+
+        let relais = kanaele
+            .iter()
+            .find(|kanal| kanal["adresse"] == json!(AUSGANG))
+            .expect("das Relais steht in der Ansicht");
+        assert_eq!(relais["art"], json!("digital"));
+        assert_eq!(relais["einheit"], Value::Null);
+        assert_eq!(relais["grenzen"], Value::Null);
+    }
+}

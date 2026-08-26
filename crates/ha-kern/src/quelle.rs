@@ -28,11 +28,40 @@ pub struct Klemmenangabe {
     pub revision: u32,
 }
 
+/// Was fuer eine Art Wert ein Kanal fuehrt.
+///
+/// # Warum der Kern das wissen muss
+///
+/// Er deutet weiterhin keine [`Kanaladresse`] und kennt keine Klemme. Aber
+/// welche Art Wert an einem Kanal haengt, entscheidet, was mit ihm ueberhaupt
+/// geschehen darf: ein Analogausgang braucht Grenzwerte, bevor er einen Wert
+/// annimmt (Sicherheitsregel 5), und ein `Schalten` mit `true` gehoert nicht
+/// auf ihn. Diese Auskunft kommt vom Scan, wird in der Konfiguration
+/// festgehalten und ist die Grundlage dafuer, dass die Oberflaeche gar nicht
+/// erst anbietet, was die Sicherheitsschicht abweisen wuerde.
+///
+/// Kein `#[non_exhaustive]`: eine dritte Art muss ueberall dort einen
+/// Uebersetzungsfehler ausloesen, wo ueber Kanaele entschieden wird.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kanalart {
+    /// Ein Bit: Taster, Relais.
+    Digital,
+    /// Ein stufenloser Wert in Tausendsteln seiner Einheit.
+    Analog {
+        /// Einheit zur Anzeige: `"°C"`, `"%"`. Reine Beschriftung — der Kern
+        /// rechnet damit nichts, genau wie er mit [`Klemmenangabe::typ`] nichts
+        /// rechnet.
+        einheit: String,
+    },
+}
+
 /// Ein beim Scan gefundener Kanal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kanalfund {
     pub adresse: Kanaladresse,
     pub richtung: Leserichtung,
+    /// Ob der Kanal ein Bit fuehrt oder einen stufenlosen Wert.
+    pub art: Kanalart,
     /// Klemme, an der der Kanal sitzt.
     pub klemme: Klemmenangabe,
     /// Nummer des Kanals innerhalb seiner Klemme, ab 1 — so, wie sie auf der

@@ -5,6 +5,7 @@
 //! Begruendung in `docs/architektur.md`, Abschnitt "Abhaengigkeitsregeln".
 
 pub mod ablehnung;
+pub mod analog;
 pub mod befehl;
 pub mod datenpunkt;
 pub mod fahrpaar;

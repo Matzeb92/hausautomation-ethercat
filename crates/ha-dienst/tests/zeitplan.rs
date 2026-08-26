@@ -12,15 +12,12 @@
 mod gemeinsam;
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use ha_api::{Bedienwelt, Bus};
-use ha_kern::ablehnung::ablehnungen_starten;
+use ha_api::Bedienwelt;
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
 
 use gemeinsam::AUSGANG;
 
-const TAKT: Duration = Duration::from_millis(5);
 const LICHT: &str = "licht.kueche";
 
 /// Was die Anlage gerade am Ausgang fuehrt — der Istwert, den der Mock
@@ -79,44 +76,8 @@ fn anlage_mit_zeitplan() -> (gemeinsam::Anlage, Arc<Bedienwelt>) {
 
     anlage.stand_senden();
 
-    let welt = bedienwelt_bauen(&mut anlage);
+    let welt = gemeinsam::bedienwelt_bauen(&mut anlage);
     (anlage, welt)
-}
-
-/// Baut die Bedien-Welt aus denselben Teilen, die auch `main.rs` ihr gibt.
-///
-/// Die Konfiguration wandert dabei in die Bedien-Welt — sie besitzt sie im
-/// Betrieb auch. Der Test greift danach ueber sie darauf zu.
-fn bedienwelt_bauen(anlage: &mut gemeinsam::Anlage) -> Arc<Bedienwelt> {
-    let konfiguration = anlage.konfiguration_hergeben();
-    let fahrpaare = ha_api::fahrpaare_aufbauen(&konfiguration).expect("Fahrpaare");
-    let zuordnung = konfiguration
-        .zuordnung_aufbauen(&anlage.kennung, &anlage.funde)
-        .expect("Zuordnung");
-    // Das Buch liest sonst der WebSocket-Verteiler; hier wird es nicht
-    // gebraucht, muss aber dasein.
-    let (buch, _schreiber) = ablehnungen_starten();
-
-    Bedienwelt::neu(
-        konfiguration,
-        Arc::clone(&anlage.verteiler),
-        Arc::clone(&anlage.zaehler),
-        anlage.absender.clone(),
-        anlage.standgeber.clone(),
-        Arc::clone(&anlage.scanauftrag),
-        Arc::clone(&anlage.aufsicht),
-        buch,
-        Bus {
-            id: anlage.bus_id,
-            quellen_id: anlage.kennung.text().to_owned(),
-            takt: TAKT,
-        },
-        zuordnung,
-        fahrpaare,
-        anlage.funde.clone(),
-        Vec::new(),
-        ha_konfiguration::Abgleich::default(),
-    )
 }
 
 fn jetzt() -> i64 {

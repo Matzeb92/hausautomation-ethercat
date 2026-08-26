@@ -257,6 +257,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         zuordnung,
         verknuepfungen,
         fahrpaare,
+        grenzen,
         startlagen,
         fehler: _,
     } = anlauf;
@@ -272,6 +273,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
         zuordnung: zuordnung.clone(),
         verknuepfungen,
         fahrpaare: fahrpaare.clone(),
+        grenzen,
         startlagen,
         konfigurationspost,
         veroeffentlicher,
