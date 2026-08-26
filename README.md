@@ -59,6 +59,11 @@ gleichzeitig".
 Weitere Startschalter: `--datenbank <pfad>` (Vorgabe `hausautomation.sqlite`)
 und `--adresse <ip:port>` (Vorgabe `0.0.0.0:8080`).
 
+Wie viel gemeldet wird, steuert `HA_LOG` (ersatzweise `RUST_LOG`), Vorgabe
+`info,ethercrab=warn`. Für die Fehlersuche am Bus:
+`HA_LOG=debug,ethercrab=trace cargo run -p ha-dienst -- --mock`. Näheres in
+`docs/betrieb.md`, Abschnitt „Das Journal befragen".
+
 Ohne `--mock` erwartet der Dienst eine EtherCAT-Strecke. Der Zugriff auf rohe
 Ethernet-Rahmen braucht erweiterte Rechte:
 

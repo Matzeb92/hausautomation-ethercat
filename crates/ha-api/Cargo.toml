@@ -30,6 +30,10 @@ serde = { version = "1", features = ["derive"] }
 getrandom = "0.3"
 serde_json = "1"
 
+# Betriebsmeldungen der Bedien-Welt. Hier landen auch die Ereignisse, die der
+# Buszyklus herausreicht — er selbst loggt nicht.
+tracing.workspace = true
+
 [dev-dependencies]
 # Die Endpunkte werden direkt gegen den Router geprueft, ohne Socket und ohne
 # echten Buszyklus: `oneshot` schickt eine Anfrage hinein und liefert die

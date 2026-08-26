@@ -265,15 +265,42 @@ Antriebs. Das wäre eine neue Sicherheitsregel mit eigener Frist, und sie
 stünde gegen die Erwartung von oben — deshalb **nicht** nebenbei, sondern als
 eigener Auftrag, falls der Bedarf entsteht.
 
-### Kein strukturiertes Logging
+### ~~Kein strukturiertes Logging~~ — geschlossen
 
-Die Projektregeln verlangen Logging mit Ebenen. Gemeldet wird heute über
-`println!` und `eprintln!` beim Start plus die API (`GET /api/bus/abgleich`).
-Für die Entwicklung am Schreibtisch reicht das; für einen systemd-Dienst, den
-man nach Monaten befragt, nicht.
+Gemeldet wurde über `println!` und `eprintln!` beim Start plus die API
+(`GET /api/bus/abgleich`). Für die Entwicklung am Schreibtisch reichte das; für
+einen systemd-Dienst, den man nach Monaten befragt, nicht — dort ist die Frage
+nicht „was steht da gerade", sondern „was war am 14. März um kurz nach fünf".
 
-Was fehlt: `tracing` mit Ebenen, im Zyklus ereignisbasiert statt im Takt.
-**Eigener Auftrag.**
+**Geschlossen mit `tracing`.** Vier Ebenen, benannte Felder, ein Empfänger, der
+genau einmal in `ha_dienst::protokoll` aufgestellt wird und nach stderr
+schreibt — unter systemd also ins Journal, ohne eigenen Zeitstempel, weil
+journald selbst stempelt. Eingestellt über `HA_LOG`, ersatzweise `RUST_LOG`;
+die Vorgabe ist `info,ethercrab=warn`, denn der EtherCAT-Treiber meldet bei
+5 ms Takt sonst zweihunderttausend Zeilen je Stunde. Wonach sich zu suchen
+lohnt, steht in `docs/betrieb.md`, Abschnitt „Das Journal befragen".
+
+**Der Zyklus loggt nicht — und kann es nicht.** `ha-laufzeit`, `ha-kern`,
+`ha-sicherheit`, `ha-quellen` und `ha-klemmen` führen `tracing` nicht in ihrer
+Werkbank. Ein `info!` im Takt ist dort kein Regelverstoß, sondern ein
+Übersetzungsfehler — dieselbe Bauart wie beim `Schreibrecht`. Was der Zyklus zu
+melden hat, reichte er ohnehin längst heraus: Busaufsicht, Ablehnungsbuch,
+Scanauftrag. Die Bedien-Welt holt das im Abholtakt ab und macht dort eine Zeile
+daraus.
+
+Das eine, was dabei leicht kaputtgeht, ist die Sparsamkeit: ein `Busstand`
+ändert sich bei **jedem** verlorenen Rahmen, weil die Zähler steigen. Gemeldet
+werden nur die Übergänge — Ausfall, Rückkehr, erster Zuordnungsfehler —, und
+die Entscheidung darüber ist von der Ausgabe getrennt und mit Tests
+festgehalten, allen voran `steigende_zaehler_allein_sind_keine_meldung`.
+
+Neu im Baum sind vier Kisten: `tracing-subscriber` samt `sharded-slab`,
+`thread_local` und `lazy_static`. `tracing` selbst stand schon im Lock —
+`ethercrab` bringt es mit. Gefiltert wird mit `filter::Targets` statt mit
+`EnvFilter`: dieselbe Schreibweise, aber ohne Regex-Maschine, und Feld- oder
+Span-Filter braucht hier niemand.
+
+Näheres in `docs/architektur.md`, Abschnitt „Logging".
 
 ### Zugriffsschutz: gebaut, aber abwählbar
 

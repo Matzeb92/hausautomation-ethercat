@@ -83,6 +83,7 @@ use ha_kern::befehl::Fahrtrichtung;
 use ha_kern::datenpunkt::DatenpunktId;
 use ha_kern::fahrstrecke::Promille;
 use ha_kern::verteilung::Zustandsschnappschuss;
+use tracing::warn;
 
 use crate::{sperren, Bedienwelt, ABHOLTAKT};
 
@@ -226,7 +227,7 @@ pub async fn sichern(welt: Arc<Bedienwelt>) {
                 // Position ungespeichert bleibt, ist der kleinere Schaden —
                 // beim naechsten Durchgang wird es wieder versucht.
                 Err(fehler) => {
-                    eprintln!("Antriebspositionen: Zuordnung nicht lesbar: {fehler}");
+                    warn!(grund = %fehler, "Antriebspositionen: Zuordnung nicht lesbar");
                     continue;
                 }
             }
@@ -292,7 +293,7 @@ fn durchgang(
             Ok(()) => eintrag.geschrieben = Some(satz),
             // Nicht gemerkt: beim naechsten Durchgang wird es wieder versucht.
             Err(fehler) => {
-                eprintln!("Antriebsposition von {auf} nicht speicherbar: {fehler}");
+                warn!(antrieb = %auf, grund = %fehler, "Antriebsposition nicht speicherbar");
             }
         }
     }

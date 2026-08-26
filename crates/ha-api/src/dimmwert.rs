@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use ha_geraete::{Geraeteart, Rolle};
 use ha_kern::datenpunkt::{DatenpunktId, Wert};
+use tracing::warn;
 
 use crate::{sperren, Bedienwelt, ABHOLTAKT};
 
@@ -59,7 +60,7 @@ pub async fn merken(welt: Arc<Bedienwelt>) {
                 // Die Datenbank antwortet nicht. Eine ungemerkte Helligkeit ist
                 // der kleinere Schaden — beim naechsten Durchgang wieder.
                 Err(fehler) => {
-                    eprintln!("Dimmwerte: Geräte nicht lesbar: {fehler}");
+                    warn!(grund = %fehler, "Dimmwerte: Geräte nicht lesbar");
                     continue;
                 }
             }
@@ -107,7 +108,9 @@ fn durchgang(
             Ok(()) => {
                 geschrieben.insert(*geraet_id, tausendstel);
             }
-            Err(fehler) => eprintln!("Dimmwert für Gerät {geraet_id}: {fehler}"),
+            Err(fehler) => {
+                warn!(geraet = geraet_id, grund = %fehler, "Dimmwert nicht speicherbar")
+            }
         }
     }
 }

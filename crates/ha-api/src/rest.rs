@@ -24,6 +24,7 @@ use ha_kern::datenpunkt::{DatenpunktId, Leserichtung, Tausendstel, Wert};
 use ha_kern::fahrstrecke::Positionsgrund;
 use ha_kern::quelle::{Erkennung, Scanergebnis};
 use ha_konfiguration::{richtung_als_text, Abgleich, Befund, Herkunft, KonfigFehler, Sicherung};
+use tracing::{info, warn};
 
 use crate::{gestartet_am, jetzt, sperren, ws, zugang, Bedienwelt, SCAN_WACHTAKT, SCAN_ZEITGRENZE};
 
@@ -320,6 +321,27 @@ pub(crate) fn scanergebnis_uebernehmen(
     welt.stand_erneuern()?;
     *verarbeitet = ergebnis.stand;
 
+    // **Der Scan gehört ins Journal, auch wenn er gelingt.** Er führt den
+    // Strang durch INIT zurück nach OP, und dabei fallen im ganzen Haus für
+    // einen Augenblick die Ausgänge ab. Wer später fragt, warum um 3:12 nachts
+    // das Licht flackerte, findet die Antwort nur hier.
+    //
+    // Hier und nicht bei den beiden Aufrufern: dies ist die Stelle, die die
+    // Arbeit **genau einmal je Ergebnis** tut — der Wächter über
+    // `verarbeitet` steht ein paar Zeilen weiter oben. Eine Zeile bei jedem
+    // Aufrufer stünde bei einem selbsttätigen Scan doppelt da.
+    //
+    // Ob der Scan angefordert war, steht bewusst nicht dabei: einem
+    // selbsttätigen geht immer ein „Bus gestört" voraus, und das sagt mehr
+    // als ein Feld.
+    info!(
+        stand = ergebnis.stand,
+        kanaele = ergebnis.fund.kanaele.len(),
+        geraete = ergebnis.fund.geraete.len(),
+        befunde = neuer_abgleich.befunde.len(),
+        "Bus-Scan aufgenommen"
+    );
+
     Ok(neuer_abgleich)
 }
 
@@ -361,7 +383,8 @@ pub fn scanergebnis_aufnehmen(welt: &Bedienwelt) -> bool {
     // Ein gescheiterter Scan hat nichts gefunden. Ihn abzugleichen hiesse,
     // einen leeren Bus in die Konfiguration zu schreiben — und damit jeden
     // benannten Kanal als "nicht am Bus" zu fuehren.
-    if ergebnis.fehler.is_some() {
+    if let Some(fehler) = &ergebnis.fehler {
+        warn!(stand = ergebnis.stand, grund = %fehler, "Bus-Scan fehlgeschlagen");
         *sperren(&welt.verarbeiteter_scan) = ergebnis.stand;
         return false;
     }
@@ -372,7 +395,11 @@ pub fn scanergebnis_aufnehmen(welt: &Bedienwelt) -> bool {
             // Den Stand bewusst **nicht** vermerken: beim naechsten Durchgang
             // noch einmal versuchen. Eine gesperrte Datenbank ist meist
             // voruebergehend, ein verlorener Abgleich nicht.
-            eprintln!("Scanergebnis nach Busstörung nicht übernommen: {fehler}");
+            warn!(
+                stand = ergebnis.stand,
+                grund = %fehler,
+                "Scanergebnis nach Busstörung nicht übernommen — wird erneut versucht"
+            );
             false
         }
     }

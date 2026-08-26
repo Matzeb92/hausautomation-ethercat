@@ -20,6 +20,24 @@ ha-geraete.workspace = true
 ha-konfiguration.workspace = true
 ha-api.workspace = true
 
+# Meldungen beim Anlauf und beim Ende — und die einzige Stelle im Programm, die
+# einen Empfaenger dafuer aufstellt.
+tracing.workspace = true
+
+# Der Empfaenger. Bewusst ohne Vorgaben und ohne `env-filter`: gefiltert wird
+# mit `filter::Targets`, das dieselbe `RUST_LOG`-Schreibweise versteht
+# (`info,ethercrab=warn`) und dafuer ohne Regex-Maschine auskommt. Feld- und
+# Span-Filter braucht hier niemand; ein Dienst, der Jahre laeuft, hat lieber
+# vier Kisten weniger im Baum.
+#
+# `ansi` ist aus: die Meldungen gehen ins Journal, und Farbcodes stehen dort
+# als Zeichenmuell.
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "std",
+    "fmt",
+    "registry",
+] }
+
 # Nur fuer die Durchstich-Tests, und nur fuer einen davon: der Weg, auf dem ein
 # Grenzwert aus der Oberflaeche am Ausgang ankommt, faengt am Router an. Ihn
 # nachzubauen statt zu benutzen hiesse, genau die Stelle auszusparen, an der er

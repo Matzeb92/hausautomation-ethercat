@@ -801,6 +801,66 @@ Meldungen bleiben im lokalen Netz.
 
 ---
 
+## Das Journal befragen
+
+Die Diagnoseansicht sagt, wie es der Anlage **jetzt** geht. Das Journal sagt,
+wie es ihr **damals** ging — und das ist die Frage, die im Betrieb häufiger
+gestellt wird: „warum war um kurz nach fünf das Licht aus?"
+
+```
+journalctl -u hausautomation -f              # mitlesen
+journalctl -u hausautomation --since "-2d"   # die letzten zwei Tage
+journalctl -u hausautomation -p warning      # nur Warnungen und Schlimmeres
+```
+
+Jede Zeile trägt eine Ebene und benannte Felder. Die vier Ebenen und wann
+welche gilt, stehen in `docs/architektur.md`, Abschnitt „Logging".
+
+### Wonach sich zu suchen lohnt
+
+| Frage | Suche |
+|---|---|
+| Ist der Bus zwischendurch ausgefallen? | `grep "Bus gestört"` — die Rückkehr steht als „Bus wieder da" daneben |
+| Hat die Sicherheitsschicht etwas abgewiesen? | `grep "Befehl abgelehnt"` — mit Grund und Datenpunkt |
+| Ist ein Zeitplan gelaufen? | `grep Zeitplan` |
+| Wurde der Bus neu gescannt? | `grep "Bus-Scan"` — die Erklärung für kurz abfallende Ausgänge |
+| Steht die Konfiguration ohne PIN offen? | `grep Zugriffsschutz` |
+
+### Die Stufe umstellen
+
+Über `HA_LOG`, ersatzweise `RUST_LOG`; beide in der `RUST_LOG`-Schreibweise.
+Die Vorgabe ist `info,ethercrab=warn`.
+
+```
+systemctl edit hausautomation
+```
+
+```ini
+[Service]
+Environment=HA_LOG=info,ethercrab=trace
+```
+
+Das Ziel heißt `hausautomation` für den Dienst selbst und `ha_api` für die
+Bedien-Welt: `HA_LOG=warn,ha_api=debug` schweigt also überall außer dort.
+
+Zwei Dinge sind bewusst so gebaut:
+
+- **`ethercrab` steht per Vorgabe auf `warn`.** Der EtherCAT-Treiber meldet auf
+  `debug` und `trace` je Rahmen — bei 5 ms Takt sind das zweihunderttausend
+  Zeilen je Stunde. Bei der Fehlersuche am Bus ist das Gold wert, im
+  Dauerbetrieb füllt es die Platte.
+- **Ein Tippfehler lässt den Dienst nicht verstummen.** Steht in der Variablen
+  etwas, das sich nicht lesen lässt, gilt die Vorgabe — nicht Stille. Eine
+  Anlage, die nichts mehr meldet, weil in einer Unit-Datei „ifno" steht, wäre
+  genau die Lage, in der jemand stundenlang nach einem Fehler sucht, der nur
+  nicht protokolliert wird.
+
+Unter systemd setzt der Dienst **keinen eigenen Zeitstempel**: journald stempelt
+selbst, und zwei Uhrzeiten am Zeilenanfang sind keine Zusatzinformation. Am
+Schreibtisch, ohne journald, steht der Stempel da.
+
+---
+
 ## Abhängigkeiten aktualisieren
 
 Zwei Fehler sind möglich, und beide passieren häufig:

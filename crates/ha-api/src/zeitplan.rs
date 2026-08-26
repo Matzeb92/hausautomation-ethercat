@@ -462,6 +462,13 @@ fn befehle_bauen(welt: &Bedienwelt, zeitplan: &Zeitplan) -> Result<Vec<Posten>, 
 /// eine Automatik, die etwas tut, muss sagen, dass sie es war. Ein Rollladen,
 /// der von selbst faehrt, ist sonst eine Stoerung.
 fn melden(welt: &Bedienwelt, text: &str) {
+    // **Auch ins Journal, nicht nur in den Meldungsstapel.** Ein Zeitplan
+    // löst nachts aus, wenn niemand vor dem Panel steht; bis morgens jemand
+    // hinsieht, ist die Meldung längst von der nächsten überschrieben. Die
+    // Frage „ist der Rollladen heute früh von selbst hochgefahren, oder war
+    // das jemand?" beantwortet nur eine Zeile, die stehen bleibt.
+    tracing::info!("{text}");
+
     let _ = welt.live.send(
         json!({
             "art": "zeitplan",

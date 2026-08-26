@@ -29,3 +29,14 @@ ha-laufzeit = { path = "crates/ha-laufzeit" }
 ha-geraete = { path = "crates/ha-geraete" }
 ha-konfiguration = { path = "crates/ha-konfiguration" }
 ha-api = { path = "crates/ha-api" }
+
+# Logging-Fassade. Sie steht ohnehin schon im Lock — `ethercrab` bringt sie
+# mit — und ist die Schnittstelle, gegen die ein Crate schreibt, ohne zu
+# wissen, wer die Meldungen entgegennimmt.
+#
+# **Wer sie nicht in seiner Werkbank stehen hat, kann nicht loggen.** Genau
+# darauf beruht die Zusage, dass im Buszyklus nicht geloggt wird: `ha-laufzeit`,
+# `ha-kern`, `ha-sicherheit`, `ha-quellen` und `ha-klemmen` fuehren sie
+# bewusst nicht. Ein `info!` im Takt waere dort kein Regelverstoss, sondern ein
+# Uebersetzungsfehler.
+tracing = "0.1"

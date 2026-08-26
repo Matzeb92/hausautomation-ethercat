@@ -95,7 +95,8 @@ Dieser Thread darf **niemals** blockieren:
 - keine Datenbankzugriffe
 - keine Dateizugriffe
 - möglichst keine Allokationen im Zyklus
-- kein Logging im Zyklus (Ereignisse weiterreichen)
+- kein Logging im Zyklus (Ereignisse weiterreichen) — siehe „Logging" unten;
+  die Zusage steht nicht nur hier, sie ist im Abhängigkeitsgraphen erzwungen
 
 **Bedien-Welt:** Webserver, Datenbank, Automatik-Auswertung, Zeitpläne.
 
@@ -1091,6 +1092,78 @@ nicht einmal als Abhängigkeit hat.
 `ha-dienst` bleibt damit auf seiner eigentlichen Aufgabe: Argumente lesen,
 Quelle wählen, Schichten verdrahten, starten. Kein Verhalten, das man testen
 müsste.
+
+## Logging: Ebenen, und wer sie benutzen darf
+
+Gemeldet wird mit `tracing`. Der Empfänger wird genau einmal aufgestellt, in
+`ha_dienst::protokoll`, und schreibt nach stderr — unter systemd also ins
+Journal. Wie man ihn befragt und einstellt, steht in `docs/betrieb.md`.
+
+### Die Ebenen
+
+| Ebene | Wofür |
+|---|---|
+| `error` | Der Prozess endet, oder etwas bleibt liegen, bis jemand hinsieht |
+| `warn` | Die Anlage läuft weiter, aber nicht so, wie sie soll |
+| `info` | Was beim Anlauf gilt, und jedes Ereignis, das ein Mensch ausgelöst hat oder nachvollziehen können muss |
+| `debug` | Einzelheiten, die im Alltag niemanden interessieren |
+
+Die Trennlinie zwischen `warn` und `error` ist **nicht** die Schwere des
+Vorfalls, sondern die Frage, ob jemand aufstehen muss. Ein fehlender Bus beim
+Start ist `warn`, obwohl im Haus nichts schaltet: die Anlage holt ihn selbst
+zurück, und meistens ist sie eine Minute später im Betrieb.
+
+### Der Zyklus loggt nicht — und kann es nicht
+
+Ein `info!` im Buszyklus wäre keine Stilfrage. Formatieren allokiert, ein
+belegter Empfänger sperrt, und beides im 5-ms-Takt kostet die Frist, nach der
+die Klemmen-Watchdogs die Ausgänge abwerfen. Eine Regel im Dokument hätte das
+irgendwann nicht verhindert.
+
+Deshalb steht sie im Abhängigkeitsgraphen: **`ha-laufzeit`, `ha-kern`,
+`ha-sicherheit`, `ha-quellen` und `ha-klemmen` führen `tracing` nicht in ihrer
+Werkbank.** Wer dort eine Meldung hinschreibt, bekommt einen
+Übersetzungsfehler — dieselbe Bauart wie beim `Schreibrecht` weiter oben.
+
+Loggen dürfen `ha-dienst` und `ha-api`, also die beiden Crates, die ohnehin
+keine Echtzeitzusage tragen.
+
+### Was der Zyklus stattdessen tut
+
+Er reicht seine Beobachtungen heraus, so wie er es immer schon getan hat:
+
+| Was | Weg aus dem Takt | Wird geloggt in |
+|---|---|---|
+| Busstörung, Rückkehr, vergeblicher Versuch | `Busaufsicht` | `ha_api::ws::busstand_protokollieren` |
+| Abgelehnter Befehl samt Grund | `Ablehnungsbuch` | `ha_api::ws::verteilen` |
+| Scanergebnis | `Scanauftrag` | `ha_api::rest::scanergebnis_aufnehmen` |
+
+Die Bedien-Welt holt das im Abholtakt ab — sie tat das schon vorher, um das
+Panel zu versorgen. Eine Zeile im Journal ist derselbe Griff, nur ein zweites
+Mal ausgewertet.
+
+### Warum nicht jede Änderung eine Zeile ist
+
+Ein `Busstand` ändert sich bei **jedem einzelnen verlorenen Rahmen** — die
+Zähler steigen. Würde daraus jedes Mal eine Zeile, ersöffe das Journal einer
+wackligen Leitung in Zählständen, und genau darin ginge die eine Zeile unter,
+auf die es ankommt.
+
+Gemeldet werden deshalb nur die Übergänge: der Bus fällt aus, der Bus ist
+zurück, und der **erste** Zuordnungsfehler. Die Zählstände selbst stehen in der
+Diagnoseansicht, wo sie hingehören.
+
+Diese Regel ist die eine, die beim nächsten Umbau leicht kaputtgeht — deshalb
+ist sie von der Ausgabe getrennt (`buswechsel_deuten`, `erster_zuordnungsfehler`)
+und mit Tests festgehalten, allen voran
+`steigende_zaehler_allein_sind_keine_meldung`.
+
+### Fremde Meldungen
+
+`ethercrab` loggt selbst, auf `debug` und `trace` je Rahmen. Bei 5 ms Takt sind
+das zweihunderttausend Zeilen je Stunde. Die Vorgabe des Filters setzt es
+deshalb auf `warn`; wer bei der Fehlersuche am Bus mehr braucht, holt es sich
+mit `HA_LOG=info,ethercrab=trace`.
 
 ## Datenmodell
 

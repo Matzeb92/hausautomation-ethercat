@@ -30,7 +30,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use tracing::{error, info, warn};
+
 mod anlauf;
+mod protokoll;
 
 use ha_api::{Bedienwelt, Bus};
 use ha_kern::ablehnung::ablehnungen_starten;
@@ -124,13 +127,18 @@ fn main() -> ExitCode {
     match starten() {
         Ok(()) => ExitCode::SUCCESS,
         Err(fehler) => {
-            eprintln!("Beendet: {fehler}");
+            // Die letzte Zeile des Prozesses, und die einzige, die im Journal
+            // steht, wenn systemd gleich neu startet. Sie traegt den Grund.
+            error!(grund = %fehler, "Beendet");
             ExitCode::FAILURE
         }
     }
 }
 
 fn starten() -> Result<(), Box<dyn Error>> {
+    // Vor allem anderen: was davor gemeldet wuerde, fiele ins Leere.
+    protokoll::einrichten();
+
     let argumente = argumente_lesen()?;
 
     // Der Notausgang, noch vor dem Riegel gegen zwei Master: hier wird keine
@@ -176,19 +184,26 @@ fn starten() -> Result<(), Box<dyn Error>> {
         &argumente.datenbank,
         Box::new(ha_api::stimmigkeit::stand_pruefen),
     )?;
-    println!(
-        "Konfiguration: {} (Schemaversion {})",
-        argumente.datenbank.display(),
-        konfiguration.schema_version()?
+    info!(
+        datei = %argumente.datenbank.display(),
+        schemaversion = konfiguration.schema_version()?,
+        "Konfiguration geöffnet"
     );
-    println!(
-        "Zugriffsschutz: {}",
-        if konfiguration.pin_gesetzt()? {
-            "eine PIN steht vor der Konfiguration"
-        } else {
-            "keine PIN vergeben — die Konfiguration ist offen"
-        }
-    );
+    // **Als eigene Zeile und mit eigenem Feld**, damit sich nachsehen laesst,
+    // seit wann eine Anlage offen dasteht:
+    // `journalctl -u hausautomation | grep Zugriffsschutz`. So steht es in
+    // `docs/betrieb.md`.
+    if konfiguration.pin_gesetzt()? {
+        info!(
+            pin = true,
+            "Zugriffsschutz: eine PIN steht vor der Konfiguration"
+        );
+    } else {
+        warn!(
+            pin = false,
+            "Zugriffsschutz: keine PIN vergeben — die Konfiguration ist offen"
+        );
+    }
 
     // Quellenauswahl: die einzige Stelle im Programm, die beide Adapter kennt.
     //
@@ -197,13 +212,17 @@ fn starten() -> Result<(), Box<dyn Error>> {
     // und erreichbar ist, entscheidet sich also erst unten — und dort ist es
     // kein Grund mehr, den Dienst nicht zu starten.
     let (mut quelle, art): (Box<dyn Quelle>, &str) = if argumente.mock {
-        println!("Starte im Mock-Modus.");
+        info!(quelle = "mock", "Starte im Mock-Modus");
         (
             Box::new(MockQuelle::neu("mock", &Bestueckung::beispiel())),
             "mock",
         )
     } else {
-        println!("Starte auf EtherCAT über {}.", argumente.schnittstelle);
+        info!(
+            quelle = "ethercat",
+            schnittstelle = %argumente.schnittstelle,
+            "Starte auf EtherCAT"
+        );
         (
             Box::new(EtherCatQuelle::neu("ethercat", &argumente.schnittstelle)),
             "ethercat",
@@ -335,7 +354,7 @@ fn starten() -> Result<(), Box<dyn Error>> {
             let _ = melder.send(ergebnis);
         })?;
 
-    println!("Bedienung auf http://{}", argumente.adresse);
+    info!(adresse = %argumente.adresse, "Bedienung erreichbar");
     let bedienung = ha_api::bedienen(bedienwelt, horcher, Arc::clone(&weiterlaufen));
 
     // `bedienen` setzt das Signal beim Zurueckkehren selbst zurueck. Hier noch
@@ -412,21 +431,22 @@ fn ende_beschreiben(
 /// zwanzig Sekunden brauchte, findet ihn nur hier.
 fn anlauf_melden(anlauf: &anlauf::Anlauf) {
     if let Some(fehler) = &anlauf.fehler {
-        eprintln!("Der Bus antwortet beim Start nicht: {fehler}");
-        eprintln!(
-            "Die Anlage startet trotzdem. Die Oberfläche läuft, das Busband nennt den Grund, \
-             und der Bus wird selbsttätig geholt."
-        );
-        println!(
-            "Bus-Abgleich: entfällt — der Bus wurde beim Start nicht erreicht. \
-             {} Kanäle aus dem zuletzt gespeicherten Scan.",
-            anlauf.fund.kanaele.len()
+        // `warn` und nicht `error`: die Anlage laeuft, sie holt den Bus selbst,
+        // und in den meisten Faellen steht sie eine Minute spaeter im Betrieb.
+        // Ein `error` waere die Stufe, auf der jemand aufstehen und nachsehen
+        // muss — hier muss er das nicht.
+        warn!(
+            grund = %fehler,
+            kanaele_aus_datenbank = anlauf.fund.kanaele.len(),
+            "Der Bus antwortet beim Start nicht. Die Anlage startet trotzdem: die Oberfläche \
+             läuft, das Busband nennt den Grund, und der Bus wird selbsttätig geholt. \
+             Der Bus-Abgleich entfällt, die Kanäle stammen aus dem zuletzt gespeicherten Scan."
         );
     } else {
         abgleich_melden(&anlauf.abgleich);
     }
 
-    println!("{} Datenpunkte im Betrieb.", anlauf.zuordnung.anzahl());
+    info!(datenpunkte = anlauf.zuordnung.anzahl(), "Betriebsbereit");
 }
 
 /// Meldet Abweichungen zwischen Konfiguration und Bus.
@@ -434,7 +454,11 @@ fn anlauf_melden(anlauf: &anlauf::Anlauf) {
 /// Fehlende oder unerwartete Klemmen werden **gemeldet, nicht stillschweigend
 /// ignoriert** — hier beim Start und dauerhaft ueber `GET /api/bus/abgleich`.
 fn abgleich_melden(abgleich: &Abgleich) {
-    println!("Bus-Abgleich: {}", abgleich.zusammenfassung());
+    info!(
+        befunde = abgleich.befunde.len(),
+        "Bus-Abgleich: {}",
+        abgleich.zusammenfassung()
+    );
 
     for befund in &abgleich.befunde {
         let zeile = match befund {
@@ -470,15 +494,18 @@ fn abgleich_melden(abgleich: &Abgleich) {
             } => format!("{datenpunkt}: Kanal {adresse} zeigt in die andere Richtung"),
         };
 
+        // Ein schwerwiegender Befund kostet Funktion — ein Datenpunkt, der
+        // nicht mehr schaltet. Der harmlose ist eine Beobachtung, die
+        // dokumentiert gehoert, aber niemanden aus dem Bett holt.
         if befund.schwerwiegend() {
-            eprintln!("  ! {zeile}");
+            warn!("Bus-Abgleich: {zeile}");
         } else {
-            println!("  - {zeile}");
+            info!("Bus-Abgleich: {zeile}");
         }
     }
 
     if abgleich.beanstandet() {
-        eprintln!(
+        warn!(
             "Die Anlage startet trotzdem. Datenpunkte ohne Kanal gehen nicht in den Zyklus, \
              ihre Namen bleiben gespeichert."
         );
