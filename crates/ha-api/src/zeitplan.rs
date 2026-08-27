@@ -25,7 +25,7 @@
 //!
 //! # Prioritaet: ein Mensch, der gerade faehrt, gewinnt
 //!
-//! `CLAUDE.md` stellt die Automatik auf Stufe 3, unter die Handbedienung. Die
+//! `docs/regeln.md` stellt die Automatik auf Stufe 3, unter die Handbedienung. Die
 //! Stelle dafuer ist hier und nicht die Sicherheitsschicht: die erzwingt
 //! Grenzen, sie steuert nicht. Faehrt ein Antrieb gerade wirklich — bestromt,
 //! nicht nur befohlen —, ueberspringt der Zeitplan ihn und meldet es.

@@ -1,13 +1,47 @@
 # Gestaltung
 
-Verbindliche Vorgaben für die Weboberfläche. Abgeleitet aus dem Entwurf,
-der als Screenshots unter `web/entwurf/` liegt.
+Verbindliche Vorgaben für die Weboberfläche. **Dieses Dokument ist die
+Quelle** — nicht die Bilder im Repo, von denen es zwei Sorten gibt und keine
+davon ist verbindlich:
 
-Der Entwurf selbst ist **nicht** als Vorlage verwendbar — er stammt aus einem
-Entwurfswerkzeug mit eigenem Format. Was zählt, steht hier.
+- `web/entwurf/` sind die **Entwurfsbilder**, aus denen die Vorgaben unten
+  einmal abgeleitet wurden. Sie stammen aus einem Entwurfswerkzeug mit eigenem
+  Format, zeigen einen Stand von vor der Umsetzung und weichen an Stellen ab,
+  an denen die Umsetzung sich als besser erwiesen hat. Sie werden nicht
+  ausgeliefert und nicht nachgeführt; sie liegen bei, weil sie die Absicht
+  zeigen. **Wer eine Frage zur Gestaltung hat, findet die Antwort hier im Text
+  und nicht dort im Bild.**
+- `docs/bilder/` sind **Bildschirmfotos der laufenden Anwendung**, aufgenommen
+  für die README. Sie zeigen den heutigen Stand — sind aber eine Momentaufnahme
+  und keine Vorgabe.
 
-Bei Zweifelsfällen gilt: dieses Dokument vor dem Screenshot, `CLAUDE.md` vor
-diesem Dokument.
+Bei Zweifelsfällen gilt: `docs/regeln.md` vor diesem Dokument, dieses Dokument
+vor jedem Bild.
+
+---
+
+## Die Wörter dieser Oberfläche
+
+Sie kommen in diesem Dokument, in `docs/oberflaeche.md` und in den
+Quelltextkommentaren durchgehend vor:
+
+- **Kachel** — ein Gerät auf der Bedienseite. Die Fläche ist zugleich Anzeige
+  und Schalter: sie zeigt den Zustand und nimmt den Fingerdruck entgegen.
+- **Zeile** — alle Kacheln eines Raums nebeneinander, mit dem Raumnamen links.
+- **Band** — ein waagerechter Streifen über der ganzen Breite, der eine Lage
+  meldet statt etwas zu bedienen: „Bus gestört", „Anmeldung nötig". Es steht
+  über dem Inhalt und verdrängt ihn, statt ihn zu überdecken.
+- **Ziehgeste** — eine Bedienung, bei der der Finger auf der Fläche bleibt und
+  wandert, im Unterschied zum Antippen. Sie ist absichtlich schwerer
+  auszulösen: was mit ihr bedient wird, soll nicht aus Versehen passieren.
+- **Ziehfläche** — die Fläche, auf der eine solche Geste gilt. Es gibt drei
+  davon, siehe „Ziehen bewegt nie die Seite".
+- **Detailansicht** — was ein längerer Druck auf eine Kachel öffnet: der
+  Schieber für eine Position oder einen Stellwert, dazu Herkunft und Grund
+  einer unbekannten Angabe.
+- **Trefferfläche** — die Fläche, die ein Finger trifft. Sie ist oft größer als
+  das, was man sieht, und dafür gibt es Mindestmaße; siehe „Maße und
+  Trefferflächen".
 
 ---
 

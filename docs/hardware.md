@@ -23,6 +23,25 @@ Mini-PC ── Hauptverteiler
 - **Ringredundanz** bleibt als spätere Option offen (Kabel vom Ende zurück
   zu einem zweiten Port; Kabelbruch fällt dann nicht mehr auf).
 
+## Zwei Busse, nicht einer
+
+Das Wort „Bus" meint hier zweierlei, und die beiden auseinanderzuhalten erspart
+später viel Ratlosigkeit:
+
+- **EtherCAT** ist der Bus zwischen Rechner und Kopplern. Er läuft über
+  gewöhnliches Ethernet-Kabel, und auf ihm reist der Rahmen, der in jedem Takt
+  den ganzen Strang durchquert.
+- **Der E-Bus** ist der Bus *innerhalb* eines Klemmenstrangs. Er läuft über die
+  Kontakte, mit denen die Klemmen seitlich aneinanderstecken — kein Kabel,
+  keine Stecker. Der Koppler (EK1100) setzt EtherCAT auf E-Bus um und speist
+  ihn zugleich mit Strom.
+
+Daran hängen zwei praktische Folgen. Der E-Bus hat ein **Strombudget**: jede
+Klemme zieht daraus, und wenn ein Strang zu lang wird, braucht er ein
+Einspeisemodul (EL9410). Und ein **EK1110** ist keine Klemme, sondern die
+Umkehrung des Kopplers — er setzt E-Bus zurück auf 100BASE-TX, damit der Strang
+über ein Kabel in einen anderen Schrank weiterlaufen kann.
+
 ## Netzwerkport
 
 EtherCAT braucht einen **eigenen, exklusiven** Netzwerkport.

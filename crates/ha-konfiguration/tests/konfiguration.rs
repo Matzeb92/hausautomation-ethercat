@@ -737,7 +737,7 @@ fn umbenennen_erhaelt_die_verknuepfung() {
     assert_eq!(zeilen[0].ausgang, "licht.garderobe");
 }
 
-/// Der Punkt aus CLAUDE.md, "Was niemals passieren darf": eine
+/// Der Punkt aus docs/regeln.md, "Was niemals passieren darf": eine
 /// Fremdschluessel-Kaskade darf keine Nutzerkonfiguration stillschweigend
 /// mitnehmen. Der Nutzer bekommt gesagt, was daran haengt.
 #[test]

@@ -1925,7 +1925,7 @@ async fn eine_verknuepfung_in_falscher_richtung_wird_abgewiesen() {
     );
 }
 
-/// Der Punkt aus CLAUDE.md: nichts loescht stillschweigend Nutzerkonfiguration.
+/// Der Punkt aus docs/regeln.md: nichts loescht stillschweigend Nutzerkonfiguration.
 /// Der Nutzer erfaehrt, was daran haengt, und wie er es anders erreicht.
 #[tokio::test]
 async fn einen_namen_zu_loesen_wird_abgewiesen_solange_verknuepfungen_haengen() {

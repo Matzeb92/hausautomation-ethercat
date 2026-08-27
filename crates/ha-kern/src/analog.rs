@@ -28,7 +28,7 @@
 //! Sicherheitsregel 5 offen laesst, und sie ist bewusst die unbequeme:
 //! Gegen eine stillschweigende Vorgabe „voller Bereich" zu begrenzen waere kein
 //! Begrenzen, sondern eine Grenze, die niemand gewaehlt hat. Es ist dieselbe
-//! Entscheidung wie bei der Handkurbel in `CLAUDE.md`: die sichere Annahme ist
+//! Entscheidung wie bei der Handkurbel in `docs/regeln.md`: die sichere Annahme ist
 //! die Vorgabe, die Ausnahme traegt der Nutzer bewusst ein.
 
 use std::collections::BTreeMap;

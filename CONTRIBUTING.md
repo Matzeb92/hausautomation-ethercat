@@ -4,7 +4,7 @@ Der wahrscheinlichste Beitrag von außen ist ein **Treiber für einen
 Klemmentyp**, den das System noch nicht kennt. Damit fängt dieses Dokument an;
 alles Weitere steht am Ende.
 
-Vorher einmal [`CLAUDE.md`](CLAUDE.md) lesen — dort stehen die verbindlichen
+Vorher einmal [`docs/regeln.md`](docs/regeln.md) lesen — dort stehen die verbindlichen
 Projektregeln, die Sicherheitsregeln und die Sprachkonventionen. Sie gelten
 auch für Beiträge.
 
@@ -273,7 +273,7 @@ Fehlermeldungen. Bei Umlauten entscheidet, wer den Text wo liest:
   Oberflächentexte, Fehlermeldungen — auch die aus der API, denn sie erscheinen
   in der Oberfläche —, Commit-Nachrichten, alles unter `docs/`.
 
-Die vollständige Regel samt Begründung steht in [`CLAUDE.md`](CLAUDE.md) unter
+Die vollständige Regel samt Begründung steht in [`docs/regeln.md`](docs/regeln.md) unter
 „Konventionen".
 
 ### Commits
@@ -291,7 +291,7 @@ und an dieser Richtung hängen die Sicherheitszusagen des Systems.
 
 ### Was nicht aufgenommen wird
 
-Aus [`CLAUDE.md`](CLAUDE.md), Abschnitt „Nicht-Ziele" — das ist keine
+Aus [`docs/regeln.md`](docs/regeln.md), Abschnitt „Nicht-Ziele" — das ist keine
 Geschmacksfrage, sondern der Zuschnitt des Projekts:
 
 - **Cloud, Fernzugriff, Fremd-Ökosysteme, Sprachassistenten.** Das System

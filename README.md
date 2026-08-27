@@ -384,13 +384,13 @@ der Natur eines erneuten Scans.
 
 | Datei | Worum es geht |
 |---|---|
-| [`docs/architektur.md`](docs/architektur.md) | Die Schichten und warum sie so geschnitten sind; die zwei Laufzeit-Welten; Verknüpfungen, Gruppen, Szenen, Zeitpläne, Fahrpaare; Datenmodell; was bei einem Busausfall passiert. Der längste und wichtigste Text. |
+| [`docs/regeln.md`](docs/regeln.md) | **Das verbindlichste Dokument.** Ziele und Nicht-Ziele, die fünf unverhandelbaren Sicherheitsregeln, die Konventionen für Sprache und Code, und was niemals passieren darf. Steht über allen anderen. |
+| [`docs/architektur.md`](docs/architektur.md) | Beginnt mit dem ganzen Weg eines Tastendrucks („Vom Finger bis zum Relais") und den Begriffen, mit denen alles Weitere arbeitet. Dann die Schichten und warum sie so geschnitten sind; die zwei Laufzeit-Welten; Verknüpfungen, Gruppen, Szenen, Zeitpläne, Fahrpaare; Datenmodell; was bei einem Busausfall passiert. Der längste und wichtigste Text. |
 | [`docs/hardware.md`](docs/hardware.md) | Topologie, Netzwerkport, Rechte, Watchdog, Prozessabbild, welche Klemmen wofür — und die zwei Fehlerursachen, die Stunden kosten. |
 | [`docs/betrieb.md`](docs/betrieb.md) | Der Dienst unter systemd, fester Kartenname, Ausrollen und Zurückrollen, Antriebe einmessen, Sicherung und Wiederherstellung, das Journal befragen. |
 | [`docs/oberflaeche.md`](docs/oberflaeche.md) | Die drei Bereiche Bedienung, Konfiguration, Diagnose — was jeder zeigt und warum. |
 | [`docs/gestaltung.md`](docs/gestaltung.md) | Farben, die fünf Zustände einer Kachel, Maße, Trefferflächen, Bedienregeln am Touch-Panel. Verbindlich für Änderungen an der Oberfläche. |
-| [`docs/phasen.md`](docs/phasen.md) | Was in welcher Reihenfolge entsteht, was bewusst noch fehlt, und die bekannten Lücken. |
-| [`CLAUDE.md`](CLAUDE.md) | Die verbindlichen Projektregeln: Ziele, Nicht-Ziele, die fünf Sicherheitsregeln, Sprach- und Codekonventionen. Wer etwas beiträgt, liest sie zuerst. |
+| [`docs/phasen.md`](docs/phasen.md) | Der Plan, in welcher Reihenfolge das System entstanden ist — historisch, keine Beschreibung des heutigen Standes. Am Ende die bekannten Lücken: was das System noch nicht einhält. |
 
 ## Stand
 

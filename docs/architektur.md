@@ -1,5 +1,167 @@
 # Architektur
 
+Wie das System geschnitten ist und warum. Der Einstieg für jemanden, der es
+noch nicht kennt, steht in den ersten beiden Abschnitten: einmal der ganze Weg
+eines Tastendrucks, dann die Begriffe, mit denen der Rest dieses Dokuments
+arbeitet.
+
+---
+
+## Vom Finger bis zum Relais
+
+Jemand tippt am Panel auf die Kachel „Deckenlicht". Was dann passiert, in einem
+Zug — jeder Schritt hat weiter unten einen eigenen Abschnitt, aber hier steht
+er als Ganzes:
+
+1. **Die Oberfläche schickt einen Befehl.** Ein `POST` auf
+   `/api/geraete/1/schalten`. Sie rechnet nichts aus und schaltet nichts; sie
+   sagt nur, was gewünscht ist.
+
+2. **Die API-Schicht übersetzt ihn in Datenpunkte.** Aus „Gerät 1 an" wird
+   „der Datenpunkt `licht.wohnzimmer.decke` soll `true` sein". Welcher
+   Datenpunkt zu welchem Gerät gehört, weiß die Konfiguration — die
+   **Fachlogik** entscheidet, wie viele Befehle daraus werden: bei einer Lampe
+   einer, bei einer Gruppe einer je Mitglied, bei einem Rollladen zwei
+   Ausgänge, von denen nur einer bestromt werden darf.
+
+3. **Der Befehl geht in die Befehlsqueue.** Und damit über die Grenze zwischen
+   den beiden Laufzeit-Welten. Die API-Schicht wartet nicht auf das Ergebnis;
+   sie legt ab und antwortet `202`. Das ist der Punkt, an dem der Webteil
+   aufhört, Einfluß zu haben.
+
+4. **Der Buszyklus nimmt ihn im nächsten Takt.** Alle 5 ms läuft ein Thread
+   los, der nichts anderes tut: Befehle abholen, Verknüpfungen auswerten,
+   schreiben, lesen. Er wartet auf nichts — kein HTTP, keine Datenbank, keine
+   Datei.
+
+5. **Die Sicherheitsschicht sieht ihn als letzte.** Hier und nirgends sonst
+   werden Richtungsverriegelung, Umschaltpause, Abschaltgrenze und Grenzwerte
+   erzwungen. Ein Befehl, der gegen eine dieser Regeln verstößt, wird
+   abgelehnt oder gekappt — **gleich, wer ihn geschickt hat.** Panel,
+   Wandtaster, Szene, Zeitplan und `curl` gehen alle durch dieselbe Stelle.
+
+6. **Der Wert landet im Prozessabbild.** Ein Bit in einem Byte, an der Stelle,
+   die der Klemmentreiber für diesen Kanal nennt. Die Fachlogik hat davon nie
+   etwas gesehen: sie kennt `licht.wohnzimmer.decke`, nicht „Position 2,
+   Byte 0, Bit 0".
+
+7. **Der Quellen-Adapter schickt das Abbild auf den Bus.** Bei EtherCAT ein
+   Rahmen, der den ganzen Strang durchläuft und dabei Ausgänge setzt und
+   Eingänge einsammelt. Im Mock passiert dasselbe gegen eine Simulation.
+
+8. **Das Relais zieht an.** Und dieselbe Runde bringt zurück, was die Klemmen
+   melden — daraus entsteht das **Zustandsabbild**.
+
+9. **Der Weg zurück.** Die API-Schicht liest das Zustandsabbild und schickt
+   Änderungen über den WebSocket an alle offenen Oberflächen. Die Kachel wird
+   gelb, nicht weil sie den Befehl abgeschickt hat, sondern weil die Anlage
+   gemeldet hat, daß der Ausgang an ist.
+
+**Der letzte Punkt ist der wichtigste.** Die Oberfläche zeigt nie, was sie
+gewollt hat, sondern immer, was gemeldet wurde. Deshalb gibt es einen
+Wartezustand zwischen Antippen und Rückmeldung, und deshalb heißt ein nie
+gemeldeter Wert „unbekannt" und nicht „aus".
+
+Ein Wandtaster an der Wand nimmt eine Abkürzung: er wird in Schritt 4
+ausgewertet, im Zyklus selbst, und braucht die Bedien-Welt gar nicht. Warum,
+steht unter „Verknüpfungen".
+
+---
+
+## Die Begriffe
+
+Das Datenmodell und zugleich das Wörterbuch für den Rest dieses Dokuments.
+**Alles davon legt der Nutzer in der Oberfläche an** — nichts davon steht im
+Code.
+
+- **Bus** — eine EtherCAT-Strecke: Name, Netzwerk-Interface, Zustand.
+  Das Modell erlaubt **mehrere**; die Laufzeit implementiert zunächst einen.
+- **Klemme** — physisch am Bus gefunden: Position, Hersteller, Typ, Revision.
+- **Kanal** — ein einzelner Ein-/Ausgang einer Klemme (Bit oder Analogwert).
+- **Datenpunkt** — benannter Wert im Kern, kennt seine Quelle.
+- **Zuordnung** — welcher Datenpunkt an welchem Kanal welcher Quelle hängt.
+  Das Verzeichnis zwischen beiden Seiten: hier trifft der vom Nutzer vergebene
+  Name (`licht.kueche`) auf die von der Quelle vergebene Kanaladresse, und der
+  Buszyklus fährt es in jedem Takt ab. Sie kommt aus der Konfiguration und wird
+  beim Start aus ihr gebaut; siehe "Wie die Zuordnung entsteht".
+- **Gerät** — fachliche Einheit aus einem oder mehreren Datenpunkten:
+  Lampe (1 Ausgang), Rollladen (2 Ausgänge + Abschaltgrenzen), Markise,
+  Tor (1 Impulsausgang), Sensor (1 Eingang), dimmbares Licht (1 Analogausgang),
+  Temperatur und Meßwert (je 1 Analogeingang, der Meßwert mit Umrechnung).
+  Welche Rolle welche **Wertart** verlangt, sagt `Rolle::wertart`; daß Rolle
+  und Kanal zusammenpassen, prüft der Stimmigkeitstrichter.
+- **Raum** — Gruppierung für die Anzeige, frei benennbar und sortierbar.
+- **Gruppe** — geräteübergreifend, z. B. "alle Rollladen Südseite". n:m; der
+  Name ist global eindeutig, denn eine Gruppe steht in keinem Raum. Siehe
+  "Gruppen: ein Befehl je Gerät".
+- **Verknüpfung** — ein Eingang schaltet einen Ausgang, n:m. Je Verknüpfung
+  wählbar: **Taster** (schaltet bei der steigenden Flanke um) oder **Schalter**
+  (schaltet bei jeder Änderung um, in beide Richtungen). Verknüpft wird nur,
+  was benannt ist; die Verknüpfung hängt an der Zuordnungszeile und nicht am
+  Namen, deshalb überlebt sie ein Umbenennen.
+- **Wandtaster auf einem Antrieb** — ein Eingang fährt ein **Gerät** in eine
+  Richtung (`auf` oder `ab`). Eigene Zeile und eigene Tabelle, weil ein
+  Fahrausgang gefahren und nicht geschaltet wird; eine Eingangsart gibt es
+  dort nicht, die Geste *ist* die Tasterlogik. Derselbe Taster fährt denselben
+  Antrieb in höchstens eine Richtung.
+- **Szene** — benannter Satz von Zielzuständen, ein Ziel je Gerät. Was nicht
+  darin steht, lässt sie in Ruhe. Siehe "Szenen: viele unabhängige Wünsche".
+- **Zeitplan** — eine Zeit und ein Ziel: Gerät, Gruppe oder Szene. Die Zeit ist
+  eine feste Uhrzeit oder ein Sonnenereignis mit Versatz, dazu die Wochentage.
+  Genau ein Ziel je Zeitplan, erzwungen über einen `CHECK`; ein gelöschtes Ziel
+  nimmt seinen Zeitplan mit. Siehe "Zeitpläne: eine Befehlsquelle mit einer Uhr".
+- **Standort** — Breite und Länge der Anlage, eine Zeile oder keine. Ohne ihn
+  gibt es keine Sonnenzeiten und damit keinen Astro-Zeitplan.
+
+### Weitere Wörter, die in diesem Dokument vorkommen
+
+Die Liste oben ist das, was der Nutzer anlegt. Das hier ist die Sprache der
+Umsetzung — sie taucht überall auf und wird sonst nirgends eingeführt:
+
+- **Prozessabbild** — die rohen Bytes, die in jedem Takt zum Bus hinausgehen
+  und von ihm zurückkommen. Ein Ausgangsabbild und ein Eingangsabbild, beide
+  eine flache Bytefolge; jede Klemme belegt darin einen Abschnitt, und
+  innerhalb ihres Abschnitts liegt jeder Kanal an einer festen Stelle. Wer
+  darin liest oder schreibt, arbeitet mit Byte und Bit — deshalb tut das
+  außerhalb von `ha-quellen` und `ha-klemmen` niemand.
+- **Zustandsabbild** — das Gegenstück nach oben: für jeden Datenpunkt der
+  zuletzt gemeldete Wert, benannt statt adressiert. Der Zyklus schreibt es,
+  die Bedien-Welt liest es. `None` heißt „nie gemeldet" und ist **nicht** `0`.
+- **Befehlsqueue** — der einzige Weg von der Bedien-Welt in den Zyklus. Wer
+  etwas schalten will, legt einen Befehl ab und wartet nicht; der Zyklus holt
+  im nächsten Takt, was daliegt.
+- **Echtzeit-Welt und Bedien-Welt** — die beiden Laufzeiten, zwischen denen
+  die Queue vermittelt. Die eine ist ein Thread mit festem Takt, der nie
+  blockieren darf; die andere ist alles übrige: Webserver, Datenbank,
+  Zeitpläne. Siehe „Zwei getrennte Laufzeit-Welten".
+- **Antrieb** — Sammelbegriff für alles, was fährt statt zu schalten:
+  Rollladen, Markise, Tor. Zwei gegenläufige Ausgänge, eine Fahrdauer, eine
+  geschätzte Position.
+- **Behang** — der Panzer eines Rollladens oder das Tuch einer Markise, also
+  das, was tatsächlich fährt. Fachwort aus dem Sonnenschutz; es steht überall
+  dort, wo es um die Sache und nicht um das Gerät geht.
+- **Fahrpaar** — die zwei gegenläufigen Ausgänge eines Antriebs, wie die
+  Sicherheitsschicht sie sieht: als **ein** Gegenstand mit einer Verriegelung
+  und einer Umschaltpause, nicht als zwei Ausgänge, die zufällig
+  zusammengehören. Siehe „Fahrpaare".
+- **Einmessen** — der Vorgang bei der Einrichtung: einen noch unbenannten
+  Ausgang schalten, um zu sehen, welche Lampe im Haus angeht, und ihn danach
+  benennen. Einen Einmessmodus gibt es nicht; es ist gewöhnliches Schalten
+  unter einem noch nicht vergebenen Namen.
+- **Referenzfahrt** — eine Fahrt bis in die Endlage. Der Motor stoppt sich
+  dort an seiner eigenen Endabschaltung, und damit ist die Position wieder
+  sicher bekannt, gleich wie unsicher sie vorher war.
+- **Stimmigkeitstrichter** — die Prüfung, die eine Konfiguration abweist,
+  bevor sie entsteht: ein Fühler an einem Bitkanal, ein Zeitplan ohne
+  Standort, eine Szene, die ein Licht auf eine Position fahren will. Er prüft
+  Zustände, die die Sicherheitsschicht später ohnehin ablehnen würde — nur
+  eben zu einem Zeitpunkt, an dem noch jemand davorsitzt und es richtigstellen
+  kann.
+- **Kachel** — ein Gerät auf der Bedienseite. Die Fläche ist zugleich Anzeige
+  und Schalter; ihre fünf Zustände stehen in `docs/gestaltung.md`.
+
+---
+
 ## Schichtenmodell
 
 ```
@@ -512,7 +674,7 @@ Szenenschritt trägt ein **Ziel**, und ob das zur Art passt, sagt niemand sonst.
 
 ### Die Prioritätenordnung, soweit es sie gibt
 
-`CLAUDE.md` stellt Szenen unter die Handbedienung und die Automatik auf Stufe 3.
+`docs/regeln.md` stellt Szenen unter die Handbedienung und die Automatik auf Stufe 3.
 Was davon heute wirklich erzwungen wird, steht hier — der Rest ist eine Zusage,
 die das System noch nicht einhält, und sie gehört nicht als Behauptung ins
 Dokument.
@@ -877,10 +1039,11 @@ Was durchkommt, reist einmal beim Anlauf über die `Ausstattung` in
 auch jede Umkonfiguration.
 
 **Geschrieben wird an den Flanken einer Fahrt und einmal je Prozent Fahrweg**
-(`ha_api::position`). Das Schreiben während der Fahrt war früher wirkungslos —
-jeder solche Satz trug die Fahrtmarke und wurde beim Start ohnehin verworfen —
-und ist mit dem Zuschlag genau umgekehrt entscheidend: **der Zuschlag kann nur
-so klein sein, wie der letzte Satz frisch ist.** Es gibt jetzt drei Anlässe:
+(`ha_api::position`). Ohne den Zuschlag wäre das Schreiben während der Fahrt
+wirkungslos: jeder solche Satz trägt die Fahrtmarke und würde beim Start
+ohnehin verworfen. Mit dem Zuschlag ist es genau umgekehrt entscheidend —
+**der Zuschlag kann nur so klein sein, wie der letzte Satz frisch ist.** Daher
+drei Anlässe:
 
 - **Stillstand → Fahrt:** sofort, mit der Richtung.
 - **Während der Fahrt:** jedes Prozent. Eine volle Fahrt kostet damit hundert
@@ -1165,50 +1328,6 @@ das zweihunderttausend Zeilen je Stunde. Die Vorgabe des Filters setzt es
 deshalb auf `warn`; wer bei der Fehlersuche am Bus mehr braucht, holt es sich
 mit `HA_LOG=info,ethercrab=trace`.
 
-## Datenmodell
-
-- **Bus** — eine EtherCAT-Strecke: Name, Netzwerk-Interface, Zustand.
-  Das Modell erlaubt **mehrere**; die Laufzeit implementiert zunächst einen.
-- **Klemme** — physisch am Bus gefunden: Position, Hersteller, Typ, Revision.
-- **Kanal** — ein einzelner Ein-/Ausgang einer Klemme (Bit oder Analogwert).
-- **Datenpunkt** — benannter Wert im Kern, kennt seine Quelle.
-- **Zuordnung** — welcher Datenpunkt an welchem Kanal welcher Quelle hängt.
-  Das Verzeichnis zwischen beiden Seiten: hier trifft der vom Nutzer vergebene
-  Name (`licht.kueche`) auf die von der Quelle vergebene Kanaladresse, und der
-  Buszyklus fährt es in jedem Takt ab. Sie kommt aus der Konfiguration und wird
-  beim Start aus ihr gebaut; siehe "Wie die Zuordnung entsteht".
-- **Gerät** — fachliche Einheit aus einem oder mehreren Datenpunkten:
-  Lampe (1 Ausgang), Rollladen (2 Ausgänge + Abschaltgrenzen), Markise,
-  Tor (1 Impulsausgang), Sensor (1 Eingang), dimmbares Licht (1 Analogausgang),
-  Temperatur und Meßwert (je 1 Analogeingang, der Meßwert mit Umrechnung).
-  Welche Rolle welche **Wertart** verlangt, sagt `Rolle::wertart`; daß Rolle
-  und Kanal zusammenpassen, prüft der Stimmigkeitstrichter.
-- **Raum** — Gruppierung für die Anzeige, frei benennbar und sortierbar.
-- **Gruppe** — geräteübergreifend, z. B. "alle Rollladen Südseite". n:m; der
-  Name ist global eindeutig, denn eine Gruppe steht in keinem Raum. Siehe
-  "Gruppen: ein Befehl je Gerät".
-- **Verknüpfung** — ein Eingang schaltet einen Ausgang, n:m. Je Verknüpfung
-  wählbar: **Taster** (schaltet bei der steigenden Flanke um) oder **Schalter**
-  (schaltet bei jeder Änderung um, in beide Richtungen). Verknüpft wird nur,
-  was benannt ist; die Verknüpfung hängt an der Zuordnungszeile und nicht am
-  Namen, deshalb überlebt sie ein Umbenennen.
-- **Wandtaster auf einem Antrieb** — ein Eingang fährt ein **Gerät** in eine
-  Richtung (`auf` oder `ab`). Eigene Zeile und eigene Tabelle, weil ein
-  Fahrausgang gefahren und nicht geschaltet wird; eine Eingangsart gibt es
-  dort nicht, die Geste *ist* die Tasterlogik. Derselbe Taster fährt denselben
-  Antrieb in höchstens eine Richtung.
-- **Szene** — benannter Satz von Zielzuständen, ein Ziel je Gerät. Was nicht
-  darin steht, lässt sie in Ruhe. Siehe "Szenen: viele unabhängige Wünsche".
-- **Zeitplan** — eine Zeit und ein Ziel: Gerät, Gruppe oder Szene. Die Zeit ist
-  eine feste Uhrzeit oder ein Sonnenereignis mit Versatz, dazu die Wochentage.
-  Genau ein Ziel je Zeitplan, erzwungen über einen `CHECK`; ein gelöschtes Ziel
-  nimmt seinen Zeitplan mit. Siehe "Zeitpläne: eine Befehlsquelle mit einer Uhr".
-- **Standort** — Breite und Länge der Anlage, eine Zeile oder keine. Ohne ihn
-  gibt es keine Sonnenzeiten und damit keinen Astro-Zeitplan.
-
-Alles davon legt der **Nutzer in der Oberfläche** an. Nichts davon steht im
-Code.
-
 ## Wie die Zuordnung entsteht
 
 Zwei Dinge gehören getrennt, und die Trennung trägt den ganzen Einrichtungs-
@@ -1268,9 +1387,10 @@ beim Start fehlt" weiter unten. Bei einer Abweichung gilt:
 ## Was bei einem Busausfall passiert
 
 Ein verlorener EtherCAT-Rahmen ist auf einem realen Bus ein normales Ereignis.
-Früher beendete er die Echtzeit-Schleife und damit den Prozess — im Haus fiel
-jedes Relais, nicht wegen der Störung, sondern weil danach niemand mehr die
-Klemmen bediente. Heute gilt:
+Ihn wie einen Fehler zu behandeln — Echtzeit-Schleife beenden, Prozess beenden —
+ist die schlechteste aller Möglichkeiten: im Haus fiele jedes Relais, und zwar
+nicht wegen der Störung, sondern weil danach niemand mehr die Klemmen bedient.
+Statt dessen gilt:
 
 **Toleranz.** Fünf fehlgeschlagene Takte **in Folge** (rund 25 ms) werden
 hingenommen, erst danach gilt der Bus als gestört. Ein gelungener Takt setzt
@@ -1343,11 +1463,13 @@ Störungen.
 
 ## Wenn der Bus beim Start fehlt
 
-Derselbe Weg, dieselbe Leiter. Früher war das anders herum, und der Startfall
-war der schlimmere: fiel der Bus im Betrieb aus, überlebte der Prozess; fehlte
-er beim Start, starb er. Nach einem Stromausfall kommt aber genau das vor — der
-Rechner ist schneller oben als die Klemmen —, und dann steht der Bediener vor
-einer toten Adresse, obwohl er die Oberfläche gerade am dringendsten braucht.
+Derselbe Weg, dieselbe Leiter — und das ist die wichtigere Hälfte der Aussage.
+Es liegt nahe, die beiden Fälle verschieden zu behandeln: einen Ausfall im
+Betrieb aushalten, aber beim Start auf einer vorhandenen Strecke bestehen und
+sonst enden. Genau das wäre falsch herum. Nach einem Stromausfall ist der
+Rechner schneller oben als die Klemmen, der fehlende Bus beim Start ist also
+der häufigere Fall — und der Bediener stünde vor einer toten Adresse, obwohl er
+die Oberfläche gerade am dringendsten braucht.
 
 **Der Adapter öffnet sich verzögert.** `EtherCatQuelle::neu` fasst keine
 Hardware mehr an; Socket und TX/RX-Thread entstehen beim ersten `scannen`. Damit

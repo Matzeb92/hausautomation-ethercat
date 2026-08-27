@@ -114,11 +114,12 @@ Bedienung weggenommen und den Sollzustand verworfen.
 
 ### Was den Dienst beendet und was nicht
 
-Dieselbe Regel gilt seither auch **beim Start**. Früher war das anders herum,
-und der Startfall war der schlimmere: fiel der Bus im Betrieb aus, überlebte
-der Prozess; fehlte er beim Start, starb er. Nach einem Stromausfall kommt aber
-genau das vor — der Rechner ist schneller oben als die Klemmen —, und der
-Bediener stand dann vor einer toten Adresse ohne jeden Hinweis.
+Dieselbe Regel gilt auch **beim Start**, und das ist nicht selbstverständlich.
+Es läge nahe, beim Start strenger zu sein als im Betrieb: einen Ausfall
+aushalten, aber auf einer vorhandenen Strecke bestehen und sonst enden. Nach
+einem Stromausfall ist der Rechner jedoch schneller oben als die Klemmen — der
+fehlende Bus beim Start ist der häufigere Fall —, und der Bediener stünde dann
+vor einer toten Adresse ohne jeden Hinweis.
 
 | Fall | Der Prozess … | Warum |
 | --- | --- | --- |
@@ -398,6 +399,18 @@ unberührt — nur die MAC-Adresse ändert sich.
 ---
 
 ## Ausliefern und Aktualisieren
+
+> **Dieser Abschnitt beschreibt NixOS.** Von hier an bis „Regeln" stehen
+> `nixos-rebuild`, Flakes und ein NixOS-Modul; so wird die Anlage des Autors
+> betrieben, und dort sind die Zusagen geprüft.
+>
+> **Auf jeder anderen systemd-Distribution geht es genauso**, nur von Hand: die
+> Unit steht vollständig und mit allen Begründungen oben unter „Betrieb als
+> systemd-Dienst", das Sicherungsskript liegt als `nix/sicherung.sh` bei, und
+> gebaut wird mit `cargo build --release`. Was NixOS beisteuert, ist das
+> Zusammenstecken und das Zurückrollen — nicht der Dienst selbst. Wer Debian
+> oder Arch fährt, liest hier die Absicht und legt Unit, Timer und Benutzer
+> selbst an.
 
 ### Weg
 
@@ -1101,9 +1114,10 @@ Adresse als Allererstes — vor der Datenbank, vor der Quelle, vor dem Scan. Ein
 zweiter Prozess auf demselben Port scheitert daran und endet, **bevor** er den
 Strang durch INIT nach OP fährt und dabei im ganzen Haus die Ausgänge umlegt.
 
-Früher belegte erst der Webserver die Adresse, und das war zu spät: der
-Portkonflikt fiel auf, als der Schaden schon angerichtet war. Eine Warnung in
-der Anleitung liest niemand im falschen Moment.
+Die Reihenfolge ist dabei der ganze Punkt. Belegte erst der Webserver die
+Adresse — die naheliegende Stelle, denn dort gehört der Port hin —, käme der
+Riegel zu spät: der Portkonflikt fiele auf, wenn der Schaden schon angerichtet
+ist. Und eine Warnung in der Anleitung liest niemand im falschen Moment.
 
 Der Riegel greift nur bei gleicher Adresse. Wer dem Entwicklungslauf mit
 `--adresse` einen anderen Port gibt und `--mock` vergisst, umgeht ihn.
@@ -1120,7 +1134,7 @@ braucht dauerhaft ein wenig Aufmerksamkeit von genau einer Person.
 Deshalb muss dokumentiert bleiben — und zwar so, dass man sich **nach einem
 Jahr ohne Kontakt** wieder hineinfindet:
 
-- **Im Repo**: `CLAUDE.md` und `docs/` — Architektur, Regeln, Begründungen.
+- **Im Repo**: `docs/regeln.md` und `docs/` — Architektur, Regeln, Begründungen.
 - **Außerhalb des Repos**: die Anlagendokumentation. Welcher Kanal hängt an
   welcher Lampe, wo läuft welches Kabel, Klemmenreihen im Verteiler, Fotos.
   Das gehört nicht in Git, sondern dorthin, wo man es im Keller am Telefon

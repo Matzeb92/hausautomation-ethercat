@@ -32,7 +32,7 @@ use ha_kern::zustandsabbild::{Schreibrecht, Zustandsabbild};
 /// Wie lange beide Ausgaenge eines Paares stromlos sein muessen, bevor die
 /// Gegenrichtung anziehen darf.
 ///
-/// Sicherheitsregel 2 aus `CLAUDE.md`. Der Motor laeuft nach dem Abschalten
+/// Sicherheitsregel 2 aus `docs/regeln.md`. Der Motor laeuft nach dem Abschalten
 /// noch aus; ihn in dieser Zeit gegen die eigene Drehrichtung zu bestromen,
 /// belastet Getriebe und Wendeschuetz. Fest verdrahtet und nicht je Geraet
 /// einstellbar: es gibt keinen Antrieb, dem eine halbe Sekunde schadet, und
@@ -97,7 +97,7 @@ struct Sollstand {
 /// stellen und keinen vergessenen Sonderfall, aus dem zwei gegenlaeufige
 /// Ausgaenge zugleich anziehen koennten — der Zustand ist nicht hinschreibbar.
 ///
-/// Erzwungen ist sie damit genau dort, wo `CLAUDE.md` es verlangt: beim
+/// Erzwungen ist sie damit genau dort, wo `docs/regeln.md` es verlangt: beim
 /// Schreiben ins Prozessabbild. [`Sicherheitsschicht::sollwert`] ist das, was
 /// der Zyklus hinunterschreibt, und sie beantwortet beide Ausgaenge eines
 /// Paares aus **diesem einen** Feld.
@@ -1382,7 +1382,7 @@ mod tests {
         }
     }
 
-    /// Die drei Sicherheitsregeln aus `CLAUDE.md`, die mit dem Rollladen zum
+    /// Die drei Sicherheitsregeln aus `docs/regeln.md`, die mit dem Rollladen zum
     /// ersten Mal gelten: Richtungsverriegelung, Umschaltpause,
     /// Abschaltgrenze.
     ///

@@ -1,10 +1,21 @@
 # Phasenplan
 
-Grundregel: **Phase 1 bleibt bewusst brutal klein.** Keine Vorgriffe auf
-spätere Phasen, außer dort, wo das Datenmodell es ohnehin vorsehen muss.
+**Wo das System heute steht:** die Phasen 1 bis 5 sind gebaut und im Betrieb.
+Offen sind Wetter- und Windautomatik, DALI, Historie und Diagramme sowie
+weitere Quellen-Adapter — alles aus Phase 6 und der ausdrücklich
+abgetrennten Windautomatik. Die **Bekannten Lücken** am Ende dieses Dokuments
+sind der Ort, an dem steht, was das System noch nicht einhält.
 
-Jede Phase gilt erst als fertig, wenn ihr Abnahmekriterium erfüllt ist —
-und der Nutzer sie eine Woche im Alltag benutzt hat.
+**Wie dieses Dokument zu lesen ist.** Es ist ein Plan und keine Beschreibung
+des heutigen Standes. Was hier über eine Phase steht, galt, als sie anstand;
+die Abschnitte behalten diese Zeitform, weil an ihnen die Begründungen hängen.
+Wer wissen will, was die Anlage *kann*, liest die README und
+`docs/architektur.md` — nicht diese Tabelle.
+
+Grundregel bei jedem Schnitt: **eine Phase bleibt bewusst brutal klein.** Keine
+Vorgriffe auf spätere Phasen, außer dort, wo das Datenmodell es ohnehin
+vorsehen muss. Jede Phase gilt erst als fertig, wenn ihr Abnahmekriterium
+erfüllt ist — und der Nutzer sie eine Woche im Alltag benutzt hat.
 
 | Phase | Inhalt | Fertig, wenn |
 |---|---|---|
@@ -61,6 +72,11 @@ an einer einzigen Flanke auseinandergehalten werden, steht in
 `docs/architektur.md`, Abschnitt "Wandtaster auf Antrieben".
 
 ## Was in Phase 1 ausdrücklich NICHT gebaut wird
+
+**Historisch — dieser Abschnitt beschreibt den Schnitt von Phase 1, nicht den
+heutigen Stand.** Alles hier Aufgezählte gibt es inzwischen; es kam mit den
+Phasen 2 bis 5. Der Abschnitt bleibt stehen, weil die Begründung darunter die
+wichtigere Hälfte ist.
 
 - Keine Rollladen-Logik (nur die Datenstruktur darf sie vorsehen)
 - Keine Szenen, Gruppen, Zeitpläne
