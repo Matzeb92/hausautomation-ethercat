@@ -2828,15 +2828,15 @@ async fn ein_eingetragener_standort_liefert_die_sonnenzeiten_von_heute() {
         &aufbau.router(),
         "PUT",
         "/api/standort",
-        Some(json!({"breite": 51.3397, "laenge": 12.3731})),
+        Some(json!({"breite": 52.5200, "laenge": 13.4050})),
     )
     .await;
     assert_eq!(kode, StatusCode::NO_CONTENT);
 
     let (kode, inhalt) = anfragen(&aufbau.router(), "GET", "/api/standort", None).await;
     assert_eq!(kode, StatusCode::OK);
-    assert_eq!(inhalt["breite"], json!(51.3397));
-    assert_eq!(inhalt["laenge"], json!(12.3731));
+    assert_eq!(inhalt["breite"], json!(52.5200));
+    assert_eq!(inhalt["laenge"], json!(13.4050));
 
     // Zwei Uhrzeiten der Form HH:MM. Welche, hängt vom Tag ab, an dem der Test
     // läuft — die Rechnung selbst steht in `ha_geraete::astro` und wird dort
@@ -3201,7 +3201,7 @@ async fn ein_astro_zeitplan_ohne_standort_nennt_seinen_grund() {
         &aufbau.router(),
         "PUT",
         "/api/standort",
-        Some(json!({ "breite": 51.3397, "laenge": 12.3731 })),
+        Some(json!({ "breite": 52.5200, "laenge": 13.4050 })),
     )
     .await;
     let (kode, _) = anfragen(

@@ -2749,8 +2749,8 @@ struct StandortWunsch {
 ///
 /// # Warum das Deuten im Browser steht
 ///
-/// Weil es Eingabehilfe ist und keine Fachregel: „51.3397, 12.3731" aus einer
-/// Kartenanwendung, „51,3397 12,3731" mit Komma, Grad und Minuten mit
+/// Weil es Eingabehilfe ist und keine Fachregel: „52.5200, 13.4050" aus einer
+/// Kartenanwendung, „52,5200 13,4050" mit Komma, Grad und Minuten mit
 /// Himmelsrichtung. Was davon jemand einfuegt, aendert nichts an dem, was die
 /// Anlage speichert — und die Schnittstelle bleibt zwei Zahlen und nicht ein
 /// Textfeld, dessen Deutung zwei Stellen kennen muessten.

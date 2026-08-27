@@ -1919,11 +1919,11 @@ fn der_standort_ueberlebt_das_schreiben_und_wird_ersetzt() {
     let mut konfiguration =
         Konfiguration::im_speicher(Konfiguration::ohne_pruefung()).expect("Datenbank");
     konfiguration
-        .standort_setzen(51.3397, 12.3731, JETZT)
+        .standort_setzen(52.5200, 13.4050, JETZT)
         .expect("setzen");
     assert_eq!(
         konfiguration.standort().expect("lesen"),
-        Some((51.3397, 12.3731))
+        Some((52.5200, 13.4050))
     );
 
     // Ein zweiter Standort ersetzt den ersten, statt eine zweite Zeile
@@ -2022,12 +2022,12 @@ fn der_versatz_zur_weltzeit_ist_eine_zeitzone() {
 #[test]
 fn der_standort_reist_in_der_sicherung_mit() {
     let (mut quell, _) = benannte_anlage();
-    quell.standort_setzen(51.3397, 12.3731, JETZT).expect("setzen");
+    quell.standort_setzen(52.5200, 13.4050, JETZT).expect("setzen");
     let sicherung = quell.exportieren().expect("exportieren");
 
     let (mut ziel, _) = benannte_anlage();
     ziel.importieren(&sicherung).expect("importieren");
-    assert_eq!(ziel.standort().expect("lesen"), Some((51.3397, 12.3731)));
+    assert_eq!(ziel.standort().expect("lesen"), Some((52.5200, 13.4050)));
 
     // Und eine Sicherung ohne Standort nimmt den vorhandenen mit: sie ersetzt
     // die Konfiguration als Ganzes.
@@ -2169,7 +2169,7 @@ fn der_stand_traegt_die_zeitplaene_und_den_standort() {
         .zeitplan_anlegen(&zeitplan_um("Abends", 20, geraet))
         .expect("anlegen");
     konfiguration
-        .standort_setzen(51.3397, 12.3731, JETZT)
+        .standort_setzen(52.5200, 13.4050, JETZT)
         .expect("setzen");
 
     let stand = konfiguration.stand().expect("Stand");

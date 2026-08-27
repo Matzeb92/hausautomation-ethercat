@@ -1009,12 +1009,12 @@ function koordinatenGleich(eingabe, breite, laenge) {
 }
 
 pruefen("Koordinaten kommen in jeder Schreibweise an, in der man sie einfügt", () => {
-  koordinatenGleich("51.3397, 12.3731", 51.3397, 12.3731);
-  koordinatenGleich("51,3397 12,3731", 51.3397, 12.3731);
-  koordinatenGleich("51.3397° N, 12.3731° E", 51.3397, 12.3731);
-  koordinatenGleich("N 51° 20.382' E 12° 22.386'", 51.3397, 12.3731);
-  koordinatenGleich("51°20'23\"N 12°22'23\"E", 51.3397, 12.3731);
-  koordinatenGleich("51.3397 12.3731", 51.3397, 12.3731);
+  koordinatenGleich("52.5200, 13.4050", 52.5200, 13.4050);
+  koordinatenGleich("52,5200 13,4050", 52.5200, 13.4050);
+  koordinatenGleich("52.5200° N, 13.4050° E", 52.5200, 13.4050);
+  koordinatenGleich("N 52° 31.200' E 13° 24.300'", 52.5200, 13.4050);
+  koordinatenGleich("52°31'12\"N 13°24'18\"E", 52.5200, 13.4050);
+  koordinatenGleich("52.5200 13.4050", 52.5200, 13.4050);
 });
 
 pruefen("Süd und West sind negativ", () => {
@@ -1028,9 +1028,9 @@ pruefen("Süd und West sind negativ", () => {
 pruefen("Was sich nicht eindeutig deuten läßt, wird abgewiesen", () => {
   for (const eingabe of [
     "",
-    "Leipzig",
-    "51.3397",
-    "51.3397, 12.3731, 42",
+    "Berlin",
+    "52.5200",
+    "52.5200, 13.4050, 42",
     "95, 12",
     "51, 200",
     "-51 N, 12 E",

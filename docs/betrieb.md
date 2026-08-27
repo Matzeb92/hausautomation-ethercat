@@ -423,6 +423,40 @@ sudo nixos-rebuild switch --rollback
 # oder im Bootmenue eine aeltere Generation waehlen
 ```
 
+### Ein getrennter Auscheckstand für den Betrieb
+
+`nix/paket.nix` filtert seine Quellen nach Pfaden, nicht nach Git. Was im
+importierten Verzeichnis liegt, geht beim nächsten `switch` live — auch
+Uncommittetes. Für den Betrieb gehört deshalb ein eigener Auscheckstand an
+einen festen Ort (`/var/src/hausautomation`), getrennt von dem Verzeichnis, in
+dem entwickelt wird.
+
+Ausgerollt wird dann so:
+
+```bash
+git push                                                   # im Arbeitsbaum
+sudo git -C /var/src/hausautomation fetch origin
+sudo git -C /var/src/hausautomation reset --hard origin/master
+sudo git -C /var/src/hausautomation log --oneline -1       # was liegt jetzt da?
+sudo nixos-rebuild switch
+```
+
+`reset --hard` und nicht `pull`: der Auscheckstand ist ein Abbild, kein
+Arbeitsplatz. Wer dort von Hand etwas ändert, will das beim nächsten Ausrollen
+verlieren — sonst läuft im Haus etwas, das in keinem Commit steht.
+
+### Wenn der Dienst nicht startet
+
+```bash
+systemctl status hausautomation
+sudo systemctl start hausautomation
+journalctl -u hausautomation -n 30 --no-pager
+```
+
+Die Meldung im Journal sagt, welcher der Fälle aus der Tabelle unter
+"Betrieb als systemd-Dienst" vorliegt — belegte Adresse, fehlende Karte,
+fehlende Rechte. Was welche Meldung bedeutet, steht dort.
+
 ### Die Oberfläche steckt im Binary
 
 `web/oberflaeche/` wird beim Übersetzen eingebettet. Der Betriebsstand ist

@@ -2,16 +2,19 @@
 
 ## Topologie
 
-Ein EtherCAT-Segment, sternförmig verzweigt:
+Ein EtherCAT-Segment, sternförmig verzweigt. Als Beispiel eine Anlage mit
+einem Hauptverteiler und zwei Unterverteilern — die eigene sieht anders aus,
+das Muster bleibt:
 
 ```
 Mini-PC ── Hauptverteiler
-             ├─ EK1100 + Klemmen (Erdgeschoss)
-             ├─ EK1122 ──→ Unterverteiler OG (EK1100 + Klemmen)
-             ├─ EK1122 ──→ Unterverteiler Keller
+             ├─ EK1100 + Klemmen (Verteiler A)
+             ├─ EK1122 ──→ Unterverteiler B (EK1100 + Klemmen)
+             ├─ EK1122 ──→ Unterverteiler C (EK1100 + Klemmen)
              └─ EK1122 ──→ frei fuer spaeter
 ```
 
+- **EK1100** = Buskoppler. Er beginnt einen Klemmenstrang und speist ihn.
 - **EK1122** = 2-Port-Abzweig, an beliebiger Stelle im Klemmenstrang,
   ermöglicht Sterntopologie. Mehrere davon = modularer Sternverteiler.
 - **EK1110** = reine Verlängerung ohne Abzweig (E-Bus → 100BASE-TX).

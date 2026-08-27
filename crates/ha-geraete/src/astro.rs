@@ -249,10 +249,10 @@ pub fn am_tag(
 mod tests {
     use super::*;
 
-    /// Leipzig, wie es in einer Kartenanwendung steht.
-    const LEIPZIG: Ort = Ort {
-        breite: 51.3397,
-        laenge: 12.3731,
+    /// Berlin, wie es in einer Kartenanwendung steht.
+    const BERLIN: Ort = Ort {
+        breite: 52.5200,
+        laenge: 13.4050,
     };
 
     /// Der Aequator — dort ist der Tag das ganze Jahr ueber gleich lang.
@@ -295,11 +295,11 @@ mod tests {
     }
 
     #[test]
-    fn leipzig_ueber_das_jahr() {
+    fn berlin_ueber_das_jahr() {
         // Vier Tage, die den Jahresgang aufspannen. Die Uhrzeiten halten den
         // heutigen Stand fest; die **Tageslaenge** daneben ist die Probe, die
         // ohne fremde Tabelle auskommt: sie folgt allein aus der Breite, und
-        // 51,3° ergeben zur Sonnenwende gut 16 1/2 gegen knapp 8 Stunden. Am
+        // 52,5° ergeben zur Sonnenwende knapp 17 gegen gut 7 1/2 Stunden. Am
         // Aequinoktium sind es ueber zwoelf Stunden und nicht genau zwoelf —
         // das ist die Refraktion, wegen der die Sonne noch scheint, wenn sie
         // geometrisch schon unter dem Horizont steht.
@@ -309,17 +309,17 @@ mod tests {
         // Fehler, sondern das Wetter.
         let faelle = [
             // Monat, Tag, Versatz, Aufgang, Untergang, Tageslaenge in Minuten
-            (6, 21, 2, (4, 54), (21, 30), 996),
-            (12, 21, 1, (8, 12), (16, 4), 471),
-            (3, 21, 1, (6, 11), (18, 25), 733),
-            (9, 23, 2, (6, 58), (19, 6), 728),
+            (6, 21, 2, (4, 43), (21, 33), 1010),
+            (12, 21, 1, (8, 14), (15, 53), 459),
+            (3, 21, 1, (6, 6), (18, 21), 734),
+            (9, 23, 2, (6, 53), (19, 2), 728),
         ];
 
         for (monat, tag_im_monat, versatz, auf_soll, unter_soll, laenge_soll) in faelle {
             let anker = mittags(tag(2026, monat, tag_im_monat), versatz);
-            let auf = sonnenereignis(anker, LEIPZIG, Sonnenereignis::Aufgang).expect("Aufgang");
+            let auf = sonnenereignis(anker, BERLIN, Sonnenereignis::Aufgang).expect("Aufgang");
             let unter =
-                sonnenereignis(anker, LEIPZIG, Sonnenereignis::Untergang).expect("Untergang");
+                sonnenereignis(anker, BERLIN, Sonnenereignis::Untergang).expect("Untergang");
 
             assert_eq!(
                 uhrzeit(auf, versatz),
@@ -347,9 +347,9 @@ mod tests {
         // der Formel muessen dafuer stimmen.
         for (monat, tag_im_monat) in [(2, 11), (5, 15), (8, 21), (11, 3)] {
             let anker = mittags(tag(2026, monat, tag_im_monat), 1);
-            let auf = sonnenereignis(anker, LEIPZIG, Sonnenereignis::Aufgang).expect("Aufgang");
+            let auf = sonnenereignis(anker, BERLIN, Sonnenereignis::Aufgang).expect("Aufgang");
             let unter =
-                sonnenereignis(anker, LEIPZIG, Sonnenereignis::Untergang).expect("Untergang");
+                sonnenereignis(anker, BERLIN, Sonnenereignis::Untergang).expect("Untergang");
             let mitte = (auf + unter) / 2;
 
             // Wahrer Mittag = 12:00 Weltzeit, verschoben um die Laenge
@@ -362,7 +362,7 @@ mod tests {
                 _ => unreachable!(),
             };
             let erwartet = weltzeit_mitternacht(anker.max(auf)) + 12 * 3_600
-                - (LEIPZIG.laenge * 4.0 * 60.0) as i64
+                - (BERLIN.laenge * 4.0 * 60.0) as i64
                 - (zeitgleichung_minuten * 60.0) as i64;
 
             assert!(

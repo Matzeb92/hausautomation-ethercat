@@ -141,7 +141,7 @@ In `/etc/nixos/configuration.nix`, `pkgs` steht dort schon im Funktionskopf:
 
     # Gibt der Karte über ihre MAC-Adresse den festen Namen ethercat0 —
     # sonst hängt der Name an der USB-Portnummer. Ablesen: ip -o link show
-    netzwerkkarte.mac = "00:e0:4c:3d:5c:98";
+    netzwerkkarte.mac = "02:00:00:00:00:01";
   };
 ```
 
@@ -190,7 +190,7 @@ In der `flake.nix` des Zielsystems:
             enable = true;
             # Gibt der Karte über ihre MAC-Adresse den festen Namen
             # ethercat0 — sonst hängt der Name an der USB-Portnummer.
-            netzwerkkarte.mac = "00:e0:4c:3d:5c:98";
+            netzwerkkarte.mac = "02:00:00:00:00:01";
           };
         }
       ];

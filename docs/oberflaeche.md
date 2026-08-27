@@ -296,7 +296,7 @@ Licht —, wird abgewiesen: er löste jeden Abend aus und bewirkte nichts.
 #### Der Standort
 
 Steht über der Liste, denn ohne ihn gibt es keine Sonnenzeiten. **Ein Feld**,
-in das man einfügt, was aus der Karte kommt: `51.3397, 12.3731`, mit Komma
+in das man einfügt, was aus der Karte kommt: `52.5200, 13.4050`, mit Komma
 statt Punkt, mit Gradzeichen, mit Himmelsrichtung, in Grad und Minuten. Niemand
 tippt Koordinaten — er fügt sie ein, und zwei Zahlenfelder zwängen ihn, das von
 Hand auseinanderzunehmen.
@@ -308,9 +308,9 @@ falsche Uhrzeit, und die sieht echt aus.
 Darunter steht die Probe, und sie ist der eigentliche Punkt:
 
 ```
-51,3397° Nord · 12,3731° Ost
-Heute: Sonnenaufgang 06:05, Sonnenuntergang 20:20
-Ortszeit der Anlage: 21.08. 20:22 (UTC+2)
+52,5200° Nord · 13,4050° Ost
+Heute: Sonnenaufgang 05:58, Sonnenuntergang 20:19
+Ortszeit der Anlage: 21.08. 20:21 (UTC+2)
 ```
 
 Zwei vertauschte Zahlen oder ein falsches Vorzeichen ergeben keine Fehlermeldung,

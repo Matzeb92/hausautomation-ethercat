@@ -190,11 +190,11 @@ function tageszahl({ jahr, monat, tag }) {
  *
  * Angenommen wird deshalb alles davon:
  *
- * - `51.3397, 12.3731`
- * - `51,3397 12,3731`
- * - `51.3397° N, 12.3731° E`
- * - `N 51° 20.382' E 12° 22.386'`
- * - `51°20'23"N 12°22'23"E`
+ * - `52.5200, 13.4050`
+ * - `52,5200 13,4050`
+ * - `52.5200° N, 13.4050° E`
+ * - `N 52° 31.200' E 13° 24.300'`
+ * - `52°31'12"N 13°24'18"E`
  *
  * Liefert `{ breite, laenge }` oder `null`. **Nichts wird zurechtgebogen**: was
  * sich nicht eindeutig deuten laesst, wird abgewiesen, denn eine geratene
@@ -207,8 +207,8 @@ export function koordinatenDeuten(eingabe) {
   if (text === "") return null;
 
   // Ein Komma trennt oft die beiden Zahlen und ist zugleich das deutsche
-  // Dezimalzeichen. Unterschieden wird an der Ziffer dahinter: „51,3397,
-  // 12,3731" hat drei Kommas, und nur das mittlere trennt. Sicherer ist die
+  // Dezimalzeichen. Unterschieden wird an der Ziffer dahinter: „52,5200,
+  // 13,4050" hat drei Kommas, und nur das mittlere trennt. Sicherer ist die
   // Reihenfolge: erst Dezimalkommas zu Punkten machen, wenn es genau zwei
   // Zahlengruppen gibt.
   const teile = zahlenGruppen(text);

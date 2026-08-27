@@ -414,10 +414,10 @@ mod tests {
     use super::*;
     use crate::ortszeit::pruefuhr::Mitteleuropa;
 
-    /// Leipzig.
+    /// Berlin.
     const ORT: Ort = Ort {
-        breite: 51.3397,
-        laenge: 12.3731,
+        breite: 52.5200,
+        laenge: 13.4050,
     };
 
     fn tag(jahr: i32, monat: u8, tag: u8) -> Kalendertag {
@@ -757,8 +757,8 @@ mod tests {
             },
             Wochentage::ALLE,
         );
-        // Untergang am 21. August 2026 in Leipzig: 20:16 Ortszeit (siehe die
-        // Ankerwerte in `astro`). Dreissig Minuten davor ist 19:46.
+        // Untergang am 21. August 2026 in Berlin: 20:19 Ortszeit (siehe die
+        // Ankerwerte in `astro`). Dreissig Minuten davor ist 19:49.
         let ausloesung = zeitplan
             .ausloesung_am(&Mitteleuropa, Some(ORT), tag(2026, 8, 21))
             .expect("Ausloesung");
@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(Mitteleuropa.zerlegen(im_juni).expect("zerlegen").stunde, 21);
         assert_eq!(
             Mitteleuropa.zerlegen(im_dezember).expect("zerlegen").stunde,
-            16
+            15
         );
     }
 

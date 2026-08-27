@@ -1830,7 +1830,7 @@ async function standortUebernehmen(ereignis) {
     // Uhrzeit, und die sieht echt aus.
     melden(
       "Standort: die Eingabe lässt sich nicht als Koordinaten deuten — " +
-        "erwartet werden zwei Zahlen, etwa „51.3397, 12.3731“",
+        "erwartet werden zwei Zahlen, etwa „52.5200, 13.4050“",
       "fehler"
     );
     return;

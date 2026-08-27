@@ -98,7 +98,7 @@ in
       mac = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        example = "00:e0:4c:3d:5c:98";
+        example = "02:00:00:00:00:01";
         description = ''
           MAC-Adresse der EtherCAT-Karte. Ist sie gesetzt, bekommt die Karte
           ueber eine `systemd.link`-Regel den festen Namen aus
