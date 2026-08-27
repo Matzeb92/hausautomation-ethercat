@@ -644,7 +644,21 @@ pruefen("Ohne Datum gibt es keine Angabe", () => {
  * Zustand „nicht in der Szene", und der bleibt hier stehen.
  */
 
-const ANTRIEB = { fahrbar: true, antrieb: "rollladen.sued.auf", fahrdauer_ms: 20000 };
+/*
+ * Das Gerät kommt so aus `/api/geraete`. **Ein Antrieb ohne Position trägt
+ * immer einen Grund** — serverseitig ist beides ein Feld (`Positionslage` ist
+ * entweder `Bekannt(position)` oder `Unbekannt(grund)`), es gibt die
+ * Kombination „keine Position, kein Grund" also gar nicht. Die Behauptungen
+ * unten geben deshalb nie ein Gerät ohne `position_grund` hinein: das wäre ein
+ * Zustand, den die Anlage nicht herstellen kann, und was dabei herauskommt,
+ * sagt über die Oberfläche nichts aus.
+ */
+const ANTRIEB = {
+  fahrbar: true,
+  antrieb: "rollladen.sued.auf",
+  fahrdauer_ms: 20000,
+  position_grund: "nie-referenziert",
+};
 const LICHT = { fahrbar: false, verfuegbar: true, datenpunkte: { schalten: "licht.flur" } };
 
 pruefen("Eine bekannte Position wird zum Ziel", () => {
@@ -655,10 +669,15 @@ pruefen("Eine bekannte Position wird zum Ziel", () => {
   gleich(ziel.grund, undefined, "kein Grund");
 });
 
-pruefen("Eine unbekannte Position wird kein Ziel", () => {
-  const ziel = szenenziel(ANTRIEB, { position_prozent: null });
+/*
+ * **Der Grund steht da, nicht „unbekannt".** Eine Sammelmeldung zwaenge den
+ * Bediener zum Raten, ob er messen, referenzieren oder gar nichts tun muss —
+ * genau die Frage, die der `Positionsgrund` beantwortet.
+ */
+pruefen("Eine unbekannte Position wird kein Ziel und nennt den Grund", () => {
+  const ziel = szenenziel(ANTRIEB, { position_prozent: null, position_grund: "nie-referenziert" });
   gleich(ziel.art, undefined, "keine Art");
-  gleich(ziel.grund, "Position unbekannt", "Grund");
+  gleich(ziel.grund, "noch nie referenziert", "Grund");
 });
 
 /*
@@ -667,8 +686,60 @@ pruefen("Eine unbekannte Position wird kein Ziel", () => {
  * nicht liest, wartet auf etwas, das nie von selbst kommt.
  */
 pruefen("Ohne Fahrdauer nennt der Grund die Fahrdauer", () => {
-  const ohne = { ...ANTRIEB, fahrdauer_ms: null };
-  gleich(szenenziel(ohne, { position_prozent: null }).grund, "keine Fahrdauer eingetragen", "Grund");
+  // So meldet die Anlage diesen Fall: `fahrdauer_ms` leer und dazu der
+  // passende Grund. Nachgestellt an einer laufenden Anlage.
+  const ohne = { ...ANTRIEB, fahrdauer_ms: null, position_grund: "fahrdauer-fehlt" };
+  gleich(
+    szenenziel(ohne, { position_prozent: null, position_grund: "fahrdauer-fehlt" }).grund,
+    "Fahrdauer fehlt",
+    "Grund"
+  );
+});
+
+/*
+ * Der Live-Stand schlaegt die Geraeteliste. Sie steht im Kiosk tagelang; wird
+ * aus einer bekannten Position waehrend einer Busstoerung eine unbekannte, ist
+ * der frische Grund der richtige.
+ */
+pruefen("Der Live-Grund gilt vor dem aus der Geräteliste", () => {
+  const veraltet = { ...ANTRIEB, position_grund: "nie-referenziert" };
+  gleich(
+    szenenziel(veraltet, { position_prozent: null, position_grund: "fahrt-unterbrochen" }).grund,
+    "Fahrt wurde unterbrochen",
+    "Grund"
+  );
+});
+
+/*
+ * Der Rueckfall auf die Geraeteliste, wenn der Live-Kanal fuer diesen Antrieb
+ * noch nichts geliefert hat. Der Aufrufer gibt dann `null` — und `null` darf
+ * den Grund nicht verschlucken.
+ */
+pruefen("Ohne Live-Stand kommt der Grund aus der Geräteliste", () => {
+  gleich(
+    szenenziel(ANTRIEB, { position_prozent: null, position_grund: null }).grund,
+    "noch nie referenziert",
+    "Grund"
+  );
+});
+
+/*
+ * Die Zusage als Ganzes: **kein Grund, den die Anlage kennt, wird zur
+ * Sammelmeldung.** „unbekannt" bleibt dem Fall vorbehalten, in dem eine
+ * neuere Steuerung einen Grund schickt, den diese Oberflaeche nicht kennt.
+ */
+pruefen("Kein Grund der Anlage wird zur Sammelmeldung", () => {
+  for (const grund of [
+    "nie-referenziert",
+    "fahrdauer-fehlt",
+    "seit-neustart",
+    "fahrt-unterbrochen",
+    "fahrdauer-geaendert",
+  ]) {
+    const ziel = szenenziel({ ...ANTRIEB, position_grund: grund }, { position_prozent: null });
+    if (ziel.grund === "unbekannt") throw new Error(`${grund} wurde zur Sammelmeldung`);
+    if (!ziel.grund) throw new Error(`${grund} ergab gar keinen Grund`);
+  }
 });
 
 pruefen("Ein Antrieb ohne zugeordnete Kanäle wird kein Ziel", () => {
