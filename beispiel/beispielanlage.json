@@ -1,0 +1,822 @@
+{
+  "schema_version": 16,
+  "busse": [
+    {
+      "quellen_id": "mock",
+      "name": "Hausbus",
+      "art": "mock",
+      "schnittstelle": null,
+      "klemmen": [
+        {
+          "position": 1,
+          "hersteller": "Mock",
+          "typ": "EL1809",
+          "revision": 0,
+          "kanaele": [
+            {
+              "adresse": "mock.p1.k1",
+              "nummer": 1,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "taster.wohnzimmer.decke",
+              "bezeichnung": "Wandtaster Wohnzimmer"
+            },
+            {
+              "adresse": "mock.p1.k2",
+              "nummer": 2,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "taster.kueche.decke",
+              "bezeichnung": "Wandtaster Küche"
+            },
+            {
+              "adresse": "mock.p1.k3",
+              "nummer": 3,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "taster.flur.decke",
+              "bezeichnung": "Wandtaster Flur"
+            },
+            {
+              "adresse": "mock.p1.k4",
+              "nummer": 4,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k5",
+              "nummer": 5,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "taster.wohnzimmer.rollladen.auf",
+              "bezeichnung": "Wandtaster Rollladen auf"
+            },
+            {
+              "adresse": "mock.p1.k6",
+              "nummer": 6,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "taster.wohnzimmer.rollladen.ab",
+              "bezeichnung": "Wandtaster Rollladen ab"
+            },
+            {
+              "adresse": "mock.p1.k7",
+              "nummer": 7,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k8",
+              "nummer": 8,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k9",
+              "nummer": 9,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k10",
+              "nummer": 10,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k11",
+              "nummer": 11,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k12",
+              "nummer": 12,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k13",
+              "nummer": 13,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k14",
+              "nummer": 14,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k15",
+              "nummer": 15,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p1.k16",
+              "nummer": 16,
+              "richtung": "eingang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            }
+          ]
+        },
+        {
+          "position": 2,
+          "hersteller": "Mock",
+          "typ": "EL2008",
+          "revision": 0,
+          "kanaele": [
+            {
+              "adresse": "mock.p2.k1",
+              "nummer": 1,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "licht.wohnzimmer.decke",
+              "bezeichnung": "Deckenlicht Wohnzimmer"
+            },
+            {
+              "adresse": "mock.p2.k2",
+              "nummer": 2,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "licht.kueche.decke",
+              "bezeichnung": "Deckenlicht Küche"
+            },
+            {
+              "adresse": "mock.p2.k3",
+              "nummer": 3,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "licht.schlafzimmer.decke",
+              "bezeichnung": "Deckenlicht Schlafzimmer"
+            },
+            {
+              "adresse": "mock.p2.k4",
+              "nummer": 4,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "licht.flur.decke",
+              "bezeichnung": "Deckenlicht Flur"
+            },
+            {
+              "adresse": "mock.p2.k5",
+              "nummer": 5,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "rollladen.wohnzimmer.auf",
+              "bezeichnung": "Rollladen Wohnzimmer auf"
+            },
+            {
+              "adresse": "mock.p2.k6",
+              "nummer": 6,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "rollladen.wohnzimmer.ab",
+              "bezeichnung": "Rollladen Wohnzimmer ab"
+            },
+            {
+              "adresse": "mock.p2.k7",
+              "nummer": 7,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "rollladen.schlafzimmer.auf",
+              "bezeichnung": "Rollladen Schlafzimmer auf"
+            },
+            {
+              "adresse": "mock.p2.k8",
+              "nummer": 8,
+              "richtung": "ausgang",
+              "art": "digital",
+              "einheit": null,
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "rollladen.schlafzimmer.ab",
+              "bezeichnung": "Rollladen Schlafzimmer ab"
+            }
+          ]
+        },
+        {
+          "position": 3,
+          "hersteller": "Mock",
+          "typ": "EL4004",
+          "revision": 0,
+          "kanaele": [
+            {
+              "adresse": "mock.p3.k1",
+              "nummer": 1,
+              "richtung": "ausgang",
+              "art": "analog",
+              "einheit": "%",
+              "grenze_min": 0,
+              "grenze_max": 100000,
+              "datenpunkt": "licht.wohnzimmer.stehlampe",
+              "bezeichnung": "Stehlampe Wohnzimmer"
+            },
+            {
+              "adresse": "mock.p3.k2",
+              "nummer": 2,
+              "richtung": "ausgang",
+              "art": "analog",
+              "einheit": "%",
+              "grenze_min": 0,
+              "grenze_max": 100000,
+              "datenpunkt": "licht.kueche.arbeitsplatte",
+              "bezeichnung": "Arbeitsplatte Küche"
+            },
+            {
+              "adresse": "mock.p3.k3",
+              "nummer": 3,
+              "richtung": "ausgang",
+              "art": "analog",
+              "einheit": "%",
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p3.k4",
+              "nummer": 4,
+              "richtung": "ausgang",
+              "art": "analog",
+              "einheit": "%",
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            }
+          ]
+        },
+        {
+          "position": 4,
+          "hersteller": "Mock",
+          "typ": "EL3204",
+          "revision": 0,
+          "kanaele": [
+            {
+              "adresse": "mock.p4.k1",
+              "nummer": 1,
+              "richtung": "eingang",
+              "art": "analog",
+              "einheit": "°C",
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "fuehler.wohnzimmer",
+              "bezeichnung": "Temperaturfühler Wohnzimmer"
+            },
+            {
+              "adresse": "mock.p4.k2",
+              "nummer": 2,
+              "richtung": "eingang",
+              "art": "analog",
+              "einheit": "°C",
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": "fuehler.schlafzimmer",
+              "bezeichnung": "Temperaturfühler Schlafzimmer"
+            },
+            {
+              "adresse": "mock.p4.k3",
+              "nummer": 3,
+              "richtung": "eingang",
+              "art": "analog",
+              "einheit": "°C",
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            },
+            {
+              "adresse": "mock.p4.k4",
+              "nummer": 4,
+              "richtung": "eingang",
+              "art": "analog",
+              "einheit": "°C",
+              "grenze_min": null,
+              "grenze_max": null,
+              "datenpunkt": null,
+              "bezeichnung": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "raeume": [
+    {
+      "name": "Wohnzimmer",
+      "reihenfolge": 0
+    },
+    {
+      "name": "Küche",
+      "reihenfolge": 1
+    },
+    {
+      "name": "Schlafzimmer",
+      "reihenfolge": 2
+    },
+    {
+      "name": "Flur",
+      "reihenfolge": 3
+    }
+  ],
+  "geraete": [
+    {
+      "name": "Deckenlicht",
+      "art": "licht",
+      "raum": "Wohnzimmer",
+      "reihenfolge": 0,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "schalten": "licht.wohnzimmer.decke"
+      }
+    },
+    {
+      "name": "Stehlampe",
+      "art": "dimmbares_licht",
+      "raum": "Wohnzimmer",
+      "reihenfolge": 1,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "stellwert": "licht.wohnzimmer.stehlampe"
+      }
+    },
+    {
+      "name": "Rollladen Süd",
+      "art": "rollladen",
+      "raum": "Wohnzimmer",
+      "reihenfolge": 2,
+      "abschaltgrenze_ms": 40000,
+      "fahrdauer_ms": 22000,
+      "fahrdauer_herkunft": "hand",
+      "fahrdauer_seit": "2026-08-27",
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "ab": "rollladen.wohnzimmer.ab",
+        "auf": "rollladen.wohnzimmer.auf"
+      }
+    },
+    {
+      "name": "Temperatur",
+      "art": "temperatur",
+      "raum": "Wohnzimmer",
+      "reihenfolge": 3,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "messgroesse": "fuehler.wohnzimmer"
+      }
+    },
+    {
+      "name": "Deckenlicht",
+      "art": "licht",
+      "raum": "Küche",
+      "reihenfolge": 0,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "schalten": "licht.kueche.decke"
+      }
+    },
+    {
+      "name": "Arbeitsplatte",
+      "art": "dimmbares_licht",
+      "raum": "Küche",
+      "reihenfolge": 1,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "stellwert": "licht.kueche.arbeitsplatte"
+      }
+    },
+    {
+      "name": "Deckenlicht",
+      "art": "licht",
+      "raum": "Schlafzimmer",
+      "reihenfolge": 0,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "schalten": "licht.schlafzimmer.decke"
+      }
+    },
+    {
+      "name": "Rollladen",
+      "art": "rollladen",
+      "raum": "Schlafzimmer",
+      "reihenfolge": 1,
+      "abschaltgrenze_ms": 40000,
+      "fahrdauer_ms": 18000,
+      "fahrdauer_herkunft": "hand",
+      "fahrdauer_seit": "2026-08-27",
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "ab": "rollladen.schlafzimmer.ab",
+        "auf": "rollladen.schlafzimmer.auf"
+      }
+    },
+    {
+      "name": "Temperatur",
+      "art": "temperatur",
+      "raum": "Schlafzimmer",
+      "reihenfolge": 2,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "messgroesse": "fuehler.schlafzimmer"
+      }
+    },
+    {
+      "name": "Deckenlicht",
+      "art": "licht",
+      "raum": "Flur",
+      "reihenfolge": 0,
+      "abschaltgrenze_ms": 120000,
+      "fahrdauer_ms": null,
+      "fahrdauer_herkunft": null,
+      "fahrdauer_seit": null,
+      "von_hand_verstellbar": true,
+      "anzeige_einheit": null,
+      "roh_min": null,
+      "roh_max": null,
+      "anzeige_min": null,
+      "anzeige_max": null,
+      "umrechnung_herkunft": null,
+      "umrechnung_seit": null,
+      "rollen": {
+        "schalten": "licht.flur.decke"
+      }
+    }
+  ],
+  "verknuepfungen": [
+    {
+      "eingang": "taster.flur.decke",
+      "ausgang": "licht.flur.decke",
+      "art": "taster"
+    },
+    {
+      "eingang": "taster.kueche.decke",
+      "ausgang": "licht.kueche.decke",
+      "art": "taster"
+    },
+    {
+      "eingang": "taster.wohnzimmer.decke",
+      "ausgang": "licht.wohnzimmer.decke",
+      "art": "taster"
+    }
+  ],
+  "antriebsverknuepfungen": [
+    {
+      "eingang": "taster.wohnzimmer.rollladen.ab",
+      "geraet": "Rollladen Süd",
+      "raum": "Wohnzimmer",
+      "richtung": "ab"
+    },
+    {
+      "eingang": "taster.wohnzimmer.rollladen.auf",
+      "geraet": "Rollladen Süd",
+      "raum": "Wohnzimmer",
+      "richtung": "auf"
+    }
+  ],
+  "gruppen": [
+    {
+      "name": "Alle Lichter",
+      "reihenfolge": 0,
+      "mitglieder": [
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Wohnzimmer"
+        },
+        {
+          "geraet": "Stehlampe",
+          "raum": "Wohnzimmer"
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Küche"
+        },
+        {
+          "geraet": "Arbeitsplatte",
+          "raum": "Küche"
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Schlafzimmer"
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Flur"
+        }
+      ]
+    },
+    {
+      "name": "Alle Rollladen",
+      "reihenfolge": 1,
+      "mitglieder": [
+        {
+          "geraet": "Rollladen Süd",
+          "raum": "Wohnzimmer"
+        },
+        {
+          "geraet": "Rollladen",
+          "raum": "Schlafzimmer"
+        }
+      ]
+    }
+  ],
+  "szenen": [
+    {
+      "name": "Abend",
+      "reihenfolge": 0,
+      "schritte": [
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Wohnzimmer",
+          "art": "schalten",
+          "wert": 1
+        },
+        {
+          "geraet": "Stehlampe",
+          "raum": "Wohnzimmer",
+          "art": "schalten",
+          "wert": 1
+        },
+        {
+          "geraet": "Rollladen Süd",
+          "raum": "Wohnzimmer",
+          "art": "position",
+          "wert": 0
+        },
+        {
+          "geraet": "Rollladen",
+          "raum": "Schlafzimmer",
+          "art": "position",
+          "wert": 0
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Flur",
+          "art": "schalten",
+          "wert": 1
+        }
+      ]
+    },
+    {
+      "name": "Nachts",
+      "reihenfolge": 1,
+      "schritte": [
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Wohnzimmer",
+          "art": "schalten",
+          "wert": 0
+        },
+        {
+          "geraet": "Stehlampe",
+          "raum": "Wohnzimmer",
+          "art": "schalten",
+          "wert": 0
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Küche",
+          "art": "schalten",
+          "wert": 0
+        },
+        {
+          "geraet": "Arbeitsplatte",
+          "raum": "Küche",
+          "art": "schalten",
+          "wert": 0
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Schlafzimmer",
+          "art": "schalten",
+          "wert": 0
+        },
+        {
+          "geraet": "Deckenlicht",
+          "raum": "Flur",
+          "art": "schalten",
+          "wert": 0
+        }
+      ]
+    }
+  ],
+  "zeitplaene": [
+    {
+      "name": "Rollladen auf am Morgen",
+      "aktiv": true,
+      "zeitart": "uhr",
+      "stunde": 7,
+      "minute": 0,
+      "ereignis": null,
+      "versatz_minuten": null,
+      "tage": 31,
+      "zielart": "gruppe",
+      "ziel": "Alle Rollladen",
+      "raum": null,
+      "handlung_art": "fahren",
+      "handlung_wert": 1
+    },
+    {
+      "name": "Rollladen zu bei Sonnenuntergang",
+      "aktiv": true,
+      "zeitart": "astro",
+      "stunde": null,
+      "minute": null,
+      "ereignis": "untergang",
+      "versatz_minuten": 15,
+      "tage": 127,
+      "zielart": "gruppe",
+      "ziel": "Alle Rollladen",
+      "raum": null,
+      "handlung_art": "fahren",
+      "handlung_wert": 0
+    }
+  ],
+  "standort": {
+    "breite": 52.52,
+    "laenge": 13.405
+  }
+}

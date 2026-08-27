@@ -1,0 +1,11 @@
+# Die Entwurfsbilder und die Bildschirmfotos sind Dokumentation, kein Quelltext
+# — ohne diese Zeilen weist GitHub das Projekt als HTML-Vorhaben aus.
+web/entwurf/**   linguist-documentation
+docs/bilder/**   linguist-documentation
+
+# Die Weboberflaeche ist Quelltext dieses Projekts und keine mitgelieferte
+# Fremdbibliothek: sie soll in der Sprachstatistik und in Diffs auftauchen.
+web/oberflaeche/**  -linguist-vendored  -linguist-generated
+
+# PNG binaer behandeln, damit kein Zeilenendenumbau danebengeht.
+*.png  binary

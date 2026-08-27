@@ -1,325 +1,289 @@
-# Hausautomatisierung
+# Hausautomatisierung auf EtherCAT-Klemmen
 
-Selbst entwickeltes Hausautomatisierungs-System auf Basis von EtherCAT-Klemmen,
-bedient als Webanwendung ueber ein Touch-Panel. Rust im Hintergrund, SQLite fuer
-die Konfiguration, Betrieb als systemd-Dienst auf NixOS. Nur lokales Netz.
+Eine selbst gebaute Hausautomatisierung: Industrie-Klemmen von Beckhoff
+schalten Licht und fahren Rollladen, ein Rust-Dienst hält den Bus im
+Millisekundentakt, bedient wird alles im Browser auf einem Touch-Panel an der
+Wand. Die ganze Anlage wird **in der Oberfläche eingerichtet** — Bus scannen,
+Kanäle benennen, Räume und Geräte anlegen —, ohne eine Zeile Code und ohne
+Handarbeit an Konfigurationsdateien. Es gibt keine Cloud, keinen Fernzugriff
+und keine Fremdkonten: das System läuft im eigenen Netz, oder es läuft nicht.
 
-Die Regeln des Projekts stehen in `CLAUDE.md`, die Hintergruende in `docs/`.
+**Ohne Hardware ausprobierbar.** Ein Mock-Modus bringt einen simulierten Bus
+mit; die vollständige Oberfläche läuft damit auf jedem Rechner. Siehe
+„[In fünf Minuten zum Laufen](#in-fünf-minuten-zum-laufen)".
 
-## Stand
+---
 
-Phase 1. Buszyklus, EtherCAT-Adapter, Mock, Konfiguration in SQLite, REST und
-WebSocket sowie die Weboberflaeche stehen. Bedient wird im Browser unter
-`http://<adresse>:8080` — Bedienseite und Konfiguration. Ein Busausfall bringt
-die Anlage nicht mehr um: der Takt laeuft weiter, und der Adapter holt sich den
-Bus selbst zurueck.
+## ⚠️ Bevor Sie etwas anschließen
 
-Der Dauerbetrieb ist eingerichtet — Paket, NixOS-Modul, fester
-Schnittstellenname und taegliche Sicherung; siehe "Betrieb im Haus".
+- **230 V gehört in die Hand einer Elektrofachkraft.** Das Verdrahten von
+  Verteilern, Leuchten und Antrieben ist eine Arbeit, für die es eine
+  Ausbildung gibt. Diese Software ersetzt sie nicht und macht sie nicht
+  einfacher.
+- **Das System ist kein Ersatz für sicherheitsgerichtete Technik.** Keine
+  Brandmeldung, keine Einbruchmeldung, kein Not-Aus, keine Funktion nach
+  IEC 61508 oder EN ISO 13849. Es ist nicht dafür gebaut, nicht dafür geprüft
+  und nicht dafür zugelassen.
+- **Kein Fernzugriff vorgesehen.** Kein TLS, keine Anmeldung gegenüber dem
+  Internet. Die PIN schützt die Konfiguration gegen Fehlgriffe im Haushalt,
+  nicht gegen Angreifer. Wer das Gerät aus dem Internet erreichbar macht,
+  handelt gegen die Bauart dieses Systems.
 
-Rollladen, Dimmen und die Diagnoseansicht kommen mit ihren Phasen. Siehe
-`docs/phasen.md`.
+Ausführlich, mit dem, was die Software zusagt und was sie ausdrücklich nicht
+ersetzt: **[SICHERHEIT.md](SICHERHEIT.md)**. Bitte vor dem ersten Einsatz an
+echter Hardware lesen.
 
-## Weboberflaeche
+---
 
-Die Oberflaeche liegt als Quelltext unter `web/oberflaeche/` und wird beim
-Uebersetzen ins Binary eingebettet. **Kein Bauvorgang, kein node, kein
-Paketverwalter** — reines HTML, CSS und ES-Module. `cargo build` bleibt der
-einzige Bauvorgang im Projekt; nach einer Aenderung an der Oberflaeche uebersetzt
-Cargo `ha-api` von selbst neu.
+## So sieht es aus
 
-Die verbindlichen Gestaltungsvorgaben stehen in `docs/gestaltung.md`, die
-Entwurfsbilder unter `web/entwurf/` (nicht ausgeliefert).
+Die Bedienseite — Szenen, Zentralschalter, Gruppen, dann die Räume, unten die
+Zeitpläne. Alle Bilder stammen aus dem Mock-Modus mit der mitgelieferten
+Beispielanlage; die Temperaturen stehen auf 0 °C, weil der simulierte Bus
+seine analogen Eingänge auf null hält.
 
-## Entwicklungsumgebung
+![Die Bedienseite](docs/bilder/bedienung.png)
+
+Dieselbe Seite im hellen Thema — umgeschaltet wird oben rechts, die Wahl bleibt
+erhalten.
+
+![Die Bedienseite im hellen Thema](docs/bilder/bedienung-hell.png)
+
+Das Einmessen: jeder gefundene Kanal lässt sich hier einzeln schalten — auch
+bevor er einen Namen hat. Erst sehen, welche Lampe angeht, dann benennen.
+
+![Klemmen und Kanäle](docs/bilder/einmessen.png)
+
+Geräte anlegen: ein Name, eine Art, ein Raum, und die Datenpunkte, auf denen
+das Gerät sitzt. Ein Antrieb bekommt hier auch seine Fahrdauer und seine
+Abschaltgrenze.
+
+![Lichter, Schalter, Geräte](docs/bilder/geraete.png)
+
+Die Diagnoseansicht zeigt den Bus so, wie er wirklich ist: Takte, verspätete
+Takte, längste Taktlücke, jedes Gerät an seiner Position, jeder Kanal mit
+seinem Wert.
+
+![Diagnose](docs/bilder/diagnose.png)
+
+---
+
+## Was man an Hardware braucht
+
+**Für den Mock-Modus: nichts.** Ein Rechner mit Rust genügt, siehe unten.
+
+Für eine echte Anlage:
+
+| Teil | Was es sein muss |
+|---|---|
+| Rechner | Ein Mini-PC, der durchläuft. x86-64 oder aarch64, Linux. Lüfterlos ist angenehm, Pflicht ist es nicht. |
+| Netzwerkport | **Ein zweiter, exklusiver Port für EtherCAT.** Kein Switch, kein Router in der Strecke — direkt vom Rechner auf den ersten Koppler. Der eingebaute Port bleibt fürs Heimnetz. |
+| Koppler | Ein EK1100 je Verteiler. Er beginnt einen Klemmenstrang und speist ihn. |
+| Klemmen | Digitale Ausgänge (EL2008) für Licht und Antriebe, digitale Eingänge (EL1809, EL1008) für Wandtaster, analoge Ausgänge (EL4004) fürs Dimmen, analoge Eingänge (EL3204) für Temperaturen. |
+| Abzweige | EK1122, wenn es mehr als einen Verteiler gibt. |
+| Endkappe | EL9011. Zwingend, sonst ist der E-Bus offen. |
+| Panel | Irgendein Tablet oder Touch-Display mit einem Browser. Die Oberfläche ist eine gewöhnliche Webseite. |
+
+Für Rollladen kommt zwischen Klemme und Motor ein **mechanisch verriegeltes
+Koppelrelaispaar**. Warum das kein Sparpotenzial ist, steht in
+[`docs/hardware.md`](docs/hardware.md) unter „Warum Rollladen über EL2008 statt
+EL2722": die Richtungsverriegelung liegt damit doppelt vor, in der Software und
+in der Hardware, und eine von beiden darf ausfallen.
+
+Welche Klemmentypen das System heute kennt, steht in
+[`crates/ha-klemmen/src/beckhoff/`](crates/ha-klemmen/src/beckhoff/) — eine
+Datei je Typ. Ein fehlender Typ ist kein Hindernis, sondern eine kleine
+Ergänzung: siehe [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## In fünf Minuten zum Laufen
+
+Ohne Klemmen, ohne Schaltschrank, ohne besondere Rechte.
+
+### 1. Holen und bauen
+
+Mit Nix — das ist der Weg, den das Projekt selbst geht:
 
 ```sh
-nix develop
+git clone <adresse-dieses-repos> hausautomation
+cd hausautomation
+nix develop          # Rust-Toolchain und die Systembibliotheken
+cargo build
 ```
 
-Liefert Rust-Toolchain (rustc, cargo, clippy, rustfmt, rust-analyzer) sowie
-libpcap und libudev, die der EtherCAT-Master braucht.
+Ohne Nix genügt eine gewöhnliche Rust-Installation ab 1.75 (`rustup`) sowie
+`pkg-config`, `libpcap` und `libudev` aus der Paketverwaltung der Distribution.
+Es gibt **keinen zweiten Bauvorgang**: die Weboberfläche ist reines HTML, CSS
+und ES-Module und wird beim Übersetzen ins Binary eingebettet. Kein node, kein
+Bundler, kein Paketverwalter.
 
-## Startbefehle
+### 2. Starten
 
 ```sh
-cargo build                              # alles bauen
-cargo test                               # alle Tests
-cargo clippy --all-targets               # Lint
-cargo fmt                                # formatieren
-
-cargo run -p ha-dienst -- --mock         # im Mock-Modus starten
-cargo run -p ha-dienst -- --schnittstelle ethercat0   # auf echter Hardware
+cargo run -p ha-dienst -- --mock
 ```
 
-Laeuft der Dienst, gehoert vor einen Lauf an echter Hardware ein
-`sudo systemctl stop hausautomation` — siehe "Dienst und Entwicklungslauf
-gleichzeitig".
+Dann im Browser auf **<http://localhost:8080>**. Der simulierte Bus bringt vier
+Klemmen mit: 16 digitale Eingänge, 8 digitale Ausgänge, 4 analoge Ausgänge und
+4 analoge Eingänge.
 
-Weitere Startschalter: `--datenbank <pfad>` (Vorgabe `hausautomation.sqlite`)
-und `--adresse <ip:port>` (Vorgabe `0.0.0.0:8080`).
+### 3. Die Beispielanlage einspielen
 
-Wie viel gemeldet wird, steuert `HA_LOG` (ersatzweise `RUST_LOG`), Vorgabe
-`info,ethercrab=warn`. Für die Fehlersuche am Bus:
-`HA_LOG=debug,ethercrab=trace cargo run -p ha-dienst -- --mock`. Näheres in
-`docs/betrieb.md`, Abschnitt „Das Journal befragen".
+Frisch gestartet ist die Anlage leer — es gibt Kanäle, aber noch keine Räume
+und Geräte. Damit man sofort sieht, worum es geht, liegt eine fertige
+Beispielanlage bei: vier Räume, zehn Geräte, zwei Gruppen, zwei Szenen, zwei
+Zeitpläne und drei Wandtaster.
 
-Ohne `--mock` erwartet der Dienst eine EtherCAT-Strecke. Der Zugriff auf rohe
-Ethernet-Rahmen braucht erweiterte Rechte:
+```sh
+curl -X PUT localhost:8080/api/konfiguration \
+     -H 'content-type: application/json' \
+     --data-binary @beispiel/beispielanlage.json
+```
+
+Die Seite neu laden — und die Oberfläche steht so da wie auf den Bildern oben.
+Antippen schaltet, ein zweites Antippen schaltet zurück, der Rollladen fährt
+in Echtzeit.
+
+Zwei Dinge, die dabei auffallen und beide richtig sind:
+
+- **Die Rollladen melden ihre Position als unbekannt.** Ein Antrieb ohne
+  Rückmeldung weiß nach dem Start nicht, wo er steht. Einmal ganz auf oder ganz
+  zu fahren stellt die Position wieder her — der Motor stoppt sich an seinem
+  eigenen Endschalter. Das ist Sicherheitsregel 4 und kein Fehler.
+- **Die Temperaturen stehen auf 0 °C.** Der Mock hält seine analogen Eingänge
+  auf null; er simuliert keinen Fühler.
+
+Zum Aufräumen genügt es, die Datei `hausautomation.sqlite` im
+Arbeitsverzeichnis zu löschen.
+
+### 4. Weiterspielen
+
+```sh
+cargo test                                  # die ganze Testsuite
+cargo run -p ha-dienst -- --mock --adresse 127.0.0.1:8099 --datenbank /tmp/probe.sqlite
+```
+
+Im Entwicklungsstand liegt unter **<http://localhost:8080/pruefung.html>** eine
+Seite, die die Zustandsableitung der Oberfläche im Browser durchrechnet. Im
+Betriebsstand fehlt sie; der Paketbau prüft das nach.
+
+---
+
+## Auf eigener Anlage in Betrieb nehmen
+
+Der Weg von der fertig verdrahteten Hardware zur bedienbaren Anlage. Er läuft
+vollständig in der Oberfläche ab.
+
+### Vorher: der Netzwerkport
+
+EtherCAT braucht rohe Ethernet-Rahmen, und die braucht erweiterte Rechte:
 
 ```sh
 sudo setcap cap_net_raw,cap_net_admin=eip target/debug/hausautomation
+sudo ip link set dev <karte> up
 ```
 
-## Schnittstelle
+**Fehlende Rechte äußern sich irreführend als „kein Interface gefunden".** Das
+ist die häufigste Fehlerursache überhaupt. Die zweithäufigste ist eine Karte,
+die niemand eingeschaltet hat — beide sind in
+[`docs/hardware.md`](docs/hardware.md) beschrieben, samt der Frage, was
+`state DOWN` in welchem Fall bedeutet.
 
-Solange das Frontend fehlt, wird ueber die API bedient. Ein frisch gescannter
-Schaltschrank ist sofort einmessbar: unbenannte Kanaele heissen wie ihre
-Adresse.
+Dann starten:
 
 ```sh
-curl localhost:8080/api/bus            # Busse und Betriebszahlen des Zyklus
-curl localhost:8080/api/bus/abgleich   # Konfiguration gegen gefundenen Bus
-curl localhost:8080/api/klemmen        # gefundene Klemmen mit ihren Kanaelen
-curl localhost:8080/api/datenpunkte    # alle Datenpunkte mit Wert
-
-# Einmessen: einen noch unbenannten Ausgang schalten
-curl -X POST localhost:8080/api/datenpunkte/mock.p2.k1/schalten \
-     -H 'content-type: application/json' -d '{"wert":true}'
-
-# Benennen — der Ausgang startet unter dem neuen Namen aus
-curl -X PUT localhost:8080/api/kanaele/mock.p2.k1/zuordnung \
-     -H 'content-type: application/json' \
-     -d '{"datenpunkt":"licht.kueche","bezeichnung":"Deckenlicht Kueche"}'
-
-# Raeume, Geraete, Sicherung
-curl -X POST localhost:8080/api/raeume -H 'content-type: application/json' \
-     -d '{"name":"Kueche"}'
-curl -X POST localhost:8080/api/geraete -H 'content-type: application/json' \
-     -d '{"name":"Deckenlicht","art":"licht","raum":1,
-          "datenpunkte":{"schalten":"licht.kueche"}}'
-curl localhost:8080/api/konfiguration > sicherung.json
-curl -X PUT localhost:8080/api/konfiguration -H 'content-type: application/json' \
-     --data-binary @sicherung.json
-
-# Live-Zustand ohne Polling
-#   ws://localhost:8080/ws  — beim Verbinden ein Vollbild, danach Aenderungen
+cargo run -p ha-dienst -- --schnittstelle <karte>
 ```
 
-`POST /api/bus/scan` scannt neu. **Waehrenddessen wird der Bus nicht bedient,
-die Klemmen-Watchdogs schlagen zu und die Ausgaenge fallen ab** — das liegt in
-der Natur eines erneuten Scans, siehe `docs/architektur.md`.
+### 1. Scannen
 
-## Betrieb im Haus
+Der Dienst scannt den Strang beim Start selbst. In der Konfigurationsansicht
+unter **Klemmen und Kanäle** steht danach jedes gefundene Gerät an seiner
+Position, mit Typ und Anzahl der Kanäle. Was dort fehlt, hängt nicht am Bus
+oder hat keinen Treiber; passive Klemmen (Endkappe, Einspeisung ohne Diagnose)
+erscheinen prinzipbedingt nicht und zählen bei der Position auch nicht mit.
 
-Der Betriebsstand ist ein gebautes Paket, kein Arbeitsverzeichnis. Das
-NixOS-Modul im selben Repo bringt den Dienst mit: eigener Benutzer,
-Capabilities statt root, Datenbank unter `/var/lib/hausautomation`, tägliche
-Sicherung. Die Begründungen stehen in `docs/betrieb.md`.
+### 2. Einmessen und benennen
 
-Zum Einrichten gibt es zwei Wege — je nachdem, wie das Zielsystem gepflegt
-wird. **Das Modul hängt an keiner Stelle an der Flake**: `nix/modul.nix` lässt
-sich direkt importieren. Die Flake tut nur eins, sie setzt
-`services.hausautomation.paket` vor. Ein klassisches System mit Kanälen und
-`configuration.nix` muss also nicht umgestellt werden.
+Jeder Kanal trägt zunächst seine Adresse als Namen (`ethercat.p2.k1`). In
+derselben Ansicht lässt sich **jeder Ausgang einzeln schalten, bevor er einen
+Namen hat**. Genau dafür ist sie da: erst sehen, welche Lampe im Haus angeht,
+dann den Kanal benennen — `licht.kueche.decke`, dazu eine Beschriftung im
+Klartext.
 
-### Einrichten — klassisches System mit `configuration.nix`
+Der Ausgang startet unter dem neuen Namen aus. Das ist Absicht.
 
-In `/etc/nixos/configuration.nix`, `pkgs` steht dort schon im Funktionskopf:
+### 3. Räume und Geräte
 
-```nix
-  imports =
-    [ ./hardware-configuration.nix
-      /var/src/hausautomation/nix/modul.nix
-    ];
+Unter **Räume** die Räume anlegen, unter **Lichter, Schalter, Geräte** die
+Geräte: Name, Art, Raum, und die Datenpunkte, auf denen das Gerät sitzt. Ein
+Licht braucht einen Ausgang, ein Rollladen zwei — auf und ab.
 
-  services.hausautomation = {
-    enable = true;
+**Ein Rollladen entsteht genau hier.** Vorher waren es zwei gewöhnliche
+Ausgänge, die sich einzeln schalten ließen; ab jetzt kennt die
+Sicherheitsschicht sie als Fahrpaar und lässt sie nie gleichzeitig zu.
 
-    # Was sonst die Flake vorsetzt.
-    paket = pkgs.callPackage /var/src/hausautomation/nix/paket.nix { };
+### 4. Die Antriebe einmessen
 
-    # Gibt der Karte über ihre MAC-Adresse den festen Namen ethercat0 —
-    # sonst hängt der Name an der USB-Portnummer. Ablesen: ip -o link show
-    netzwerkkarte.mac = "02:00:00:00:00:01";
-  };
-```
+Zwei Zahlen je Antrieb, und sie tun Verschiedenes:
 
-Danach `sudo nixos-rebuild switch` wie gewohnt. Kein `nix flake`, keine
-experimentellen Funktionen, Rückrollen weiter über die Generationen.
+- **Abschaltgrenze** — nach welcher Zeit die Fahrt in jedem Fall endet. Eine
+  Sicherheitsgrenze, kein Betriebswert; sie darf großzügig über der Fahrdauer
+  liegen.
+- **Fahrdauer** — wie lange der Behang von ganz oben nach ganz unten braucht.
+  Daraus, und nur daraus, schätzt das System die Position.
 
-Zwei Folgen, die man kennen muss:
+Wie man beides ermittelt, ohne zu raten, steht in
+[`docs/betrieb.md`](docs/betrieb.md) unter „Die Abschaltgrenze eines Antriebs
+einstellen" und „Die Fahrdauer eines Antriebs eintragen".
 
-- **nixpkgs kommt aus dem Kanal des Systems, nicht aus `flake.lock`.** Gebaut
-  wird mit der Rust-Toolchain des Kanals; `flake.lock` gilt dann nur noch für
-  `nix build` und `nix develop` im Arbeitsbaum. Ein `nix-channel --update` kann
-  damit den Bau des Dienstes verändern.
-- **Der Pfad im Import ist Teil der Systemkonfiguration.** Was dort liegt, geht
-  beim nächsten `switch` live — auch Uncommittetes, denn `nix/paket.nix`
-  filtert nach Pfaden, nicht nach Git. Für den Betrieb gehört deshalb ein
-  eigener Auscheckstand an einen festen Ort (`/var/src/hausautomation`), nicht
-  das Verzeichnis, in dem entwickelt wird.
+Dort steht auch die Frage, die nur der Nutzer beantworten kann: **ist der
+Behang von Hand verstellbar?** Die Vorgabe ist „ja", und dann gilt die Position
+nach einem Neustart als unbekannt. Wer eine Handkurbel ausschließt, trägt das
+bewusst ein — und bekommt die gespeicherte Position zurück.
 
-`systemd.network.links` setzt den festen Kartennamen auch dann, wenn
-`systemd-networkd` aus ist und die Adressen vom NetworkManager kommen:
-`.link`-Dateien liest udev, unabhängig von networkd.
+### 5. Wandtaster
 
-### Einrichten — Zielsystem mit Flake
+Unter **Verknüpfungen** wird ein Eingang auf einen Ausgang gelegt: der
+Lichtschalter an der Wand schaltet das Licht, ohne dass jemand das Panel
+anfasst. Das ist Handbedienung, keine Automatik — ausgewertet wird sie im
+Buszyklus und nicht in der Bedien-Welt, damit sie auch dann noch funktioniert,
+wenn der Webteil hängt.
 
-Pinnt das ganze System über `flake.lock`, und das Paket kommt von selbst aus
-derselben Flake. Preis: einmalige Umstellung, `nix.settings.experimental-features
-= [ "nix-command" "flakes" ]`, Kanäle sind für das System danach wirkungslos,
-und nixpkgs kann zweimal im Store liegen, wenn Projekt- und System-Input
-auseinanderlaufen. Lohnt, wenn das System gepinnt sein soll — nicht allein, um
-diesen Dienst zu aktivieren.
+Auf einem Antrieb wird stattdessen Eingang auf **Gerät mit Richtung** gelegt.
+Antippen fährt bis zur Endlage, Gedrückthalten fährt, solange gehalten wird,
+und während der Fahrt hält jede der beiden Tasten an.
 
-In der `flake.nix` des Zielsystems:
+### 6. Standort, Zeitpläne, Szenen
 
-```nix
-{
-  inputs.hausautomation.url = "github:…/hausautomation";   # oder path:/pfad/zum/repo
+Der Standort steht in der Konfiguration unter **Zeitpläne** und ist ein
+einziges Feld: was aus einer Kartenanwendung kommt, wird eingefügt — mit Punkt
+oder Komma, mit Gradzeichen, in Grad und Minuten. Darunter steht die Probe:
+Sonnenauf- und -untergang für heute, dazu die Ortszeit der Anlage. Zwei
+vertauschte Zahlen ergeben dort zwei falsche Uhrzeiten, und die sieht man
+sofort.
 
-  outputs = { nixpkgs, hausautomation, ... }: {
-    nixosConfigurations.hausrechner = nixpkgs.lib.nixosSystem {
-      system = "x86_64-linux";
-      modules = [
-        ./configuration.nix
-        hausautomation.nixosModules.default
-        {
-          services.hausautomation = {
-            enable = true;
-            # Gibt der Karte über ihre MAC-Adresse den festen Namen
-            # ethercat0 — sonst hängt der Name an der USB-Portnummer.
-            netzwerkkarte.mac = "02:00:00:00:00:01";
-          };
-        }
-      ];
-    };
-  };
-}
-```
+### 7. Sichern
 
-Weitere Stellschrauben: `adresse` (Vorgabe `0.0.0.0:8080`), `schnittstelle`
-(Vorgabe `ethercat0`), `mock`, `datenbank` und alles unter `sicherung.`.
+Unter **Sicherung** lässt sich die gesamte Konfiguration als eine JSON-Datei
+herunterladen und wieder einspielen. Die eingepflegte Arbeit ist der einzige
+Teil des Systems, der sich nicht neu bauen lässt.
 
-### Bauen, aktivieren, zurückrollen
+### 8. Als Dienst einrichten
 
-```sh
-# im Arbeitsbaum — muss grün sein, bevor etwas aufs Haus geht
-cargo test
-nix build .#hausautomation
+Für den Dauerbetrieb gehört der Dienst unter systemd, mit eigenem Benutzer,
+Capabilities statt root, fester Datenbank und täglicher Sicherung. Das Repo
+bringt ein NixOS-Modul dafür mit (`nix/modul.nix`), das sich auch ohne Flake
+einbinden lässt. Der ganze Weg — beide Einbindungsarten, der feste
+Schnittstellenname über die MAC-Adresse, Ausrollen, Zurückrollen,
+Wiederherstellen aus einer Sicherung — steht in
+**[`docs/betrieb.md`](docs/betrieb.md)**.
 
-# auf dem Zielsystem — klassisch
-sudo nixos-rebuild switch
+Wer kein NixOS fährt, findet dort trotzdem die Unit mit allen Begründungen; sie
+lässt sich von Hand nachbauen.
 
-# auf dem Zielsystem — mit Flake
-sudo nixos-rebuild switch --flake .#hausrechner
-
-# zurück
-sudo nixos-rebuild switch --rollback     # oder im Bootmenü eine ältere Generation
-```
-
-**Jeder Neustart legt kurz das Licht im ganzen Haus um** — Ausgänge starten aus
-(Sicherheitsregel 4). Updates gehören in eine ruhige Tageszeit, nicht um 20 Uhr
-an einem Winterabend.
-
-Nachsehen, was läuft:
-
-```sh
-systemctl status hausautomation
-journalctl -u hausautomation -f
-curl localhost:8080/api/gesundheit      # Takte, verspätete Takte, längste Taktlücke
-curl localhost:8080/api/bus             # dazu der Buszustand: gestört seit wann, Versuche, Grund
-```
-
-### Dienst und Entwicklungslauf gleichzeitig — geht nicht
-
-**Zwei EtherCAT-Master an einem Strang gehen nicht.** Solange Dienst und
-Arbeitsbaum auf demselben Rechner liegen, gilt:
-
-```sh
-cargo run -p ha-dienst -- --mock          # der Normalfall, rührt den Bus nicht an
-
-# nur wenn es wirklich die echte Anlage sein muss:
-sudo systemctl stop hausautomation
-cargo run -p ha-dienst -- --schnittstelle ethercat0
-sudo systemctl start hausautomation
-```
-
-Dagegen steht ein Riegel, nicht nur diese Warnung: **der Dienst belegt seine
-Adresse als Allererstes** — vor der Datenbank, vor dem Bus-Scan. Ein zweiter
-Prozess auf demselben Port scheitert daran, bevor er den Strang durch INIT nach
-OP fährt und dabei im ganzen Haus die Ausgänge umlegt. Er hinterlässt dann auch
-keine angefangene Datenbank.
-
-Der Riegel greift nur bei gleicher Adresse. Wer dem Entwicklungslauf mit
-`--adresse` einen anderen Port gibt und dabei `--mock` vergisst, umgeht ihn —
-dann hilft nur noch, es zu wissen.
-
-### Sicherung
-
-Täglich um 03:30 nach `/var/backup/hausautomation/`, dazu eine vor jedem Start
-des Dienstes. 90 Tage Aufbewahrung, die letzten drei Stände bleiben immer.
-Gesichert wird mit `sqlite3 .backup`, nicht mit `cp`: die Datenbank läuft im
-WAL-Modus, und eine Dateikopie erwischt dort einen Stand zwischen zwei
-Schreibvorgängen — sie sieht heil aus und ist es nicht.
-
-**Wogegen das schützt:**
-
-- **Fehlgriff in der Konfiguration.** Ein Raum gelöscht, eine Benennung
-  überschrieben, eine Sicherung falsch eingespielt.
-- **Misslungenes Update.** Eine Migration, die nicht tut, was sie soll.
-- **Beschädigte Datenbank.** Stromausfall im falschen Moment, Dateisystemfehler.
-
-**Wogegen es nicht schützt: Plattenschaden.** Die Sicherungen liegen auf
-derselben Platte wie die Datenbank. Stirbt sie, ist beides fort. Ein zweites
-Gerät ist damit **nicht** erledigt — bis es eingerichtet ist, holt man die
-Sicherungen von Hand auf einen anderen Rechner:
-
-```sh
-rsync -av --rsync-path='sudo rsync' hausrechner:/var/backup/hausautomation/ ~/sicherungen/
-```
-
-### Wiederherstellen
-
-Eine Sicherung, die nie zurückgespielt wurde, ist eine Vermutung. Der ganze
-Weg, einmal ausgeführt:
-
-```sh
-# 1. Welche Stände gibt es?
-sudo ls -lt /var/backup/hausautomation/
-
-# 2. Dienst anhalten — die Datenbank darf beim Tausch niemandem gehören.
-sudo systemctl stop hausautomation
-
-# 3. Den gewünschten Stand einsetzen.
-sudo cp /var/backup/hausautomation/hausautomation-2026-08-03T03-30-00.sqlite \
-        /var/lib/hausautomation/hausautomation.sqlite
-
-# 4. WAL und Shared Memory des alten Standes wegräumen.
-#    Ohne diesen Schritt spielt SQLite ein fremdes Schreibprotokoll auf die
-#    frisch eingesetzte Datei — und macht sie damit kaputt.
-sudo rm -f /var/lib/hausautomation/hausautomation.sqlite-wal \
-           /var/lib/hausautomation/hausautomation.sqlite-shm
-
-# 5. Rechte zurechtrücken: die Kopie gehört sonst root und der Dienst kommt
-#    nicht an seine eigene Datenbank.
-sudo chown hausautomation:hausautomation /var/lib/hausautomation/hausautomation.sqlite
-sudo chmod 0640 /var/lib/hausautomation/hausautomation.sqlite
-
-# 6. Weiter.
-sudo systemctl start hausautomation
-journalctl -u hausautomation -n 20
-```
-
-Danach steht in der Oberfläche wieder der gesicherte Stand. **Die Ausgänge
-starten aus** — auch die, die vor dem Anhalten an waren.
-
-Proben lässt sich das ohne Risiko fürs Haus:
-
-```sh
-cargo run -p ha-dienst -- --mock --datenbank /pfad/zur/sicherung.sqlite --adresse 127.0.0.1:8099
-```
+---
 
 ## Aufbau
 
@@ -330,27 +294,124 @@ crates/
   ha-quellen         Adapter: EtherCAT, Mock
   ha-sicherheit      Verriegelung, Umschaltpause, Abschaltgrenze, Grenzwerte
   ha-laufzeit        getakteter Buszyklus (Echtzeit-Welt)
-  ha-geraete         Fachlogik: Lampe, Rollladen, Markise, Tor, Sensor
+  ha-geraete         Fachlogik: Licht, Rollladen, Sensor, Gruppe, Szene, Zeitplan
   ha-konfiguration   SQLite-Persistenz und Migrationen
   ha-api             REST und WebSocket
   ha-dienst          Binaerprogramm, verdrahtet die Schichten
 web/oberflaeche/     Weboberflaeche, wird ins Binary eingebettet
+beispiel/            Beispielanlage zum Einspielen in den Mock
 nix/                 Paket, NixOS-Modul und Sicherungsskript fuer den Betrieb
 docs/                Architektur, Hardware, Oberflaeche, Betrieb, Phasenplan
 ```
 
-Welches Crate von welchem abhaengen darf und warum, steht in
-`docs/architektur.md` unter "Abhaengigkeitsregeln". Diese Richtung ist keine
-Stilfrage: an ihr haengen die Sicherheitszusagen des Systems.
+Zwei Sätze, die alles andere erklären:
 
-## Der Betriebsstand ist eine Datei
+**Der Kern kennt keine Hardware.** Die Fachlogik arbeitet mit Datenpunkten, nie
+mit Klemmen, Bytes oder Bits. Ein neuer Klemmentyp ist deshalb eine neue Datei
+in `ha-klemmen` und sonst nichts.
 
-Die Oberflaeche steckt eingebettet im Binary; ausgeliefert wird ausschliesslich,
-was in der Tabelle in `crates/ha-api/src/oberflaeche.rs` steht. Damit braucht
-der Dienst kein Verzeichnis, das zur Laufzeit am richtigen Ort liegen muss, und
-es gibt keinen Pfad, den ein Client zusammensetzen koennte.
+**Sicherheit gehört nach unten.** Verriegelung, Umschaltpause, Abschaltgrenze
+und Grenzwerte werden beim Schreiben ins Prozessabbild erzwungen — nicht in der
+Oberfläche und nicht in der Automatik. Es gibt keinen Bedienpfad daran vorbei:
+Panel, API, Szene, Zeitplan und Wandtaster gehen alle durch dieselbe Queue.
 
-Die Pruefseite unter `/pruefung.html` gehoert nur zum Entwicklungsstand: ihr
-Eintrag haengt an `debug_assertions`, im Release faellt mit dem Eintrag auch das
-`include_str!` weg. Der Nix-Paketbau fuehrt den Test mit, der das festhaelt —
-**das Paket baut nicht, wenn die Seite im Betriebsstand landet.**
+Welches Crate von welchem abhängen darf und warum, steht in
+[`docs/architektur.md`](docs/architektur.md) unter „Abhängigkeitsregeln". Diese
+Richtung ist keine Stilfrage: an ihr hängen die Sicherheitszusagen des Systems.
+
+---
+
+## Startbefehle
+
+```sh
+cargo build                              # alles bauen
+cargo test                               # alle Tests
+cargo clippy --all-targets               # Lint
+
+cargo run -p ha-dienst -- --mock                       # simulierter Bus
+cargo run -p ha-dienst -- --schnittstelle ethercat0    # echte Hardware
+```
+
+Weitere Startschalter: `--datenbank <pfad>` (Vorgabe `hausautomation.sqlite`)
+und `--adresse <ip:port>` (Vorgabe `0.0.0.0:8080`).
+
+Wie viel gemeldet wird, steuert `HA_LOG` (ersatzweise `RUST_LOG`), Vorgabe
+`info,ethercrab=warn`. Für die Fehlersuche am Bus:
+`HA_LOG=debug,ethercrab=trace cargo run -p ha-dienst -- --mock`.
+
+**Zwei EtherCAT-Master an einem Strang gehen nicht.** Läuft der Dienst schon,
+gehört vor einen Lauf an echter Hardware ein
+`sudo systemctl stop hausautomation`. Dagegen steht auch ein Riegel: der Dienst
+belegt seine Adresse als Allererstes, vor der Datenbank und vor dem Bus-Scan —
+ein zweiter Prozess auf demselben Port scheitert daran, bevor er den Strang
+anfassen kann.
+
+---
+
+## Die Schnittstelle
+
+Alles, was die Oberfläche tut, geht über REST; der Live-Zustand kommt über
+einen WebSocket. Damit ist alles auch von der Kommandozeile aus erreichbar.
+
+```sh
+curl localhost:8080/api/bus            # Busse und Betriebszahlen des Zyklus
+curl localhost:8080/api/klemmen        # gefundene Klemmen mit ihren Kanaelen
+curl localhost:8080/api/datenpunkte    # alle Datenpunkte mit Wert
+curl localhost:8080/api/geraete        # Geraete mit Raum, Art und Zustand
+curl localhost:8080/api/gesundheit     # Takte, verspaetete Takte, Taktluecke
+curl localhost:8080/api/konfiguration  # die ganze Konfiguration als Sicherung
+
+# Einen Kanal benennen
+curl -X PUT localhost:8080/api/kanaele/mock.p2.k1/zuordnung \
+     -H 'content-type: application/json' \
+     -d '{"datenpunkt":"licht.kueche","bezeichnung":"Deckenlicht Küche"}'
+
+# Ein Geraet schalten
+curl -X POST localhost:8080/api/geraete/1/schalten \
+     -H 'content-type: application/json' -d '{"an":true}'
+
+# Live-Zustand ohne Polling
+#   ws://localhost:8080/ws  — beim Verbinden ein Vollbild, danach Aenderungen
+```
+
+`POST /api/bus/scan` scannt neu. **Währenddessen wird der Bus nicht bedient,
+die Klemmen-Watchdogs schlagen zu und die Ausgänge fallen ab** — das liegt in
+der Natur eines erneuten Scans.
+
+---
+
+## Weiterlesen
+
+| Datei | Worum es geht |
+|---|---|
+| [`docs/architektur.md`](docs/architektur.md) | Die Schichten und warum sie so geschnitten sind; die zwei Laufzeit-Welten; Verknüpfungen, Gruppen, Szenen, Zeitpläne, Fahrpaare; Datenmodell; was bei einem Busausfall passiert. Der längste und wichtigste Text. |
+| [`docs/hardware.md`](docs/hardware.md) | Topologie, Netzwerkport, Rechte, Watchdog, Prozessabbild, welche Klemmen wofür — und die zwei Fehlerursachen, die Stunden kosten. |
+| [`docs/betrieb.md`](docs/betrieb.md) | Der Dienst unter systemd, fester Kartenname, Ausrollen und Zurückrollen, Antriebe einmessen, Sicherung und Wiederherstellung, das Journal befragen. |
+| [`docs/oberflaeche.md`](docs/oberflaeche.md) | Die drei Bereiche Bedienung, Konfiguration, Diagnose — was jeder zeigt und warum. |
+| [`docs/gestaltung.md`](docs/gestaltung.md) | Farben, die fünf Zustände einer Kachel, Maße, Trefferflächen, Bedienregeln am Touch-Panel. Verbindlich für Änderungen an der Oberfläche. |
+| [`docs/phasen.md`](docs/phasen.md) | Was in welcher Reihenfolge entsteht, was bewusst noch fehlt, und die bekannten Lücken. |
+| [`CLAUDE.md`](CLAUDE.md) | Die verbindlichen Projektregeln: Ziele, Nicht-Ziele, die fünf Sicherheitsregeln, Sprach- und Codekonventionen. Wer etwas beiträgt, liest sie zuerst. |
+
+## Stand
+
+Die Phasen 1 bis 5 stehen: Bus-Scan und Einmessen, Licht, Verknüpfungen,
+Rollladen mit Verriegelung und Positionsschätzung, Räume, Gruppen,
+Zentralschalter, Szenen, Zugriffsschutz, Zeitpläne mit Astro, analoge Ein- und
+Ausgänge samt Dimmen und Temperaturen. Der Dauerbetrieb ist eingerichtet.
+
+Ausdrücklich noch nicht gebaut: **Wetter- und Windautomatik** (sie braucht eine
+Datenquelle, die es noch nicht gibt), DALI, Historie und Diagramme, weitere
+Quellen-Adapter wie Photovoltaik über Modbus TCP. Der Plan dazu steht in
+[`docs/phasen.md`](docs/phasen.md).
+
+## Mitmachen
+
+Der wahrscheinlichste Beitrag von außen ist ein **Treiber für einen
+Klemmentyp**, den das System noch nicht kennt. Das ist eine neue Datei und ein
+Eintrag in einer Tabelle — kein Eingriff am Kern. Der Weg steht Schritt für
+Schritt in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Lizenz
+
+MIT — siehe [LICENSE](LICENSE). Ohne jede Gewährleistung; was das bei einem
+System bedeutet, das Motoren schaltet, steht in [SICHERHEIT.md](SICHERHEIT.md).

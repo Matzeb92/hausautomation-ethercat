@@ -2,10 +2,11 @@
 
 Wie das System im Haus läuft, aktualisiert und gesichert wird.
 
-**Gebaut.** Paket, NixOS-Modul, Link-Regel und Sicherung liegen unter `nix/`;
-die Bedienung des Ganzen steht in der README unter "Betrieb im Haus". Dieses
-Dokument bleibt die Begründung — was hier steht, ist der Grund für das, was
-dort als Einstellung auftaucht.
+**Gebaut.** Paket, NixOS-Modul, Link-Regel und Sicherung liegen unter `nix/`.
+Dieses Dokument ist beides: die Anleitung, wie man das Ganze einrichtet und
+bedient, und die Begründung dafür — was hier an Einstellungen auftaucht, steht
+unmittelbar neben dem Grund, aus dem es so gewählt ist. Der Einstieg für den
+ersten Lauf steht in der README; hier geht es um den Dauerbetrieb.
 
 Offen ist weiterhin, was am Ende unter "Bekannte Lücken" steht.
 
@@ -402,7 +403,7 @@ unberührt — nur die MAC-Adresse ändert sich.
 
 Das Programm ist ein **Paket in der eigenen Flake** (`nix/paket.nix`), dazu ein
 **NixOS-Modul** im selben Repo (`nix/modul.nix`), das die Unit oben
-bereitstellt. Wie man das Modul einbindet, steht in der README.
+bereitstellt. Wie man das Modul einbindet, steht unten.
 
 Damit ist ein Update:
 
@@ -444,6 +445,108 @@ sudo nixos-rebuild switch
 `reset --hard` und nicht `pull`: der Auscheckstand ist ein Abbild, kein
 Arbeitsplatz. Wer dort von Hand etwas ändert, will das beim nächsten Ausrollen
 verlieren — sonst läuft im Haus etwas, das in keinem Commit steht.
+
+### Das Modul einbinden
+
+Zum Einrichten gibt es zwei Wege — je nachdem, wie das Zielsystem gepflegt
+wird. **Das Modul hängt an keiner Stelle an der Flake**: `nix/modul.nix` läßt
+sich direkt importieren. Die Flake tut nur eins, sie setzt
+`services.hausautomation.paket` vor. Ein klassisches System mit Kanälen und
+`configuration.nix` muß also nicht umgestellt werden.
+
+#### Klassisches System mit `configuration.nix`
+
+In `/etc/nixos/configuration.nix`; `pkgs` steht dort schon im Funktionskopf:
+
+```nix
+  imports =
+    [ ./hardware-configuration.nix
+      /var/src/hausautomation/nix/modul.nix
+    ];
+
+  services.hausautomation = {
+    enable = true;
+
+    # Was sonst die Flake vorsetzt.
+    paket = pkgs.callPackage /var/src/hausautomation/nix/paket.nix { };
+
+    # Gibt der Karte über ihre MAC-Adresse den festen Namen ethercat0 —
+    # sonst hängt der Name an der USB-Portnummer. Ablesen: ip -o link show
+    netzwerkkarte.mac = "02:00:00:00:00:01";
+  };
+```
+
+Danach `sudo nixos-rebuild switch` wie gewohnt. Kein `nix flake`, keine
+experimentellen Funktionen, Rückrollen weiter über die Generationen.
+
+Zwei Folgen, die man kennen muß:
+
+- **nixpkgs kommt aus dem Kanal des Systems, nicht aus `flake.lock`.** Gebaut
+  wird mit der Rust-Toolchain des Kanals; `flake.lock` gilt dann nur noch für
+  `nix build` und `nix develop` im Arbeitsbaum. Ein `nix-channel --update` kann
+  damit den Bau des Dienstes verändern.
+- **Der Pfad im Import ist Teil der Systemkonfiguration.** Was dort liegt, geht
+  beim nächsten `switch` live — auch Uncommittetes, denn `nix/paket.nix`
+  filtert nach Pfaden, nicht nach Git. Genau deshalb der eigene Auscheckstand
+  aus dem Abschnitt oben.
+
+`systemd.network.links` setzt den festen Kartennamen auch dann, wenn
+`systemd-networkd` aus ist und die Adressen vom NetworkManager kommen:
+`.link`-Dateien liest udev, unabhängig von networkd.
+
+#### Zielsystem mit Flake
+
+Pinnt das ganze System über `flake.lock`, und das Paket kommt von selbst aus
+derselben Flake. Preis: einmalige Umstellung,
+`nix.settings.experimental-features = [ "nix-command" "flakes" ]`, Kanäle sind
+für das System danach wirkungslos, und nixpkgs kann zweimal im Store liegen,
+wenn Projekt- und System-Input auseinanderlaufen. Lohnt, wenn das System
+gepinnt sein soll — nicht allein, um diesen Dienst zu aktivieren.
+
+In der `flake.nix` des Zielsystems:
+
+```nix
+{
+  inputs.hausautomation.url = "github:…/hausautomation";   # oder path:/pfad/zum/repo
+
+  outputs = { nixpkgs, hausautomation, ... }: {
+    nixosConfigurations.hausrechner = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        hausautomation.nixosModules.default
+        {
+          services.hausautomation = {
+            enable = true;
+            # Gibt der Karte über ihre MAC-Adresse den festen Namen
+            # ethercat0 — sonst hängt der Name an der USB-Portnummer.
+            netzwerkkarte.mac = "02:00:00:00:00:01";
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+Aktiviert wird dann mit `sudo nixos-rebuild switch --flake .#hausrechner`.
+
+Weitere Stellschrauben des Moduls: `adresse` (Vorgabe `0.0.0.0:8080`),
+`schnittstelle` (Vorgabe `ethercat0`), `mock`, `datenbank` und alles unter
+`sicherung.`.
+
+### Nachsehen, was läuft
+
+```bash
+systemctl status hausautomation
+journalctl -u hausautomation -f
+curl localhost:8080/api/gesundheit      # Takte, verspätete Takte, längste Taktlücke
+curl localhost:8080/api/bus             # dazu der Buszustand: gestört seit wann, Versuche, Grund
+```
+
+**Jeder Neustart legt kurz das Licht im ganzen Haus um** — Ausgänge starten aus
+(Sicherheitsregel 4). Updates gehören in eine ruhige Tageszeit, nicht um 20 Uhr
+an einem Winterabend.
 
 ### Wenn der Dienst nicht startet
 
@@ -759,11 +862,71 @@ sich nicht neu bauen lässt.
 - **Auf ein zweites Gerät**, nicht nur auf dieselbe Platte. Ein Plattenfehler
   darf nicht beides treffen. → **offen.** Die Sicherungen liegen bisher auf
   derselben Platte wie die Datenbank; wogegen das schützt und wogegen nicht,
-  steht in der README. Bis dahin von Hand abholen.
+  steht gleich unten. Bis dahin von Hand abholen.
 - **Vor jedem Update** zusätzlich sichern. → gebaut als `ExecStartPre`.
 - **Wiederherstellung proben.** Eine Sicherung, die nie zurückgespielt wurde,
   ist keine Sicherung, sondern eine Vermutung. → Der Weg steht als
-  Befehlsfolge in der README.
+  Befehlsfolge unten unter „Wiederherstellen".
+
+### Wogegen die Sicherung schützt — und wogegen nicht
+
+**Sie schützt gegen:**
+
+- **Fehlgriff in der Konfiguration.** Ein Raum gelöscht, eine Benennung
+  überschrieben, eine Sicherung falsch eingespielt.
+- **Mißlungenes Update.** Eine Migration, die nicht tut, was sie soll.
+- **Beschädigte Datenbank.** Stromausfall im falschen Moment,
+  Dateisystemfehler.
+
+**Sie schützt nicht gegen Plattenschaden.** Die Sicherungen liegen auf
+derselben Platte wie die Datenbank. Stirbt sie, ist beides fort. Ein zweites
+Gerät ist damit **nicht** erledigt — bis es eingerichtet ist, holt man die
+Sicherungen von Hand auf einen anderen Rechner:
+
+```bash
+rsync -av --rsync-path='sudo rsync' hausrechner:/var/backup/hausautomation/ ~/sicherungen/
+```
+
+### Wiederherstellen
+
+Eine Sicherung, die nie zurückgespielt wurde, ist eine Vermutung. Der ganze
+Weg, einmal ausgeführt:
+
+```bash
+# 1. Welche Stände gibt es?
+sudo ls -lt /var/backup/hausautomation/
+
+# 2. Dienst anhalten — die Datenbank darf beim Tausch niemandem gehören.
+sudo systemctl stop hausautomation
+
+# 3. Den gewünschten Stand einsetzen.
+sudo cp /var/backup/hausautomation/hausautomation-2026-08-03T03-30-00.sqlite \
+        /var/lib/hausautomation/hausautomation.sqlite
+
+# 4. WAL und Shared Memory des alten Standes wegräumen.
+#    Ohne diesen Schritt spielt SQLite ein fremdes Schreibprotokoll auf die
+#    frisch eingesetzte Datei — und macht sie damit kaputt.
+sudo rm -f /var/lib/hausautomation/hausautomation.sqlite-wal \
+           /var/lib/hausautomation/hausautomation.sqlite-shm
+
+# 5. Rechte zurechtrücken: die Kopie gehört sonst root und der Dienst kommt
+#    nicht an seine eigene Datenbank.
+sudo chown hausautomation:hausautomation /var/lib/hausautomation/hausautomation.sqlite
+sudo chmod 0640 /var/lib/hausautomation/hausautomation.sqlite
+
+# 6. Weiter.
+sudo systemctl start hausautomation
+journalctl -u hausautomation -n 20
+```
+
+Danach steht in der Oberfläche wieder der gesicherte Stand. **Die Ausgänge
+starten aus** — auch die, die vor dem Anhalten an waren.
+
+Proben läßt sich das ohne Risiko fürs Haus:
+
+```bash
+cargo run -p ha-dienst -- --mock --datenbank /pfad/zur/sicherung.sqlite --adresse 127.0.0.1:8099
+```
 
 ### Warum `sqlite3 .backup` und nicht `cp`
 

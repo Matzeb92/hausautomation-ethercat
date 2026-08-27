@@ -17,9 +17,8 @@ result-*
 *.sqlite-wal
 /daten/
 
-# Frontend (kommt spaeter nach web/, siehe README)
-/web/node_modules/
-/web/dist/
+# Werkzeug-Einstellungen mit oertlichen Pfaden
+.claude/settings.local.json
 
 # Editor
 .vscode/
