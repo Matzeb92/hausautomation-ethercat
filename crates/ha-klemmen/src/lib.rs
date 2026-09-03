@@ -179,8 +179,12 @@ pub static TREIBER: &[&dyn Klemmentreiber] = &[
     &beckhoff::el2008::EL2008,
     &beckhoff::el2622::EL2622,
     &beckhoff::el2809::EL2809,
+    &beckhoff::el3054::EL3054,
+    &beckhoff::el3058::EL3058,
     &beckhoff::el3204::EL3204,
+    &beckhoff::el3208::EL3208,
     &beckhoff::el4004::EL4004,
+    &beckhoff::el4008::EL4008,
     &beckhoff::el9110::EL9110,
 ];
 
@@ -371,8 +375,12 @@ mod tests {
                 "EL2008" => beckhoff::el_produkt_id(2008),
                 "EL2622" => beckhoff::el_produkt_id(2622),
                 "EL2809" => beckhoff::el_produkt_id(2809),
+                "EL3054" => beckhoff::el_produkt_id(3054),
+                "EL3058" => beckhoff::el_produkt_id(3058),
                 "EL3204" => beckhoff::el_produkt_id(3204),
+                "EL3208" => beckhoff::el_produkt_id(3208),
                 "EL4004" => beckhoff::el_produkt_id(4004),
+                "EL4008" => beckhoff::el_produkt_id(4008),
                 "EL9110" => beckhoff::el_produkt_id(9110),
                 sonst => panic!("Treiber {sonst} im Test nicht eingetragen"),
             }
