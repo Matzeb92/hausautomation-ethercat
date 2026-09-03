@@ -119,6 +119,23 @@ pub struct Statusbelegung {
 /// EL4004 nimmt `0..32767` fuer `0..10 V`, in Prozent also `zaehler` 100 000,
 /// `nenner` 32 767. Beides ganzzahlig — im Takt wird nicht mit Gleitkomma
 /// gerechnet.
+///
+/// # „Prozent" heisst Anteil am Rohbereich, nicht Anteil am Strom
+///
+/// Die Rechnung ist eine **Gerade durch den Ursprung** — ein Feld fuer einen
+/// Versatz gibt es nicht. Bei einer Klemme mit **Lebendnull** (4–20 mA, wo der
+/// Messbereich erst bei 4 mA beginnt) heisst `0 %` deshalb `4 mA` und nicht
+/// `0 mA`: ausgewiesen wird der Anteil am Rohbereich der Klemme, nicht der
+/// Strom in der Schleife.
+///
+/// Wer beides verwechselt, liegt am unteren Ende um volle **20 Prozentpunkte**
+/// daneben, denn `4 mA` sind ein Fuenftel von `20 mA`. `20 %` dieser Skala sind
+/// `7,2 mA`; wer sie als „ein Fuenftel des Stroms" liest, kommt auf `4 mA` und
+/// damit auf den unteren Anschlag — also auf `0 %`.
+///
+/// Betroffen sind [`beckhoff::el3054`] und [`beckhoff::el3058`]. Wo der Strom
+/// selbst zaehlt, gehoert ein Versatzfeld hierher und keine Umrechnung im Kopf
+/// des Lesers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Skala {
     pub zaehler: i32,
