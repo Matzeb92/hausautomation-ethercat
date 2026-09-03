@@ -197,24 +197,41 @@ Notbeleuchtung ein.
 - Deckt **nicht** Netzausfall ab — dafür wären gepufferte Leuchten nötig
 - Der Ausgang muss zyklisch bedient werden, nicht einmalig gesetzt
 
-## Geplante Klemmen
+## Klemmen je Zweck
 
-| Zweck | Klemme |
-|---|---|
-| Licht 230 V (LED-taugliche Relais, Nulldurchgang) | EL2622-0010 |
-| Licht, Solid State (Triac, verschleißfrei) | EL2798 |
-| Jalousie/Rollladen | EL2008 (24 V) + mechanisch verriegeltes Koppelrelaispaar |
-| Tor-Impuls, potentialfrei | EL2624 |
-| Taster/Schalter 24 V | EL1004 / EL1008 / EL1809 |
-| Eingänge 230 V | EL1704 |
-| Temperatur PT100/PT1000 | EL3204 / EL3202 |
-| Analog 0–10 V (Helligkeit, Wind) | EL3004 / EL3008 |
-| Analog 4–20 mA (lange Leitungen) | EL3044 / EL3048 |
-| Koppler | EK1100 |
-| Abzweig / Verlängerung | EK1122 / EK1110 |
-| E-Bus-Netzteil (bei langen Strängen) | EL9410 |
-| Endkappe (zwingend) | EL9011 |
-| DALI (optional, dimmbares Licht) | EL6821 |
+Welche Klemme welche Aufgabe übernimmt — und ob die Anlage sie schon fahren
+kann. **Treiber** heißt: `ha-klemmen` kennt ihr Prozessabbild, nach dem Scan
+hat sie benennbare Kanäle. Ohne Treiber steckt sie zwar am Bus und erscheint in
+der Diagnose, hat aber nichts, was sich zuordnen ließe.
+
+| Zweck | Klemme | Treiber |
+|---|---|---|
+| Licht 230 V (LED-taugliche Relais, Nulldurchgang) | EL2622-0010 | ja |
+| Licht, Solid State (Triac, verschleißfrei) | EL2798 | — |
+| Jalousie/Rollladen | EL2008 (24 V) + mechanisch verriegeltes Koppelrelaispaar | ja |
+| Tor-Impuls, potentialfrei | EL2624 | — |
+| Taster/Schalter 24 V | EL1004 / EL1008 / EL1809 | EL1008, EL1809 |
+| Eingänge 230 V | EL1704 | — |
+| Temperatur PT100/PT1000 | EL3202 / EL3204 / EL3208 | EL3204, EL3208 |
+| Analog 0–10 V, **Eingang** (Helligkeit, Wind) | EL3004 / EL3008 | — |
+| Analog 0–10 V, **Ausgang** (Dimmen, Stellantrieb) | EL4004 / EL4008 | ja |
+| Analog 4–20 mA, **Eingang** (lange Leitungen) | EL3054 / EL3058 | ja |
+| Einspeisung mit Diagnose | EL9110 | ja |
+| Koppler | EK1100 | ja |
+| Abzweig / Verlängerung | EK1122 / EK1110 | — |
+| E-Bus-Netzteil (bei langen Strängen) | EL9410 | — |
+| Endkappe (zwingend) | EL9011 | entfällt, passiv |
+| DALI (optional, dimmbares Licht) | EL6821 | — |
+
+Die 4–20-mA-Eingänge sind **EL3054/EL3058 und nicht EL3044/EL3048**: beide
+Reihen messen Strom, aber nur die 305x haben die **Lebendnull** bei 4 mA, die
+den Sinn dieser Verdrahtung ausmacht — unter 4 mA liegt kein gültiger Meßwert,
+und damit unterscheidet die Klemme die gemessene Null von der gerissenen
+Leitung. Die 304x beginnen bei 0 mA und können das nicht.
+
+Was diese Eingänge liefern, weist `ha-klemmen` als **Prozent des Rohbereichs**
+aus, nicht als Strom: `0 %` sind dort `4 mA`. Die Begründung steht am Typ
+`Skala` in `crates/ha-klemmen/src/lib.rs`.
 
 ### Warum Rollladen über EL2008 statt EL2722
 
