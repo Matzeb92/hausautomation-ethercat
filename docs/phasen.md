@@ -131,8 +131,9 @@ für die es keinen Treiber gibt, hat sie keine Kanäle und damit nichts, was
 sich benennen ließe.
 
 Treiber gibt es bisher für **EK1100, EL1008, EL1809, EL2008, EL2622, EL2809,
-EL3204, EL4004 und EL9110**. Weitere geplante Klemmen fehlen noch: EL2798,
-EL2722, EL2624, EL1704, EL3004.
+EL3054, EL3058, EL3204, EL3208, EL4004, EL4008 und EL9110**. Weitere geplante
+Klemmen fehlen noch: EL2798, EL2722, EL2624, EL1704, EL3202, EL3004/EL3008.
+Die vollständige Zuordnung steht in `docs/hardware.md`, „Klemmen je Zweck".
 
 Zu prüfen ist ein **automatischer Ersatztreiber für unbekannte, rein digitale
 Klemmen**: Er leitet die Kanäle aus der gemeldeten Größe des Prozessabbilds
@@ -147,6 +148,34 @@ einem Analogausgang wären eine falsche Aussage genau dort, wo die
 Sicherheitsschicht Grenzwerte erzwingen muss.
 
 **Eigener Auftrag.**
+
+### Drei Analogtreiber beschreiben ein abgeleitetes Prozessabbild
+
+Die Treiber für **EL3208, EL3054 und EL3058** sind aus der Familie abgeleitet
+und nicht am Datenblatt nachgesehen. Angenommen ist, dass diese Klemmen wie die
+EL3204 vor jedes Datenwort ein Statuswort legen — vier Byte je Kanal, also
+16 Byte für die EL3054 und je 32 Byte für die EL3208 und die EL3058.
+
+Trifft das nicht zu, weil eine der drei ab Werk eine kompakte PDO-Auswahl fährt
+— nur Datenwörter, halb so viele Bytes —, dann steht in ihrer Kanaltabelle
+jedes Byte falsch.
+
+**Es fällt auf, bevor es schadet.** Der Adapter vergleicht die vom Gerät
+gemeldete Größe des Prozessabbilds mit den Bytes, die der Treiber anmeldet
+(`crates/ha-quellen/src/ethercat.rs`, „Der Bus ist die Wahrheit"). Stimmen sie
+nicht überein, meldet die Diagnose `AbbildPasstNicht` statt `Erkannt`, und die
+Klemme bekommt **keine** Kanäle — lieber keine als falsch zugeordnete. Eine
+kompakte Auswahl belegt die Hälfte der Bytes und kann diesem Vergleich nicht
+entgehen. Es droht also keine falsche Temperatur, sondern eine Klemme, die sich
+nicht einrichten lässt.
+
+Derselbe Vorbehalt steht in jeder der drei Dateien. **Geschlossen ist er erst,
+wenn jemand die Klemme am Bus hatte oder ihr Datenblatt danebengelegt hat** —
+bis dahin gilt für diese drei nicht, was für die übrigen Treiber gilt, deren
+Belegung nachgesehen ist.
+
+Die gleichzeitig entstandene **EL4008 ist nicht betroffen**: Ausgangsklemmen
+führen kein Statuswort, und achtmal zwei Byte lassen nichts zu raten übrig.
 
 ### Ein erneuter Scan legt die Ausgänge um
 
